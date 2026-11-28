@@ -146,6 +146,8 @@ FEATURE_NAMES = [
 
 # Indici di colonna utili nel preprocessing
 WEATHER_COLS = list(range(0, 8))        # 0..7   (8 variabili meteo)
+RAINFALL_COL = 3                        # 3      (variabile impulsiva: imputata a 0.0, mai forward-fill)
+WEATHER_FFILL_COLS = [c for c in WEATHER_COLS if c != RAINFALL_COL]  # 7 variabili meteo continue
 CLOUD_COLS = list(range(8, 11))         # 8..10  (3 variabili nubi)
 TEMPORAL_COLS = list(range(11, 18))     # 11..17 (7 variabili calendario/Fourier)
 COV_COLS = list(range(0, 18))           # 0..17  (18 covariate note nel passato e nel futuro)

@@ -7,9 +7,10 @@ from torch.utils.data import DataLoader, Dataset
 
 from src.config import (
     SEED,
+    WEATHER_COLS,
     resolve_dataset_folder,
 )
-from src.Prep.preprocessing import preprocess_window
+from src.Prep.preprocessing import apply_weather_sensor_dropout, preprocess_window
 from src.Prep.scaler import ArcsinhScaler
 
 # 8 aree stratificate per clima riservate alla validazione spaziale (coprono BSk, Csa, Csb, Cfa, Cfb, Dfb, Dfc, unknown
@@ -74,6 +75,7 @@ class GreenEarthNetDataset(Dataset):
         val_start_date: str = "2019-07-08",
         spatial_val_areas: set[str] | None = None,
         climate_dropout_prob: float = 0.25,
+        weather_dropout_prob: float = 0.0,
         cache_in_ram: bool | None = None,
     ):
         super().__init__()
@@ -88,6 +90,7 @@ class GreenEarthNetDataset(Dataset):
         is_train_family = split_str in ("train", "train_val", "train_val_s", "train_val_t")
         self.is_training = split_str == "train"
         self.climate_dropout_prob = climate_dropout_prob if self.is_training else 0.0
+        self.weather_dropout_prob = weather_dropout_prob if self.is_training else 0.0
 
         self.cache_in_ram = is_train_family if cache_in_ram is None else cache_in_ram
         self._cache: dict[int, dict[str, Any]] = {}
@@ -189,12 +192,17 @@ class GreenEarthNetDataset(Dataset):
             if self.cache_in_ram:
                 self._cache[idx] = base_item
 
+        item = base_item
         if self.climate_dropout_prob > 0.0 and torch.rand(1).item() < self.climate_dropout_prob:
-            item = dict(base_item)
+            item = dict(item)
             item["climate_idx"] = np.int64(0)
-            return item
 
-        return base_item
+        if self.weather_dropout_prob > 0.0:
+            drop_mask = (torch.rand(len(WEATHER_COLS)) < self.weather_dropout_prob).numpy()
+            if drop_mask.any():
+                item = apply_weather_sensor_dropout(item, drop_mask)
+
+        return item
 
 
 def collate_greenearthnet(batch: list[dict[str, Any]]) -> dict[str, torch.Tensor]:
@@ -226,14 +234,14 @@ def collate_greenearthnet(batch: list[dict[str, Any]]) -> dict[str, torch.Tensor
         future_valid_mask[i, :fl] = True
 
     return {
-        "history_seq": history_padded,                                                             # (B, max_H, 24)
+        "history_seq": history_padded,                                                             # (B, max_H, 31)
         "history_lengths": torch.tensor(h_lens, dtype=torch.long),                                 # (B,)
         "history_valid_mask": history_valid_mask,                                                  # (B, max_H)
-        "future_seq": future_padded,                                                               # (B, max_F, 21)
+        "future_seq": future_padded,                                                               # (B, max_F, 28)
         "future_lengths": torch.tensor(f_lens, dtype=torch.long),                                  # (B,)
         "future_valid_mask": future_valid_mask,                                                    # (B, max_F)
-        "hist_clear_steps": torch.from_numpy(np.stack([s["hist_clear_steps"] for s in batch])),    # (B, 3, 22)
-        "future_step_features": torch.from_numpy(np.stack([s["future_step_features"] for s in batch])),  # (B, 3, 27)
+        "hist_clear_steps": torch.from_numpy(np.stack([s["hist_clear_steps"] for s in batch])),    # (B, 3, 30)
+        "future_step_features": torch.from_numpy(np.stack([s["future_step_features"] for s in batch])),  # (B, 3, 35)
         "future_target_positions": torch.from_numpy(np.stack([s["future_target_positions"] for s in batch])),  # (B, 3)
         "last_clear_target_norm": torch.from_numpy(np.stack([s["last_clear_target_norm"] for s in batch])),    # (B, 3)
         "last_clear_target_raw": torch.from_numpy(np.stack([s["last_clear_target_raw"] for s in batch])),      # (B, 3)

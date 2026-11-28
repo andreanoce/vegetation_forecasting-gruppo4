@@ -1,4 +1,6 @@
 import warnings
+from typing import Any
+
 import numpy as np
 
 from src.config import (
@@ -6,14 +8,25 @@ from src.config import (
     COV_COLS,
     HIST_TARGET_COLS,
     WEATHER_COLS,
+    WEATHER_FFILL_COLS,
 )
 from src.Prep.scaler import ArcsinhScaler
 
 # Numero di canali finali prodotti dal preprocessing
-HISTORY_SEQ_DIM = 24       # 21 feature + is_clear_sky + days_since_clear_sky + weather_missing_frac
-FUTURE_SEQ_DIM = 21        # 18 covariate + is_target_day + days_from_now + weather_missing_frac
-HIST_STEP_DIM = 22         # 21 feature nei 3 giorni sereni + delta_t
-FUTURE_STEP_DIM = 27       # 18 covariate nel giorno target + 8 medie meteo nell'intervallo + delta_t
+HISTORY_SEQ_DIM = 31       # 18 covariate + 3 indici storici + is_clear_sky + days_since_clear + 8 maschere meteo
+FUTURE_SEQ_DIM = 28        # 18 covariate + is_target_day + days_from_now + 8 maschere meteo
+HIST_STEP_DIM = 30         # 18 covariate + 3 indici storici + 8 maschere meteo nei 3 giorni sereni + delta_t
+FUTURE_STEP_DIM = 35       # 18 covariate giorno target + 8 medie meteo + 8 frazioni missing meteo + delta_t
+
+# Offset interni dei blocchi meteo (usati da apply_weather_sensor_dropout senza numeri magici)
+_N_COV = len(COV_COLS)
+_N_WEATHER = len(WEATHER_COLS)
+_N_TARGETS = len(HIST_TARGET_COLS)
+_HIST_SEQ_WMASK_START = _N_COV + _N_TARGETS + 2     # 23..30
+_FUT_SEQ_WMASK_START = _N_COV + 2                   # 20..27
+_HIST_STEP_WMASK_START = _N_COV + _N_TARGETS        # 21..28
+_FUT_STEP_WMEAN_START = _N_COV                      # 18..25
+_FUT_STEP_WMASK_START = _N_COV + _N_WEATHER         # 26..33
 
 
 def _forward_fill_2d(arr: np.ndarray) -> np.ndarray:
@@ -56,6 +69,46 @@ def _last_observed_indices_raw(history: np.ndarray) -> np.ndarray:
         if len(observed_days) > 0:
             result[j] = values[observed_days[-1], j]
     return result
+
+
+def apply_weather_sensor_dropout(
+    item: dict[str, Any],
+    drop_mask: np.ndarray,
+) -> dict[str, Any]:
+    """
+    Simula l'assenza di uno o più sensori meteo sull'intera finestra durante il training
+    (utile per evitare scorciatoie geografiche sulle maschere in ood-s).
+    Non modifica 'item' in-place, così da preservare intatta la cache in RAM.
+    """
+    drop_cols = np.flatnonzero(drop_mask)
+    if len(drop_cols) == 0:
+        return item
+
+    weather_val_cols = np.asarray(WEATHER_COLS, dtype=np.int64)[drop_cols]
+    out = dict(item)
+
+    hist_seq = item["history_seq"].copy()
+    hist_seq[:, weather_val_cols] = 0.0
+    hist_seq[:, _HIST_SEQ_WMASK_START + drop_cols] = 1.0
+    out["history_seq"] = hist_seq
+
+    fut_seq = item["future_seq"].copy()
+    fut_seq[:, weather_val_cols] = 0.0
+    fut_seq[:, _FUT_SEQ_WMASK_START + drop_cols] = 1.0
+    out["future_seq"] = fut_seq
+
+    hist_steps = item["hist_clear_steps"].copy()
+    hist_steps[:, weather_val_cols] = 0.0
+    hist_steps[:, _HIST_STEP_WMASK_START + drop_cols] = 1.0
+    out["hist_clear_steps"] = hist_steps
+
+    fut_steps = item["future_step_features"].copy()
+    fut_steps[:, weather_val_cols] = 0.0
+    fut_steps[:, _FUT_STEP_WMEAN_START + drop_cols] = 0.0
+    fut_steps[:, _FUT_STEP_WMASK_START + drop_cols] = 1.0
+    out["future_step_features"] = fut_steps
+
+    return out
 
 
 def preprocess_window(
@@ -133,12 +186,23 @@ def preprocess_window(
         neginf=0.0,
     ).astype(np.float32)                                                     # (3,)
 
-    # 3. Gestione NaN/Inf nelle 18 covariate (meteo + nubi + Fourier)
-    hist_weather_missing = (~np.isfinite(hist_norm[:, WEATHER_COLS])).mean(axis=1, keepdims=True).astype(np.float32)
-    fut_weather_missing = (~np.isfinite(fut_cov_norm[:, WEATHER_COLS])).mean(axis=1, keepdims=True).astype(np.float32)
+    # 3. Gestione NaN/Inf nelle 18 covariate:
+    #    - 8 maschere binarie per singola feature meteo (1.0 = mancante, 0.0 = osservata)
+    #    - forward-fill causale continuo su [history ; future] per le 7 variabili meteo continue
+    #    - rainfall (col 3), nubi e temporali restano imputati a 0.0 se mancanti
+    hist_weather_missing = (~np.isfinite(hist_norm[:, WEATHER_COLS])).astype(np.float32)  # (T_hist, 8)
+    fut_weather_missing = (~np.isfinite(fut_cov_norm[:, WEATHER_COLS])).astype(np.float32)  # (T_fut, 8)
 
-    hist_cov_clean = np.nan_to_num(hist_norm[:, COV_COLS], nan=0.0, posinf=0.0, neginf=0.0)
-    fut_cov_clean = np.nan_to_num(fut_cov_norm, nan=0.0, posinf=0.0, neginf=0.0)
+    hist_cov_clean = np.nan_to_num(hist_norm[:, COV_COLS], nan=0.0, posinf=0.0, neginf=0.0).astype(np.float32)
+    fut_cov_clean = np.nan_to_num(fut_cov_norm, nan=0.0, posinf=0.0, neginf=0.0).astype(np.float32)
+
+    continuous_weather_all = np.concatenate(
+        [hist_norm[:, WEATHER_FFILL_COLS], fut_cov_norm[:, WEATHER_FFILL_COLS]],
+        axis=0,
+    )
+    continuous_weather_ffill = _forward_fill_2d(continuous_weather_all)
+    hist_cov_clean[:, WEATHER_FFILL_COLS] = continuous_weather_ffill[:t_hist]
+    fut_cov_clean[:, WEATHER_FFILL_COLS] = continuous_weather_ffill[t_hist:]
 
     # 4. Forward-fill vettorizzato dei 3 indici di vegetazione storici nei giorni nuvolosi
     hist_targets_ffill = _forward_fill_2d(hist_norm[:, HIST_TARGET_COLS])
@@ -153,19 +217,19 @@ def preprocess_window(
             counter += 1.0
         days_since_clear[t, 0] = counter / 10.0
 
-    # Sequenza storica completa: shape (T_hist, 24)
+    # Sequenza storica completa: shape (T_hist, 31)
     history_seq = np.concatenate(
         [
-            hist_cov_clean,                 # 18 covariate
+            hist_cov_clean,                 # 18 covariate (meteo continuo ffill, rainfall 0.0)
             hist_targets_ffill,             # 3 indici storici (con forward-fill)
             is_clear_sky[:, None],          # 1 maschera osservazione satellitare
             days_since_clear,               # 1 distanza temporale dall'ultima foto
-            hist_weather_missing,           # 1 frazione sensori meteo mancanti
+            hist_weather_missing,           # 8 maschere binarie sensori meteo mancanti
         ],
         axis=1,
     ).astype(np.float32)
 
-    # 5. Costruzione sequenza futura completa: shape (T_fut, 21)
+    # 5. Costruzione sequenza futura completa: shape (T_fut, 28)
     ftp_clipped = np.clip(ftp, 0, t_fut - 1)
     is_target_day = np.zeros((t_fut, 1), dtype=np.float32)
     is_target_day[ftp_clipped, 0] = 1.0
@@ -174,17 +238,21 @@ def preprocess_window(
 
     future_seq = np.concatenate(
         [
-            fut_cov_clean,                  # 18 covariate future
+            fut_cov_clean,                  # 18 covariate future (meteo continuo ffill, rainfall 0.0)
             is_target_day,                  # 1 flag giorno di passaggio satellitare
             days_from_now,                  # 1 orizzonte temporale dall'ultimo clear-sky
-            fut_weather_missing,            # 1 frazione sensori meteo mancanti
+            fut_weather_missing,            # 8 maschere binarie sensori meteo mancanti
         ],
         axis=1,
     ).astype(np.float32)
 
-    # 6. Rappresentazione compatta a dimensione fissa sui 3 step storici: shape (3, 22)
+    # 6. Rappresentazione compatta a dimensione fissa sui 3 step storici: shape (3, 30)
     hist_step_feats = np.concatenate(
-        [hist_cov_clean[clear_sky_indices], hist_targets_ffill[clear_sky_indices]],
+        [
+            hist_cov_clean[clear_sky_indices],
+            hist_targets_ffill[clear_sky_indices],
+            hist_weather_missing[clear_sky_indices],
+        ],
         axis=1,
     )
     hist_deltas = np.zeros((3, 1), dtype=np.float32)
@@ -192,17 +260,23 @@ def preprocess_window(
     hist_deltas[2, 0] = (clear_sky_indices[2] - clear_sky_indices[1]) / 10.0
     hist_clear_steps = np.concatenate([hist_step_feats, hist_deltas], axis=1).astype(np.float32)
 
-    # 7. Rappresentazione compatta sui 3 intervalli futuri: shape (3, 27)
+    # 7. Rappresentazione compatta sui 3 intervalli futuri: shape (3, 35)
     future_step_list = []
     prev_idx = 0
     for step_i, pos in enumerate(ftp_clipped):
         pos_int = int(pos)
         raw_interval_weather = fut_cov_norm[prev_idx : pos_int + 1, WEATHER_COLS]
-        weather_interval_mean = _safe_nanmean_axis0(raw_interval_weather)   # (8,)
+        weather_interval_mean = _safe_nanmean_axis0(raw_interval_weather)  # (8,)
+        if raw_interval_weather.shape[0] > 0:
+            weather_interval_missing = (~np.isfinite(raw_interval_weather)).mean(axis=0).astype(np.float32)
+        else:
+            weather_interval_missing = np.ones(_N_WEATHER, dtype=np.float32)
         cov_at_target = fut_cov_clean[pos_int]                              # (18,)
         extra_gap = trailing_hist_days if step_i == 0 else 0.0
         delta_days = np.array([(pos_int - prev_idx + 1 + extra_gap) / 10.0], dtype=np.float32)  # (1,)
-        future_step_list.append(np.concatenate([cov_at_target, weather_interval_mean, delta_days]))
+        future_step_list.append(
+            np.concatenate([cov_at_target, weather_interval_mean, weather_interval_missing, delta_days])
+        )
         prev_idx = pos_int + 1
 
     future_step_features = np.stack(future_step_list, axis=0).astype(np.float32)
@@ -212,10 +286,10 @@ def preprocess_window(
     climate_idx = np.int64(climate_idx_val)
 
     return {
-        "history_seq": history_seq,                         # (T_hist, 24)
-        "future_seq": future_seq,                           # (T_fut, 21)
-        "hist_clear_steps": hist_clear_steps,               # (3, 22)
-        "future_step_features": future_step_features,       # (3, 27)
+        "history_seq": history_seq,                         # (T_hist, 31)
+        "future_seq": future_seq,                           # (T_fut, 28)
+        "hist_clear_steps": hist_clear_steps,               # (3, 30)
+        "future_step_features": future_step_features,       # (3, 35)
         "future_target_positions": ftp_clipped,             # (3,)
         "last_clear_target_norm": last_clear_target_norm,   # (3,) sempre finito (0.0 se mai osservato)
         "last_clear_target_raw": last_clear_target_raw,     # (3,) NaN se mai osservato (per escluderlo dal MASE)
