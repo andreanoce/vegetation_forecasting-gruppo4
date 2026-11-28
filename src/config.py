@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+from typing import Union
 
 # Percorso principale del progetto (risale automaticamente dalla cartella src/)
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -7,19 +8,32 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 def _resolve_data_dir() -> Path:
     """
-    Risolve il percorso della cartella dati in modo compatibile con Windows, Linux e Colab:
-      1. Variabile d'ambiente GREENEARTHNET_DATA_DIR (se impostata)
-      2. PROJECT_ROOT / "DATA"
-      3. Fallback su PROJECT_ROOT / "data" per filesystem case-sensitive (Linux/macOS)
+    Cerca automaticamente la cartella principale dei dati (quella che contiene gli split)
+    controllando nell'ordine: variabile d'ambiente GREENEARTHNET_DATA_DIR, DATA/, DATA/DATA/, data/.
     """
     env_dir = os.getenv("GREENEARTHNET_DATA_DIR")
     if env_dir:
-        return Path(env_dir).expanduser().resolve()
-    upper_dir = PROJECT_ROOT / "DATA"
-    lower_dir = PROJECT_ROOT / "data"
-    if not upper_dir.exists() and lower_dir.exists():
-        return lower_dir
-    return upper_dir
+        p = Path(env_dir).expanduser().resolve()
+        for sub in (p, p / "DATA", p / "data"):
+            if (sub / "train_multi_output_clear_sky").exists() or any(sub.glob("*.npz")):
+                return sub
+        return p
+
+    candidates = [
+        PROJECT_ROOT / "DATA",
+        PROJECT_ROOT / "DATA" / "DATA",
+        PROJECT_ROOT / "data",
+        PROJECT_ROOT / "data" / "data",
+        PROJECT_ROOT / "data" / "DATA",
+    ]
+    for candidate in candidates:
+        if (candidate / "train_multi_output_clear_sky").exists():
+            return candidate
+    for candidate in candidates:
+        if candidate.exists():
+            return candidate
+
+    return PROJECT_ROOT / "DATA"
 
 
 DATA_DIR = _resolve_data_dir()
@@ -32,6 +46,70 @@ OOD_T_DIR = DATA_DIR / "ood-t_chopped_multi_output_clear_sky"
 
 # File dello scaler ufficiale (calcolato SOLO sul train)
 TRAIN_SCALER_PATH = TRAIN_DIR / "scaler.json"
+
+# Statistiche ufficiali di DATA/train_multi_output_clear_sky/scaler.json integrate nel codice:
+# garantiscono che il modello funzioni all'esame anche se viene fornita SOLO la cartella
+# dell'Hidden Test Split senza la cartella di training.
+OFFICIAL_TRAIN_SCALER_STATS = {
+    "mode": "standardization_arcsinh",
+    "eps": 1e-05,
+    "mean": [
+        1.2139132022857666,
+        67.80590057373047,
+        194.1165771484375,
+        1.323722004890442,
+        1017.3636474609375,
+        16.55371856689453,
+        10.552539825439453,
+        22.80225944519043,
+        1.5689082145690918,
+        0.25308844447135925,
+        0.2521192729473114,
+        189.199462890625,
+        -0.0837719514966011,
+        -0.21200630068778992,
+        0.06385001540184021,
+        0.04765471816062927,
+        0.0020538107492029667,
+        -0.0029850995633751154,
+        0.45241883397102356,
+        0.5004316568374634,
+        0.32982295751571655,
+    ],
+    "var": [
+        2.172654151916504,
+        219.9534454345703,
+        6736.53369140625,
+        15.954388618469238,
+        46.42384719848633,
+        38.653804779052734,
+        32.21056365966797,
+        50.6682014465332,
+        74.12352752685547,
+        9.575299263000488,
+        3.6207869052886963,
+        8418.0556640625,
+        0.46915489435195923,
+        0.47888070344924927,
+        0.49034827947616577,
+        0.5033038854598999,
+        0.5003538131713867,
+        0.4996330738067627,
+        0.03227420151233673,
+        0.014399804174900055,
+        0.025943659245967865,
+    ],
+    "target_mean": [
+        0.4458666443824768,
+        0.4958736300468445,
+        0.32210686802864075,
+    ],
+    "target_var": [
+        0.03155844286084175,
+        0.014388944953680038,
+        0.02436685748398304,
+    ],
+}
 
 # Seed globale per riproducibilità
 SEED = 42
@@ -93,3 +171,53 @@ CLIMATE_CLASSES = [
     "Dfc",
 ]
 CLIMATE_TO_IDX = {c: i for i, c in enumerate(CLIMATE_CLASSES)}
+
+SPLIT_SUBFOLDER_NAMES = {
+    "train": "train_multi_output_clear_sky",
+    "train_val": "train_multi_output_clear_sky",
+    "train_val_s": "train_multi_output_clear_sky",
+    "train_val_t": "train_multi_output_clear_sky",
+    "val_id": "val_chopped_multi_output_clear_sky",
+    "id": "val_chopped_multi_output_clear_sky",
+    "ood_s": "ood-s_chopped_multi_output_clear_sky",
+    "ood-s": "ood-s_chopped_multi_output_clear_sky",
+    "ood_t": "ood-t_chopped_multi_output_clear_sky",
+    "ood-t": "ood-t_chopped_multi_output_clear_sky",
+}
+
+
+def resolve_dataset_folder(
+    split: str = "train",
+    data_dir: Union[str, Path, None] = None,
+) -> Path:
+    """
+    Trova automaticamente la cartella contenente i file .npz per qualunque split
+    o percorso esterno (es. Hidden Test Set fornito dai docenti all'esame).
+    """
+    # 1. Se è stato passato esplicitamente data_dir
+    if data_dir is not None:
+        p = Path(data_dir).expanduser()
+        if not p.is_absolute() and not p.exists():
+            for base in (PROJECT_ROOT, DATA_DIR):
+                if (base / p).exists():
+                    p = base / p
+                    break
+        p = p.resolve()
+        # Se data_dir punta alla cartella padre DATA/ e split è uno split noto, scende nella sottocartella
+        if split in SPLIT_SUBFOLDER_NAMES and (p / SPLIT_SUBFOLDER_NAMES[split]).exists():
+            return (p / SPLIT_SUBFOLDER_NAMES[split]).resolve()
+        return p
+
+    # 2. Se 'split' è uno dei nomi standard, mappa alla sottocartella dentro DATA_DIR
+    if split in SPLIT_SUBFOLDER_NAMES:
+        return (DATA_DIR / SPLIT_SUBFOLDER_NAMES[split]).resolve()
+
+    # 3. Altrimenti tratta 'split' stesso come il percorso o il nome di una cartella custom
+    custom_path = Path(split).expanduser()
+    for candidate in (custom_path, PROJECT_ROOT / custom_path, DATA_DIR / custom_path):
+        if candidate.exists():
+            return candidate.resolve()
+
+    raise FileNotFoundError(
+        f"Impossibile trovare la cartella dati per split='{split}', data_dir='{data_dir}'."
+    )

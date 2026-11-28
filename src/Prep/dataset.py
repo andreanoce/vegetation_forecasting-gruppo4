@@ -1,31 +1,16 @@
 from pathlib import Path
-from typing import Any, Literal, Union
+from typing import Any, Union
 
 import numpy as np
 import torch
 from torch.utils.data import DataLoader, Dataset
 
 from src.config import (
-    OOD_S_DIR,
-    OOD_T_DIR,
     SEED,
-    TRAIN_DIR,
-    TRAIN_SCALER_PATH,
-    VAL_ID_DIR,
+    resolve_dataset_folder,
 )
 from src.Prep.preprocessing import preprocess_window
 from src.Prep.scaler import ArcsinhScaler
-
-SplitName = Literal[
-    "train",
-    "train_val",
-    "train_val_s",
-    "train_val_t",
-    "val_id",
-    "ood_s",
-    "ood_t",
-    "custom",
-]
 
 # 8 aree stratificate per clima riservate alla validazione spaziale (coprono BSk, Csa, Csb, Cfa, Cfb, Dfb, Dfc, unknown
 # senza svuotare nessuna classe rara come Dfa dal training set)
@@ -48,21 +33,41 @@ def _to_iso_date(val: Any) -> str:
     return str(val)[:10]
 
 
+def _find_npz_files(folder: Path) -> list[Path]:
+    """
+    Trova tutti i file .npz in 'folder'.
+    Se 'folder' contiene una sola sottocartella con i .npz (es. zip estratto), scende in quella.
+    Se invece contiene più sottocartelle diverse coi .npz (es. è stata passata per errore la
+    cartella padre DATA/ con tutti e 4 gli split), solleva ValueError per evitare di mescolarli.
+    """
+    if folder.is_file() and folder.suffix == ".npz":
+        return [folder]
+    direct = sorted(folder.glob("*.npz"))
+    if direct:
+        return direct
+
+    recursive = sorted(folder.rglob("*.npz"))
+    parent_dirs = {p.parent for p in recursive}
+    if len(parent_dirs) > 1:
+        dir_names = [d.name for d in sorted(parent_dirs)]
+        raise ValueError(
+            f"Trovati file .npz in più sottocartelle diverse dentro '{folder}': {dir_names}. "
+            "Specifica il percorso di un singolo split."
+        )
+    return recursive
+
+
 class GreenEarthNetDataset(Dataset):
     """
     Dataset PyTorch per GreenEarthNet (previsione multi-output di NDVI, GNDVI, EVI).
-    Sullo split di train applica una divisione Spazio-Temporale rigorosa:
-      - Validazione Spaziale ('train_val_s'): 8 aree stratificate per clima mai viste in 'train' (4.209 finestre).
-      - Validazione Temporale ('train_val_t'): sulle restanti 76 aree, 'train' (81.476 finestre) usa solo
-        finestre il cui ULTIMO giorno futuro cade prima di 'train_cutoff_date' (2019-07-01), mentre
-        'train_val_t' (12.504 finestre) usa solo finestre il cui PRIMO giorno di storia ('history_timestamps[0]')
-        cade da 'val_start_date' (2019-07-08) in poi -> zero giorni in comune tra train e val.
-      - 'train_val': unione di 'train_val_s' e 'train_val_t' (16.713 finestre, con flag 'is_spatial_val').
+    Accetta sia i nomi degli split ('train', 'train_val', 'train_val_s', 'train_val_t',
+    'val_id', 'ood_s', 'ood_t'), sia QUALSIASI percorso/cartella esterna (tramite 'data_dir'
+    o direttamente in 'split') per valutare sull'Hidden Test Split fornito all'esame.
     """
 
     def __init__(
         self,
-        split: SplitName = "train",
+        split: Union[str, Path, None] = None,
         data_dir: Union[str, Path, None] = None,
         scaler: ArcsinhScaler | None = None,
         train_cutoff_date: str = "2019-07-01",
@@ -72,31 +77,27 @@ class GreenEarthNetDataset(Dataset):
         cache_in_ram: bool | None = None,
     ):
         super().__init__()
-        self.split = split
-        self.scaler = scaler if scaler is not None else ArcsinhScaler(TRAIN_SCALER_PATH)
-        self.is_training = split == "train"
+        if split is None:
+            split_str = "custom" if data_dir is not None else "train"
+        else:
+            split_str = str(split)
+
+        self.split = split_str
+        self.scaler = scaler if scaler is not None else ArcsinhScaler()
+
+        is_train_family = split_str in ("train", "train_val", "train_val_s", "train_val_t")
+        self.is_training = split_str == "train"
         self.climate_dropout_prob = climate_dropout_prob if self.is_training else 0.0
 
-        is_train_family = split in ("train", "train_val", "train_val_s", "train_val_t")
-        # Di default attiva la cache solo sugli split percorsi per più epoche durante il training
         self.cache_in_ram = is_train_family if cache_in_ram is None else cache_in_ram
         self._cache: dict[int, dict[str, Any]] = {}
         held_out_areas = SPATIAL_VAL_AREAS if spatial_val_areas is None else spatial_val_areas
 
-        if data_dir is not None:
-            folder = Path(data_dir)
-        elif is_train_family:
-            folder = TRAIN_DIR
-        elif split == "val_id":
-            folder = VAL_ID_DIR
-        elif split == "ood_s":
-            folder = OOD_S_DIR
-        elif split == "ood_t":
-            folder = OOD_T_DIR
-        else:
-            raise ValueError(f"Split non riconosciuto: {split}")
+        folder = resolve_dataset_folder(split=split_str, data_dir=data_dir)
+        if not folder.exists():
+            raise FileNotFoundError(f"La cartella dati non esiste: {folder}")
 
-        npz_files = sorted(folder.glob("*.npz"))
+        npz_files = _find_npz_files(folder)
         if not npz_files:
             raise FileNotFoundError(f"Nessun file .npz trovato in: {folder}")
 
@@ -111,25 +112,28 @@ class GreenEarthNetDataset(Dataset):
         for npz_path in npz_files:
             is_spatial_area = is_train_family and (npz_path.name in held_out_areas)
 
-            if split == "train" and is_spatial_area:
-                continue
-            if split == "train_val_s" and not is_spatial_area:
-                continue
-            if split == "train_val_t" and is_spatial_area:
-                continue
+            if is_train_family:
+                if split_str == "train" and is_spatial_area:
+                    continue
+                if split_str == "train_val_s" and not is_spatial_area:
+                    continue
+                if split_str == "train_val_t" and is_spatial_area:
+                    continue
 
             with np.load(npz_path, allow_pickle=True) as z:
                 n_total = len(z["target"])
 
-                if split == "train":
+                if is_train_family and split_str == "train":
                     tts = z["target_timestamps"]
                     indices = [
                         i for i in range(n_total)
                         if _to_iso_date(tts[i][-1]) < train_cutoff_date
                     ]
-                elif split == "train_val_s" or (split == "train_val" and is_spatial_area):
+                elif is_train_family and (
+                    split_str == "train_val_s" or (split_str == "train_val" and is_spatial_area)
+                ):
                     indices = list(range(n_total))
-                elif split in ("train_val", "train_val_t") and not is_spatial_area:
+                elif is_train_family and split_str in ("train_val", "train_val_t") and not is_spatial_area:
                     hts = z["history_timestamps"]
                     indices = [
                         i for i in range(n_total)
@@ -144,9 +148,17 @@ class GreenEarthNetDataset(Dataset):
                 hist_arr = z["history"]
                 fut_arr = z["future"]
                 targ_arr = z["target"]
-                tmask_arr = z["target_mask"] if "target_mask" in z.files else np.zeros_like(targ_arr, dtype=bool)
+                tmask_arr = (
+                    z["target_mask"]
+                    if "target_mask" in z.files
+                    else np.zeros_like(targ_arr, dtype=bool)
+                )
                 ftp_arr = z["future_target_positions"]
-                clim_arr = z["climate"]
+                clim_arr = (
+                    z["climate"]
+                    if "climate" in z.files
+                    else np.full(n_total, "unknown", dtype=object)
+                )
 
                 for i in indices:
                     self.histories.append(hist_arr[i])
@@ -234,21 +246,29 @@ def collate_greenearthnet(batch: list[dict[str, Any]]) -> dict[str, torch.Tensor
 
 
 def create_dataloader(
-    split: SplitName,
+    split: Union[str, Path, None] = None,
     batch_size: int = 128,
     num_workers: int = 0,
     data_dir: Union[str, Path, None] = None,
     scaler: ArcsinhScaler | None = None,
     **dataset_kwargs: Any,
 ) -> DataLoader:
-    """Crea il DataLoader pronto per il training o la valutazione."""
+    """
+    Crea il DataLoader pronto per il training o la valutazione.
+    Casi supportati:
+      - create_dataloader() o create_dataloader("train") -> training con split spazio-temporale e shuffle
+      - create_dataloader("train", data_dir="/custom/path") -> training da percorso custom con tutti i filtri
+      - create_dataloader(data_dir="/exam/hidden_split") o create_dataloader("/exam/hidden_split")
+        -> test set custom completo senza filtri né shuffle
+    """
+    resolved_split = ("custom" if data_dir is not None else "train") if split is None else str(split)
     dataset = GreenEarthNetDataset(
-        split=split,
+        split=resolved_split,
         data_dir=data_dir,
         scaler=scaler,
         **dataset_kwargs,
     )
-    shuffle = split == "train"
+    shuffle = resolved_split == "train"
     generator = torch.Generator().manual_seed(SEED) if shuffle else None
 
     return DataLoader(

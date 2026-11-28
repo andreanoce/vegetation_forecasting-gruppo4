@@ -1,11 +1,11 @@
 import json
 from pathlib import Path
-from typing import Union
+from typing import Any, Union
 
 import numpy as np
 import torch
 
-from src.config import TRAIN_SCALER_PATH
+from src.config import OFFICIAL_TRAIN_SCALER_STATS, TRAIN_SCALER_PATH
 
 ArrayOrTensor = Union[np.ndarray, torch.Tensor]
 
@@ -22,15 +22,31 @@ class ArcsinhScaler:
 
     Inversa (per riportare target e predizioni dei quantili alla scala originale):
         x = sinh(y) * sqrt(var + eps) + mean
+
+    - Se scaler_path è None (default): carica TRAIN_SCALER_PATH se presente sul disco,
+      altrimenti usa il fallback integrato OFFICIAL_TRAIN_SCALER_STATS (utile all'esame).
+    - Se scaler_path è passato esplicitamente ma non esiste: solleva FileNotFoundError.
     """
 
-    def __init__(self, scaler_path: Union[str, Path] = TRAIN_SCALER_PATH):
-        scaler_path = Path(scaler_path)
-        if not scaler_path.exists():
-            raise FileNotFoundError(f"File scaler.json non trovato in: {scaler_path}")
-
-        with open(scaler_path, "r", encoding="utf-8") as f:
-            data = json.load(f)
+    def __init__(
+        self,
+        scaler_path: Union[str, Path, None] = None,
+        stats_dict: dict[str, Any] | None = None,
+    ):
+        if stats_dict is not None:
+            data = stats_dict
+        elif scaler_path is not None:
+            p = Path(scaler_path)
+            if not p.exists():
+                raise FileNotFoundError(f"File scaler.json non trovato nel percorso specificato: {p}")
+            with open(p, "r", encoding="utf-8") as f:
+                data = json.load(f)
+        else:
+            if TRAIN_SCALER_PATH.exists():
+                with open(TRAIN_SCALER_PATH, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+            else:
+                data = OFFICIAL_TRAIN_SCALER_STATS
 
         self.mode = data.get("mode", "standardization_arcsinh")
         self.eps = float(data.get("eps", 1e-5))
@@ -44,6 +60,22 @@ class ArcsinhScaler:
         self.target_mean = np.array(data["target_mean"], dtype=np.float32)
         self.target_var = np.array(data["target_var"], dtype=np.float32)
         self.target_std = np.sqrt(self.target_var + self.eps).astype(np.float32)
+
+    def to_dict(self) -> dict[str, Any]:
+        """Esporta le statistiche dello scaler in un dizionario serializzabile (es. dentro un checkpoint .pt)."""
+        return {
+            "mode": self.mode,
+            "eps": self.eps,
+            "mean": self.feature_mean.tolist(),
+            "var": self.feature_var.tolist(),
+            "target_mean": self.target_mean.tolist(),
+            "target_var": self.target_var.tolist(),
+        }
+
+    @classmethod
+    def from_dict(cls, stats_dict: dict[str, Any]) -> "ArcsinhScaler":
+        """Ricostruisce lo scaler da un dizionario salvato in un checkpoint."""
+        return cls(stats_dict=stats_dict)
 
     def transform_features(self, x: np.ndarray, cols: list[int] | None = None) -> np.ndarray:
         """
