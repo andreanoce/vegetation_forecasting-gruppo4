@@ -19,27 +19,43 @@ FUTURE_STEP_DIM = 27       # 18 covariate nel giorno target + 8 medie meteo nell
 def _forward_fill_2d(arr: np.ndarray) -> np.ndarray:
     """
     Forward-fill vettorizzato lungo l'asse temporale (axis=0) su un array (T, C):
-    ogni NaN prende l'ultimo valore osservato prima di lui nella stessa colonna.
-    Eventuali NaN prima della prima osservazione vengono posti a 0.0 (media del train).
+    ogni valore non finito (NaN/Inf) prende l'ultimo valore finito osservato prima di lui.
+    Eventuali mancanti prima della prima osservazione vengono posti a 0.0 (media del train).
     """
     n_days = arr.shape[0]
-    observed = ~np.isnan(arr)
+    observed = np.isfinite(arr)
     last_obs_idx = np.where(observed, np.arange(n_days)[:, None], 0)
     last_obs_idx = np.maximum.accumulate(last_obs_idx, axis=0)
     filled = arr[last_obs_idx, np.arange(arr.shape[1])]
-    return np.nan_to_num(filled, nan=0.0).astype(np.float32)
+    return np.nan_to_num(filled, nan=0.0, posinf=0.0, neginf=0.0).astype(np.float32)
 
 
 def _safe_nanmean_axis0(arr: np.ndarray) -> np.ndarray:
     """
-    Calcola la media lungo axis=0 ignorando i NaN senza emettere RuntimeWarning
-    se un'intera colonna è tutta NaN (nel qual caso restituisce 0.0 = media del train).
+    Calcola la media lungo axis=0 considerando solo i valori finiti (no NaN/Inf)
+    senza emettere RuntimeWarning se un'intera colonna è tutta mancante (restituisce 0.0).
     """
-    valid_mask = ~np.isnan(arr)
+    valid_mask = np.isfinite(arr)
     counts = valid_mask.sum(axis=0)
     sums = np.where(valid_mask, arr, 0.0).sum(axis=0)
     means = np.divide(sums, counts, out=np.zeros_like(sums, dtype=np.float32), where=counts > 0)
     return means.astype(np.float32)
+
+
+def _last_observed_indices_raw(history: np.ndarray) -> np.ndarray:
+    """
+    Estrae per ciascuno dei 3 indici (NDVI, GNDVI, EVI) l'ultimo valore finito
+    realmente osservato nella storia in scala originale (shape (3,)).
+    Se un indice non è MAI stato osservato nell'intera finestra, resta np.nan
+    così da poter essere escluso dal calcolo del MASE tramite isfinite().
+    """
+    values = history[:, HIST_TARGET_COLS]
+    result = np.full(len(HIST_TARGET_COLS), np.nan, dtype=np.float32)
+    for j in range(len(HIST_TARGET_COLS)):
+        observed_days = np.flatnonzero(np.isfinite(values[:, j]))
+        if len(observed_days) > 0:
+            result[j] = values[observed_days[-1], j]
+    return result
 
 
 def preprocess_window(
@@ -52,7 +68,9 @@ def preprocess_window(
     target_mask: np.ndarray | None = None,
 ) -> dict[str, np.ndarray]:
     """
-    Trasforma una singola finestra grezza .npz in tensori numerici puliti (zero NaN/Inf).
+    Trasforma una singola finestra grezza .npz in tensori numerici puliti.
+    Nota: tutti gli input per il modello sono privi di NaN/Inf; solo 'last_clear_target_raw'
+    può contenere NaN se un indice non è mai stato osservato nella storia (per escluderlo dal MASE).
     """
     history = np.asarray(history, dtype=np.float32)
     future = np.asarray(future, dtype=np.float32)
@@ -73,8 +91,8 @@ def preprocess_window(
     t_hist = history.shape[0]
     t_fut = future.shape[0]
 
-    # 1. Individuazione dei 3 giorni clear-sky nello storico (dove almeno un indice è osservato)
-    is_clear_sky_bool = ~np.isnan(history[:, HIST_TARGET_COLS]).all(axis=1)
+    # 1. Individuazione dei 3 giorni clear-sky nello storico (dove almeno un indice è finito)
+    is_clear_sky_bool = np.isfinite(history[:, HIST_TARGET_COLS]).any(axis=1)
     is_clear_sky = is_clear_sky_bool.astype(np.float32)
     clear_sky_indices = np.flatnonzero(is_clear_sky_bool)
 
@@ -87,7 +105,6 @@ def preprocess_window(
         if len(clear_sky_indices) == 0:
             clear_sky_indices = np.array([0, t_hist // 2, t_hist - 1], dtype=np.int64)
         elif len(clear_sky_indices) < 3:
-            # Padding a sinistra per preservare la transizione più recente nell'ultimo step
             clear_sky_indices = np.pad(
                 clear_sky_indices,
                 (3 - len(clear_sky_indices), 0),
@@ -96,14 +113,8 @@ def preprocess_window(
         else:
             clear_sky_indices = clear_sky_indices[-3:]
 
-    # Ultimo valore clear-sky osservato al tempo t (scala originale, shape (3,)):
-    # se un indice fosse NaN, usa scaler.target_mean così in spazio normalizzato vale esattamente 0.0
-    raw_last = history[clear_sky_indices[-1], HIST_TARGET_COLS].copy()
-    last_clear_target_raw = np.where(
-        np.isfinite(raw_last),
-        raw_last,
-        scaler.target_mean,
-    ).astype(np.float32)
+    # Ultimo valore osservato per indice in scala originale (NaN se mai osservato -> escluso dal MASE)
+    last_clear_target_raw = _last_observed_indices_raw(history)
 
     # 2. Normalizzazione con lo scaler del train
     hist_norm = scaler.transform_features(history)                           # (T_hist, 21)
@@ -113,15 +124,21 @@ def preprocess_window(
         scaler.transform_target(target_raw),
         0.0,
     ).astype(np.float32)                                                     # (3, 3)
-    # Normalizzato con transform_target (target_mean/target_var) per coerenza esatta con target_norm
-    last_clear_target_norm = scaler.transform_target(last_clear_target_raw)  # (3,)
 
-    # 3. Gestione NaN nelle 18 covariate (meteo + nubi + Fourier)
-    hist_weather_missing = np.isnan(hist_norm[:, WEATHER_COLS]).mean(axis=1, keepdims=True).astype(np.float32)
-    fut_weather_missing = np.isnan(fut_cov_norm[:, WEATHER_COLS]).mean(axis=1, keepdims=True).astype(np.float32)
+    # Per l'input alla rete neurale (last_clear_target_norm), eventuali NaN/Inf diventano 0.0 (= media del train)
+    last_clear_target_norm = np.nan_to_num(
+        scaler.transform_target(last_clear_target_raw),
+        nan=0.0,
+        posinf=0.0,
+        neginf=0.0,
+    ).astype(np.float32)                                                     # (3,)
 
-    hist_cov_clean = np.nan_to_num(hist_norm[:, COV_COLS], nan=0.0)
-    fut_cov_clean = np.nan_to_num(fut_cov_norm, nan=0.0)
+    # 3. Gestione NaN/Inf nelle 18 covariate (meteo + nubi + Fourier)
+    hist_weather_missing = (~np.isfinite(hist_norm[:, WEATHER_COLS])).mean(axis=1, keepdims=True).astype(np.float32)
+    fut_weather_missing = (~np.isfinite(fut_cov_norm[:, WEATHER_COLS])).mean(axis=1, keepdims=True).astype(np.float32)
+
+    hist_cov_clean = np.nan_to_num(hist_norm[:, COV_COLS], nan=0.0, posinf=0.0, neginf=0.0)
+    fut_cov_clean = np.nan_to_num(fut_cov_norm, nan=0.0, posinf=0.0, neginf=0.0)
 
     # 4. Forward-fill vettorizzato dei 3 indici di vegetazione storici nei giorni nuvolosi
     hist_targets_ffill = _forward_fill_2d(hist_norm[:, HIST_TARGET_COLS])
@@ -200,8 +217,8 @@ def preprocess_window(
         "hist_clear_steps": hist_clear_steps,               # (3, 22)
         "future_step_features": future_step_features,       # (3, 27)
         "future_target_positions": ftp_clipped,             # (3,)
-        "last_clear_target_norm": last_clear_target_norm,   # (3,)
-        "last_clear_target_raw": last_clear_target_raw,     # (3,)
+        "last_clear_target_norm": last_clear_target_norm,   # (3,) sempre finito (0.0 se mai osservato)
+        "last_clear_target_raw": last_clear_target_raw,     # (3,) NaN se mai osservato (per escluderlo dal MASE)
         "climate_idx": climate_idx,                         # scalare int64
         "target_norm": target_norm,                         # (3, 3)
         "target_raw": target_raw,                           # (3, 3)
