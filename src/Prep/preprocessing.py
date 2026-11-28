@@ -1,3 +1,4 @@
+import warnings
 import numpy as np
 
 from src.config import (
@@ -72,23 +73,37 @@ def preprocess_window(
     t_hist = history.shape[0]
     t_fut = future.shape[0]
 
-    # 1. Individuazione dei 3 giorni clear-sky nello storico (dove tutti e 3 gli indici sono validi)
-    is_clear_sky_bool = ~np.isnan(history[:, HIST_TARGET_COLS]).any(axis=1)
+    # 1. Individuazione dei 3 giorni clear-sky nello storico (dove almeno un indice è osservato)
+    is_clear_sky_bool = ~np.isnan(history[:, HIST_TARGET_COLS]).all(axis=1)
     is_clear_sky = is_clear_sky_bool.astype(np.float32)
     clear_sky_indices = np.flatnonzero(is_clear_sky_bool)
 
-    if len(clear_sky_indices) == 0:
-        clear_sky_indices = np.array([0, t_hist // 2, t_hist - 1], dtype=np.int64)
-    elif len(clear_sky_indices) < 3:
-        clear_sky_indices = np.pad(clear_sky_indices, (0, 3 - len(clear_sky_indices)), mode="edge")
-    elif len(clear_sky_indices) > 3:
-        clear_sky_indices = clear_sky_indices[-3:]
+    if len(clear_sky_indices) != 3:
+        warnings.warn(
+            f"Finestra anomala con {len(clear_sky_indices)} osservazioni clear-sky invece di 3.",
+            RuntimeWarning,
+            stacklevel=2,
+        )
+        if len(clear_sky_indices) == 0:
+            clear_sky_indices = np.array([0, t_hist // 2, t_hist - 1], dtype=np.int64)
+        elif len(clear_sky_indices) < 3:
+            # Padding a sinistra per preservare la transizione più recente nell'ultimo step
+            clear_sky_indices = np.pad(
+                clear_sky_indices,
+                (3 - len(clear_sky_indices), 0),
+                mode="edge",
+            )
+        else:
+            clear_sky_indices = clear_sky_indices[-3:]
 
-    # Ultimo valore clear-sky osservato al tempo t (scala originale, shape (3,))
-    last_clear_target_raw = np.nan_to_num(
-        history[clear_sky_indices[-1], HIST_TARGET_COLS].copy(),
-        nan=0.0,
-    )
+    # Ultimo valore clear-sky osservato al tempo t (scala originale, shape (3,)):
+    # se un indice fosse NaN, usa scaler.target_mean così in spazio normalizzato vale esattamente 0.0
+    raw_last = history[clear_sky_indices[-1], HIST_TARGET_COLS].copy()
+    last_clear_target_raw = np.where(
+        np.isfinite(raw_last),
+        raw_last,
+        scaler.target_mean,
+    ).astype(np.float32)
 
     # 2. Normalizzazione con lo scaler del train
     hist_norm = scaler.transform_features(history)                           # (T_hist, 21)
