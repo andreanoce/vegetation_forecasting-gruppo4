@@ -41,16 +41,23 @@ SPATIAL_VAL_AREAS = {
 }
 
 
+def _to_iso_date(val: Any) -> str:
+    """Estrae 'YYYY-MM-DD' da stringhe, numpy.str_, bytes o datetime64."""
+    if isinstance(val, (bytes, np.bytes_)):
+        return val.decode("utf-8")[:10]
+    return str(val)[:10]
+
+
 class GreenEarthNetDataset(Dataset):
     """
     Dataset PyTorch per GreenEarthNet (previsione multi-output di NDVI, GNDVI, EVI).
     Sullo split di train applica una divisione Spazio-Temporale rigorosa:
-      - Validazione Spaziale ('train_val_s'): 8 aree stratificate per clima mai viste in 'train'.
-      - Validazione Temporale ('train_val_t'): sulle restanti 76 aree, 'train' usa solo finestre
-        il cui ULTIMO giorno futuro cade prima di 'train_cutoff_date' (2019-07-01), mentre
-        'train_val_t' usa solo finestre il cui PRIMO giorno di storia ('history_timestamps[0]')
+      - Validazione Spaziale ('train_val_s'): 8 aree stratificate per clima mai viste in 'train' (4.209 finestre).
+      - Validazione Temporale ('train_val_t'): sulle restanti 76 aree, 'train' (81.476 finestre) usa solo
+        finestre il cui ULTIMO giorno futuro cade prima di 'train_cutoff_date' (2019-07-01), mentre
+        'train_val_t' (12.504 finestre) usa solo finestre il cui PRIMO giorno di storia ('history_timestamps[0]')
         cade da 'val_start_date' (2019-07-08) in poi -> zero giorni in comune tra train e val.
-      - 'train_val': unione di 'train_val_s' e 'train_val_t' (con flag booleano 'is_spatial_val').
+      - 'train_val': unione di 'train_val_s' e 'train_val_t' (16.713 finestre, con flag 'is_spatial_val').
     """
 
     def __init__(
@@ -62,20 +69,23 @@ class GreenEarthNetDataset(Dataset):
         val_start_date: str = "2019-07-08",
         spatial_val_areas: set[str] | None = None,
         climate_dropout_prob: float = 0.25,
-        cache_in_ram: bool = True,
+        cache_in_ram: bool | None = None,
     ):
         super().__init__()
         self.split = split
         self.scaler = scaler if scaler is not None else ArcsinhScaler(TRAIN_SCALER_PATH)
         self.is_training = split == "train"
         self.climate_dropout_prob = climate_dropout_prob if self.is_training else 0.0
-        self.cache_in_ram = cache_in_ram
+
+        is_train_family = split in ("train", "train_val", "train_val_s", "train_val_t")
+        # Di default attiva la cache solo sugli split percorsi per più epoche durante il training
+        self.cache_in_ram = is_train_family if cache_in_ram is None else cache_in_ram
         self._cache: dict[int, dict[str, Any]] = {}
         held_out_areas = SPATIAL_VAL_AREAS if spatial_val_areas is None else spatial_val_areas
 
         if data_dir is not None:
             folder = Path(data_dir)
-        elif split in ("train", "train_val", "train_val_s", "train_val_t"):
+        elif is_train_family:
             folder = TRAIN_DIR
         elif split == "val_id":
             folder = VAL_ID_DIR
@@ -98,8 +108,6 @@ class GreenEarthNetDataset(Dataset):
         self.climates: list[str] = []
         self.is_spatial_val: list[bool] = []
 
-        is_train_family = split in ("train", "train_val", "train_val_s", "train_val_t")
-
         for npz_path in npz_files:
             is_spatial_area = is_train_family and (npz_path.name in held_out_areas)
 
@@ -114,20 +122,18 @@ class GreenEarthNetDataset(Dataset):
                 n_total = len(z["target"])
 
                 if split == "train":
-                    # Tutte le finestre che FINISCONO (ultimo target futuro) prima di train_cutoff_date
                     tts = z["target_timestamps"]
                     indices = [
                         i for i in range(n_total)
-                        if str(tts[i][-1])[:10] < train_cutoff_date
+                        if _to_iso_date(tts[i][-1]) < train_cutoff_date
                     ]
                 elif split == "train_val_s" or (split == "train_val" and is_spatial_area):
                     indices = list(range(n_total))
                 elif split in ("train_val", "train_val_t") and not is_spatial_area:
-                    # Tutte le finestre la cui STORIA INIZIA da val_start_date in poi (zero giorni condivisi)
                     hts = z["history_timestamps"]
                     indices = [
                         i for i in range(n_total)
-                        if str(hts[i][0])[:10] >= val_start_date
+                        if _to_iso_date(hts[i][0]) >= val_start_date
                     ]
                 else:
                     indices = list(range(n_total))
@@ -250,6 +256,7 @@ def create_dataloader(
         batch_size=batch_size,
         shuffle=shuffle,
         num_workers=num_workers,
+        persistent_workers=(num_workers > 0),
         collate_fn=collate_greenearthnet,
         pin_memory=torch.cuda.is_available(),
         generator=generator,

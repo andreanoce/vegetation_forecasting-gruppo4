@@ -51,19 +51,22 @@ def preprocess_window(
     target_mask: np.ndarray | None = None,
 ) -> dict[str, np.ndarray]:
     """
-    Trasforma una singola finestra grezza .npz in tensori numerici puliti (zero NaN).
+    Trasforma una singola finestra grezza .npz in tensori numerici puliti (zero NaN/Inf).
     """
     history = np.asarray(history, dtype=np.float32)
     future = np.asarray(future, dtype=np.float32)
     target_arr = np.asarray(target, dtype=np.float32)
 
-    # Maschera di validità dei target (utile se l'Hidden Test Set avesse target mascherati)
+    # Maschera di validità dei target (True in target_mask dei .npz indica valore mascherato/mancante)
     if target_mask is not None:
-        target_valid = (~np.asarray(target_mask, dtype=bool)) & (~np.isnan(target_arr))
+        tm = np.asarray(target_mask, dtype=bool)
+        if tm.ndim == 1 and tm.shape[0] == target_arr.shape[0]:
+            tm = tm[:, None]
+        target_valid = (~tm) & np.isfinite(target_arr)
     else:
-        target_valid = ~np.isnan(target_arr)
-    target_raw = np.nan_to_num(target_arr, nan=0.0).astype(np.float32)
+        target_valid = np.isfinite(target_arr)
 
+    target_raw = np.where(target_valid, target_arr, 0.0).astype(np.float32)
     ftp = np.asarray(future_target_positions, dtype=np.int64)
 
     t_hist = history.shape[0]
@@ -90,7 +93,11 @@ def preprocess_window(
     # 2. Normalizzazione con lo scaler del train
     hist_norm = scaler.transform_features(history)                           # (T_hist, 21)
     fut_cov_norm = scaler.transform_features(future[:, COV_COLS], COV_COLS)  # (T_fut, 18)
-    target_norm = np.nan_to_num(scaler.transform_target(target_raw), nan=0.0)  # (3, 3)
+    target_norm = np.where(
+        target_valid,
+        scaler.transform_target(target_raw),
+        0.0,
+    ).astype(np.float32)                                                     # (3, 3)
     # Normalizzato con transform_target (target_mean/target_var) per coerenza esatta con target_norm
     last_clear_target_norm = scaler.transform_target(last_clear_target_raw)  # (3,)
 
