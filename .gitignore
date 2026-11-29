@@ -133,6 +133,7 @@ Thumbs.db
 # Dataset e Traccia Progetto (NON caricare su GitHub)
 # ==========================================
 /DATA/
+/data/
 *.npz
 *.npy
 *.parquet
