@@ -1,0 +1,702 @@
+from __future__ import annotations
+
+import math
+import sys
+from pathlib import Path
+from typing import Any, Mapping, Sequence, Union
+
+import matplotlib
+
+# Usa backend non interattivo negli script CLI, senza interferire con Jupyter Notebook
+if "matplotlib.pyplot" not in sys.modules and "ipykernel" not in sys.modules:
+    matplotlib.use("Agg")
+
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+import seaborn as sns
+
+from src.Eval.evaluator import build_comparison_table
+from src.Eval.metrics import (
+    CLIMATE_CLASSES,
+    TARGET_NAMES,
+    _short_target_name,
+)
+
+METRIC_LABELS: dict[str, str] = {
+    "rmse": "RMSE",
+    "mae": "MAE",
+    "wmape": "WMAPE",
+    "mase": "MASE",
+    "pinball_loss": "Pinball Loss",
+    "crps": "CRPS",
+    "picp": "PICP (Coverage)",
+    "calibration_error": "Calibration Error",
+    "mpiw": "MPIW (Interval Width)",
+    "quantile_crossing_rate": "Quantile Crossing Rate",
+}
+
+
+def _safe_float(val: Any) -> float:
+    """Converte scalari o None in float (restituendo NaN se mancante/non numerico)."""
+    if val is None:
+        return float("nan")
+    try:
+        return float(val)
+    except (TypeError, ValueError):
+        return float("nan")
+
+
+def _to_numpy(arr: Any, dtype: Any | None = None) -> np.ndarray:
+    """Converte in sicurezza PyTorch Tensor, ndarray o liste in np.ndarray."""
+    if hasattr(arr, "detach"):
+        arr = arr.detach().cpu().numpy()
+    return np.asarray(arr, dtype=dtype) if dtype is not None else np.asarray(arr)
+
+
+def _metric_label(metric: str) -> str:
+    return METRIC_LABELS.get(metric, metric.upper())
+
+
+def _finalize_figure(
+    fig: plt.Figure,
+    save_path: Union[str, Path, None],
+    dpi: int = 300,
+    close: bool = True,
+) -> Path | None:
+    """Salva la figura su disco (se save_path è valorizzato) e libera la memoria."""
+    saved: Path | None = None
+    if save_path is not None:
+        saved = Path(save_path)
+        saved.parent.mkdir(parents=True, exist_ok=True)
+        fig.savefig(saved, dpi=dpi, bbox_inches="tight", facecolor="white")
+    if close:
+        plt.close(fig)
+    return saved
+
+
+def _as_comparison_df(
+    data: Union[pd.DataFrame, Sequence[Union[str, Path, Mapping[str, Any]]]],
+    metrics: Sequence[str],
+) -> pd.DataFrame:
+    """Normalizza in DataFrame sia una tabella già pronta sia una sequenza di report/JSON."""
+    if isinstance(data, pd.DataFrame):
+        return data.copy()
+    return build_comparison_table(reports=data, section="overall", metrics=metrics)
+
+
+def _plot_grouped_bars(
+    ax: plt.Axes,
+    df: pd.DataFrame,
+    metric: str,
+    ylabel: str,
+    title: str,
+    ref_line: tuple[float, str] | None = None,
+) -> None:
+    """Disegna barre raggruppate per (split x model) in puro Matplotlib senza warning di Seaborn."""
+    splits = list(dict.fromkeys(df["split"].astype(str).tolist()))
+    models = list(dict.fromkeys(df["model"].astype(str).tolist()))
+    n_splits = len(splits)
+    n_models = len(models)
+
+    x = np.arange(n_splits, dtype=np.float64)
+    total_width = 0.78
+    bar_width = total_width / max(n_models, 1)
+    palette = sns.color_palette("colorblind", n_colors=max(n_models, 3))
+
+    for m_idx, model_name in enumerate(models):
+        heights = []
+        for split_name in splits:
+            sub = df[(df["model"].astype(str) == model_name) & (df["split"].astype(str) == split_name)]
+            heights.append(_safe_float(sub[metric].iloc[0]) if len(sub) > 0 else float("nan"))
+
+        offsets = x - total_width / 2.0 + (m_idx + 0.5) * bar_width
+        plot_vals = [h if math.isfinite(h) else 0.0 for h in heights]
+        bars = ax.bar(
+            offsets,
+            plot_vals,
+            width=bar_width * 0.92,
+            label=model_name,
+            color=palette[m_idx],
+            edgecolor="black",
+            linewidth=0.5,
+            zorder=3,
+        )
+
+        for bar, h in zip(bars, heights):
+            if math.isfinite(h):
+                ax.annotate(
+                    f"{h:.3f}",
+                    xy=(bar.get_x() + bar.get_width() / 2.0, bar.get_height()),
+                    xytext=(0, 3),
+                    textcoords="offset points",
+                    ha="center",
+                    va="bottom",
+                    fontsize=8,
+                )
+
+    if ref_line is not None:
+        ref_val, ref_label = ref_line
+        ax.axhline(
+            ref_val,
+            color="#c0392b",
+            linestyle="--",
+            linewidth=1.3,
+            label=ref_label,
+            zorder=4,
+        )
+
+    ax.set_xticks(x)
+    ax.set_xticklabels(splits, fontsize=10)
+    ax.set_ylabel(ylabel, fontsize=10)
+    ax.set_title(title, fontsize=11, fontweight="bold")
+    ax.grid(axis="y", linestyle=":", alpha=0.6, zorder=0)
+    ax.legend(frameon=True, fontsize=8.5, loc="best")
+
+
+def plot_model_comparison(
+    data: Union[pd.DataFrame, Sequence[Union[str, Path, Mapping[str, Any]]]],
+    metric: str = "rmse",
+    save_path: Union[str, Path, None] = None,
+    title: str | None = None,
+    dpi: int = 300,
+    close: bool = True,
+) -> Path | None:
+    """
+    Grafico a barre raggruppate per confrontare più modelli sugli split (es. val_id, ood_s, ood_t)
+    su una singola metrica (es. 'rmse', 'mase', 'crps', 'pinball_loss').
+    """
+    df = _as_comparison_df(data, metrics=(metric,))
+    if df.empty or metric not in df.columns:
+        raise ValueError(f"Impossibile generare il confronto: metrica '{metric}' assente o DataFrame vuoto.")
+
+    ref_line: tuple[float, str] | None = None
+    if metric == "mase":
+        ref_line = (1.0, "Persistence (MASE = 1.0)")
+    elif metric == "picp":
+        ref_line = (0.80, "Nominal Coverage (0.80)")
+
+    with sns.axes_style("whitegrid"):
+        fig, ax = plt.subplots(figsize=(max(6.5, 2.2 * df["split"].nunique()), 4.6))
+        _plot_grouped_bars(
+            ax=ax,
+            df=df,
+            metric=metric,
+            ylabel=_metric_label(metric),
+            title=title or f"Model Comparison Across Splits — {_metric_label(metric)}",
+            ref_line=ref_line,
+        )
+        fig.tight_layout()
+    return _finalize_figure(fig, save_path, dpi=dpi, close=close)
+
+
+def plot_horizon_degradation(
+    report: Mapping[str, Any],
+    metric: str = "rmse",
+    save_path: Union[str, Path, None] = None,
+    title: str | None = None,
+    dpi: int = 300,
+    close: bool = True,
+) -> Path | None:
+    """
+    Mostra il degrado della metrica da step_1 a step_3 separatamente per ogni indice
+    (NDVI, GNDVI, EVI) e per la media complessiva (overall).
+    """
+    by_step = report.get("by_step", {})
+    by_st = report.get("by_step_and_target", {})
+    if not by_step or not by_st:
+        raise ValueError("Il report non contiene 'by_step' o 'by_step_and_target'.")
+
+    step_keys = sorted(by_step.keys(), key=lambda s: int(s.split("_")[-1]) if "_" in s else 0)
+    x = np.arange(1, len(step_keys) + 1)
+    target_keys = list(next(iter(by_st.values())).keys())
+
+    meta = report.get("metadata", {})
+    model_name = meta.get("model_name", "Model")
+    split_name = meta.get("split", "eval")
+
+    palette = sns.color_palette("colorblind", n_colors=max(len(target_keys), 3))
+    markers = ("o", "s", "^", "D", "v")
+
+    with sns.axes_style("whitegrid"):
+        fig, ax = plt.subplots(figsize=(6.8, 4.4))
+
+        for t_idx, t_name in enumerate(target_keys):
+            vals = [_safe_float(by_st[sk].get(t_name, {}).get(metric)) for sk in step_keys]
+            ax.plot(
+                x,
+                vals,
+                marker=markers[t_idx % len(markers)],
+                linewidth=2.0,
+                markersize=6,
+                color=palette[t_idx],
+                label=t_name,
+            )
+            for xi, yi in zip(x, vals):
+                if math.isfinite(yi):
+                    ax.annotate(
+                        f"{yi:.3f}",
+                        xy=(xi, yi),
+                        xytext=(0, 6),
+                        textcoords="offset points",
+                        ha="center",
+                        fontsize=8,
+                        color=palette[t_idx],
+                    )
+
+        overall_vals = [_safe_float(by_step[sk].get(metric)) for sk in step_keys]
+        ax.plot(
+            x,
+            overall_vals,
+            marker="X",
+            linestyle="--",
+            linewidth=2.2,
+            markersize=7,
+            color="#2c3e50",
+            label="Overall",
+        )
+
+        if metric == "mase":
+            ax.axhline(1.0, color="#c0392b", linestyle=":", linewidth=1.3, label="Persistence (1.0)")
+        elif metric == "picp":
+            ax.axhline(0.80, color="#c0392b", linestyle=":", linewidth=1.3, label="Nominal (0.80)")
+
+        ax.set_xticks(x)
+        ax.set_xticklabels([f"Step {i}" for i in x], fontsize=10)
+        ax.set_xlabel("Forecast Horizon (Clear-Sky Steps)", fontsize=10)
+        ax.set_ylabel(_metric_label(metric), fontsize=10)
+        ax.set_title(
+            title or f"Horizon Degradation ({_metric_label(metric)}) — {model_name} [{split_name}]",
+            fontsize=11,
+            fontweight="bold",
+        )
+        ax.legend(frameon=True, fontsize=9, loc="best")
+        fig.tight_layout()
+
+    return _finalize_figure(fig, save_path, dpi=dpi, close=close)
+
+
+def plot_climate_breakdown(
+    report: Mapping[str, Any],
+    metric: str = "rmse",
+    min_samples: int = 1,
+    save_path: Union[str, Path, None] = None,
+    title: str | None = None,
+    dpi: int = 300,
+    close: bool = True,
+) -> Path | None:
+    """
+    Grafico a barre orizzontali ordinato per classe climatica di Köppen, con conteggio campioni
+    e linea verticale di riferimento sulla media complessiva (utile per analizzare ood_s).
+    """
+    by_climate = report.get("by_climate", {})
+    if not by_climate:
+        raise ValueError("Il report non contiene 'by_climate' (passa climate_idx all'evaluator).")
+
+    entries: list[tuple[str, float, int]] = []
+    for cls_name, m_dict in by_climate.items():
+        n_cls = int(m_dict.get("n_samples", m_dict.get("n_valid", 0)))
+        val = _safe_float(m_dict.get(metric))
+        if n_cls >= min_samples and math.isfinite(val):
+            entries.append((cls_name, val, n_cls))
+
+    if not entries:
+        raise ValueError(
+            f"Nessuna classe climatica con almeno {min_samples} campioni e metrica '{metric}' finita."
+        )
+
+    # Ordine crescente dal basso verso l'alto (peggiore in alto)
+    entries.sort(key=lambda item: item[1])
+    labels = [f"{name} (n={n})" for name, _, n in entries]
+    values = [v for _, v, _ in entries]
+
+    meta = report.get("metadata", {})
+    model_name = meta.get("model_name", "Model")
+    split_name = meta.get("split", "eval")
+    overall_val = _safe_float(report.get("overall", {}).get(metric))
+
+    with sns.axes_style("whitegrid"):
+        fig, ax = plt.subplots(figsize=(7.2, max(3.6, 0.48 * len(entries) + 1.4)))
+        y_pos = np.arange(len(entries))
+        colors = sns.color_palette("viridis", n_colors=len(entries))
+
+        bars = ax.barh(y_pos, values, color=colors, edgecolor="black", linewidth=0.5, zorder=3)
+        for bar, val in zip(bars, values):
+            ax.annotate(
+                f"{val:.4f}",
+                xy=(bar.get_width(), bar.get_y() + bar.get_height() / 2.0),
+                xytext=(4, 0),
+                textcoords="offset points",
+                ha="left",
+                va="center",
+                fontsize=8.5,
+            )
+
+        if math.isfinite(overall_val):
+            ax.axvline(
+                overall_val,
+                color="#c0392b",
+                linestyle="--",
+                linewidth=1.4,
+                label=f"Overall ({overall_val:.4f})",
+                zorder=4,
+            )
+
+        ax.set_yticks(y_pos)
+        ax.set_yticklabels(labels, fontsize=9.5)
+        ax.set_xlabel(_metric_label(metric), fontsize=10)
+        ax.set_title(
+            title or f"Performance by Köppen Climate ({_metric_label(metric)}) — {model_name} [{split_name}]",
+            fontsize=11,
+            fontweight="bold",
+        )
+        # Margine destro per non tagliare le etichette numeriche
+        max_v = max(values)
+        ax.set_xlim(0.0, max_v * 1.18 if max_v > 0 else 1.0)
+        if math.isfinite(overall_val):
+            ax.legend(frameon=True, fontsize=9, loc="lower right")
+        fig.tight_layout()
+
+    return _finalize_figure(fig, save_path, dpi=dpi, close=close)
+
+
+def plot_calibration_summary(
+    data: Union[Mapping[str, Any], pd.DataFrame, Sequence[Union[str, Path, Mapping[str, Any]]]],
+    nominal_coverage: float = 0.80,
+    save_path: Union[str, Path, None] = None,
+    title: str | None = None,
+    dpi: int = 300,
+    close: bool = True,
+) -> Path | None:
+    """
+    Grafico affiancato di calibrazione probabilistica:
+      - Pannello sinistro: PICP (Coverage empirica rispetto al target nominale 0.80)
+      - Pannello destro:   MPIW (ampiezza media dell'intervallo [q10, q90])
+
+    Accetta:
+      - un singolo report (confronta overall + NDVI/GNDVI/EVI), oppure
+      - un DataFrame / lista di report (confronta modelli su val_id, ood_s, ood_t).
+    """
+    if isinstance(data, Mapping):
+        meta = data.get("metadata", {})
+        model_name = meta.get("model_name", "Model")
+        split_name = meta.get("split", "eval")
+        rows = [
+            {
+                "model": model_name,
+                "split": "Overall",
+                "picp": _safe_float(data.get("overall", {}).get("picp")),
+                "mpiw": _safe_float(data.get("overall", {}).get("mpiw")),
+            }
+        ]
+        for t_name, m_dict in data.get("by_target", {}).items():
+            rows.append(
+                {
+                    "model": model_name,
+                    "split": t_name,
+                    "picp": _safe_float(m_dict.get("picp")),
+                    "mpiw": _safe_float(m_dict.get("mpiw")),
+                }
+            )
+        df = pd.DataFrame(rows)
+        default_title = f"Probabilistic Calibration — {model_name} [{split_name}]"
+    else:
+        df = _as_comparison_df(data, metrics=("picp", "mpiw"))
+        default_title = "Probabilistic Calibration — PICP vs MPIW"
+
+    if df.empty:
+        raise ValueError("Nessun dato disponibile per generare il grafico di calibrazione.")
+
+    with sns.axes_style("whitegrid"):
+        fig, axes = plt.subplots(1, 2, figsize=(max(10.5, 2.4 * df["split"].nunique() + 4.5), 4.5))
+
+        _plot_grouped_bars(
+            ax=axes[0],
+            df=df,
+            metric="picp",
+            ylabel="PICP (Empirical Coverage)",
+            title="Coverage (PICP)",
+            ref_line=(nominal_coverage, f"Nominal ({nominal_coverage:.0%})"),
+        )
+        axes[0].set_ylim(0.0, 1.08)
+
+        _plot_grouped_bars(
+            ax=axes[1],
+            df=df,
+            metric="mpiw",
+            ylabel="MPIW (q90 - q10)",
+            title="Interval Width (MPIW)",
+            ref_line=None,
+        )
+
+        fig.suptitle(title or default_title, fontsize=12, fontweight="bold", y=1.02)
+        fig.tight_layout()
+
+    return _finalize_figure(fig, save_path, dpi=dpi, close=close)
+
+
+def plot_forecast_examples(
+    y_true: Any,
+    y_pred: Any,
+    target_valid: Any | None = None,
+    last_clear_raw: Any | None = None,
+    climate_idx: Any | None = None,
+    n_examples: int = 4,
+    selection: str = "random",
+    sample_indices: Sequence[int] | None = None,
+    seed: int = 42,
+    target_names: Sequence[str] = TARGET_NAMES,
+    climate_classes: Sequence[str] = CLIMATE_CLASSES,
+    model_name: str = "Model",
+    split_name: str = "eval",
+    save_path: Union[str, Path, None] = None,
+    dpi: int = 300,
+    close: bool = True,
+) -> Path | None:
+    """
+    Griglia qualitativa (n_examples x 3 indici) che mostra per ciascuna finestra:
+      - ultimo valore clear-sky storico (t = 0, se disponibile)
+      - valori reali futuri y_true (escludendo eventuali target mascherati)
+      - mediana prevista q50 e banda di incertezza ombreggiata [q10, q90]
+
+    Parametro `selection`: 'random', 'best' (MAE minore) o 'worst' (MAE maggiore).
+    """
+    yt = _to_numpy(y_true, dtype=np.float64)            # (N, H, C)
+    yp = _to_numpy(y_pred, dtype=np.float64)            # (N, H, C, Q)
+    if yt.ndim != 3 or yp.ndim != 4 or yp.shape[:3] != yt.shape:
+        raise ValueError(
+            f"Shape incoerenti: y_true={yt.shape}, y_pred={yp.shape} (attese (N,H,C) e (N,H,C,Q))."
+        )
+
+    n_samples, n_steps, n_targets = yt.shape
+    if n_samples == 0:
+        raise ValueError("Impossibile plottare esempi: 0 campioni forniti.")
+
+    if target_valid is not None:
+        valid_mask = (_to_numpy(target_valid, dtype=np.float64) > 0.5) & np.isfinite(yt)
+    else:
+        valid_mask = np.isfinite(yt)
+
+    lc = _to_numpy(last_clear_raw, dtype=np.float64) if last_clear_raw is not None else None
+    c_idx_arr = _to_numpy(climate_idx, dtype=np.int64) if climate_idx is not None else None
+
+    if sample_indices is not None:
+        chosen = [int(i) for i in sample_indices if 0 <= int(i) < n_samples]
+    else:
+        k = min(int(n_examples), n_samples)
+        if selection == "random":
+            rng = np.random.default_rng(seed)
+            chosen = rng.choice(n_samples, size=k, replace=False).tolist()
+        elif selection in ("best", "worst"):
+            med_idx = yp.shape[-1] // 2
+            abs_err = np.where(valid_mask, np.abs(yt - yp[:, :, :, med_idx]), np.nan)
+            counts = valid_mask.sum(axis=(1, 2))
+            sums = np.where(valid_mask, abs_err, 0.0).sum(axis=(1, 2))
+            sample_mae = np.divide(sums, counts, out=np.full(n_samples, np.nan), where=counts > 0)
+            valid_samples = np.flatnonzero(np.isfinite(sample_mae))
+            if valid_samples.size == 0:
+                chosen = list(range(k))
+            else:
+                order = np.argsort(sample_mae[valid_samples])
+                if selection == "worst":
+                    order = order[::-1]
+                chosen = valid_samples[order[:k]].tolist()
+        else:
+            raise ValueError(f"selection='{selection}' non valida: usa 'random', 'best' o 'worst'.")
+
+    if not chosen:
+        raise ValueError("Nessun indice campione valido da visualizzare.")
+
+    short_names = [_short_target_name(t) for t in target_names]
+    med_idx = yp.shape[-1] // 2
+    steps_x = np.arange(1, n_steps + 1)
+
+    with sns.axes_style("whitegrid"):
+        fig, axes = plt.subplots(
+            len(chosen),
+            n_targets,
+            figsize=(4.4 * n_targets, 2.9 * len(chosen)),
+            squeeze=False,
+            sharex=True,
+        )
+
+        for row_i, s_idx in enumerate(chosen):
+            clim_tag = ""
+            if c_idx_arr is not None:
+                cid = int(c_idx_arr[s_idx])
+                cname = climate_classes[cid] if 0 <= cid < len(climate_classes) else f"cls_{cid}"
+                clim_tag = f" | {cname}"
+
+            for col_j in range(n_targets):
+                ax = axes[row_i, col_j]
+                y_low = yp[s_idx, :, col_j, 0]
+                y_med = yp[s_idx, :, col_j, med_idx]
+                y_high = yp[s_idx, :, col_j, -1]
+                y_gt = yt[s_idx, :, col_j]
+                v_mask = valid_mask[s_idx, :, col_j]
+
+                # Ultimo valore storico osservato a t = 0
+                if lc is not None and math.isfinite(lc[s_idx, col_j]):
+                    last_val = lc[s_idx, col_j]
+                    ax.scatter(
+                        [0],
+                        [last_val],
+                        color="#7f8c8d",
+                        marker="D",
+                        s=42,
+                        zorder=5,
+                        label="Last clear (t=0)" if (row_i == 0 and col_j == 0) else None,
+                    )
+                    ax.plot(
+                        [0, 1],
+                        [last_val, y_med[0]],
+                        color="#2980b9",
+                        linestyle=":",
+                        linewidth=1.2,
+                        alpha=0.8,
+                    )
+
+                # Banda [q10, q90] e mediana q50
+                ax.fill_between(
+                    steps_x,
+                    y_low,
+                    y_high,
+                    color="#3498db",
+                    alpha=0.25,
+                    label="80% PI [q10, q90]" if (row_i == 0 and col_j == 0) else None,
+                )
+                ax.plot(
+                    steps_x,
+                    y_med,
+                    color="#2980b9",
+                    marker="o",
+                    linewidth=2.0,
+                    markersize=5,
+                    label="Predicted q50" if (row_i == 0 and col_j == 0) else None,
+                )
+
+                # Valori reali validi
+                if np.any(v_mask):
+                    ax.plot(
+                        steps_x[v_mask],
+                        y_gt[v_mask],
+                        color="#e74c3c",
+                        marker="x",
+                        linestyle="--",
+                        linewidth=1.5,
+                        markersize=7,
+                        markeredgewidth=2.0,
+                        label="Ground truth" if (row_i == 0 and col_j == 0) else None,
+                    )
+
+                if row_i == 0:
+                    ax.set_title(short_names[col_j], fontsize=11, fontweight="bold")
+                if col_j == 0:
+                    ax.set_ylabel(f"Sample #{s_idx}{clim_tag}", fontsize=9.5, fontweight="bold")
+                if row_i == len(chosen) - 1:
+                    tick_positions = [0, *steps_x.tolist()] if lc is not None else steps_x.tolist()
+                    tick_labels = ["t=0", *[f"S{s}" for s in steps_x]] if lc is not None else [f"S{s}" for s in steps_x]
+                    ax.set_xticks(tick_positions)
+                    ax.set_xticklabels(tick_labels, fontsize=9)
+
+        handles, labels = axes[0, 0].get_legend_handles_labels()
+        if handles:
+            fig.legend(
+                handles,
+                labels,
+                loc="upper center",
+                bbox_to_anchor=(0.5, 0.995),
+                ncol=len(handles),
+                frameon=True,
+                fontsize=9,
+            )
+
+        fig.suptitle(
+            f"Forecast Examples ({selection}) — {model_name} [{split_name}]",
+            fontsize=12,
+            fontweight="bold",
+            y=1.03,
+        )
+        fig.tight_layout(rect=(0.0, 0.0, 1.0, 0.95))
+
+    return _finalize_figure(fig, save_path, dpi=dpi, close=close)
+
+
+def generate_all_report_plots(
+    report: Mapping[str, Any],
+    output_dir: Union[str, Path],
+    prefix: str | None = None,
+    predictions: Mapping[str, Any] | None = None,
+    horizon_metrics: Sequence[str] = ("rmse", "crps"),
+    climate_metric: str = "rmse",
+    n_examples: int = 4,
+    dpi: int = 300,
+) -> dict[str, Path]:
+    """
+    Genera e salva in `output_dir` l'intera suite di grafici diagnostici per un singolo report:
+      - curve di degrado per orizzonte (per ciascuna metrica in `horizon_metrics`)
+      - breakdown per classe climatica di Köppen (se presente nel report)
+      - riepilogo calibrazione probabilistica (PICP + MPIW)
+      - esempi qualitativi di serie temporali con banda [q10, q90] (se presenti le predizioni)
+    """
+    out_dir = Path(output_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    meta = report.get("metadata", {})
+    model_name = str(meta.get("model_name", "model"))
+    split_name = str(meta.get("split", "eval"))
+    if prefix is None:
+        prefix = f"{model_name.replace(' ', '_')}_{split_name.replace(' ', '_')}"
+
+    saved: dict[str, Path] = {}
+
+    for m_name in horizon_metrics:
+        p = plot_horizon_degradation(
+            report=report,
+            metric=m_name,
+            save_path=out_dir / f"{prefix}_horizon_{m_name}.png",
+            dpi=dpi,
+        )
+        if p is not None:
+            saved[f"horizon_{m_name}"] = p
+
+    if report.get("by_climate"):
+        try:
+            p = plot_climate_breakdown(
+                report=report,
+                metric=climate_metric,
+                save_path=out_dir / f"{prefix}_climate_{climate_metric}.png",
+                dpi=dpi,
+            )
+            if p is not None:
+                saved[f"climate_{climate_metric}"] = p
+        except ValueError:
+            pass
+
+    p_cal = plot_calibration_summary(
+        data=report,
+        save_path=out_dir / f"{prefix}_calibration.png",
+        dpi=dpi,
+    )
+    if p_cal is not None:
+        saved["calibration"] = p_cal
+
+    preds_bundle = predictions if predictions is not None else report.get("predictions")
+    if preds_bundle is not None and "y_true" in preds_bundle and "y_pred" in preds_bundle:
+        p_ex = plot_forecast_examples(
+            y_true=preds_bundle["y_true"],
+            y_pred=preds_bundle["y_pred"],
+            target_valid=preds_bundle.get("target_valid"),
+            last_clear_raw=preds_bundle.get("last_clear_target_raw"),
+            climate_idx=preds_bundle.get("climate_idx"),
+            n_examples=n_examples,
+            selection="random",
+            model_name=model_name,
+            split_name=split_name,
+            save_path=out_dir / f"{prefix}_examples.png",
+            dpi=dpi,
+        )
+        if p_ex is not None:
+            saved["examples"] = p_ex
+
+    return saved
