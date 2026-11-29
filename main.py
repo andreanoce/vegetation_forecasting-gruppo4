@@ -24,6 +24,7 @@ from preprocess import build_datasets, make_loader
 
 MODELS = {
     "cnn_grud": "cnn_grud",       # nome da riga di comando -> file .py
+    "tft": "tft",
 }
 OFFICIAL_SPLITS = [("id", "id"), ("ood-s", "ood_s"), ("ood-t", "ood_t")]
 

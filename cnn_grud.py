@@ -261,14 +261,19 @@ def evaluate(model, loader, device, scaler) -> dict:
     return met
 
 
-def fit(args, data: dict, device, verbose: bool = True):
+def fit(args, data: dict, device, verbose: bool = True, model: nn.Module | None = None,
+        name: str = NAME):
     """Allena con early stopping sulla validazione interna e salva il migliore in args.ckpt.
-    Ritorna (modello migliore, metriche sulla validazione interna, epoca migliore)."""
+    Ritorna (modello migliore, metriche sulla validazione interna, epoca migliore).
+    Con `model` continua ad allenare un modello gia' costruito (fine-tuning, finetune.py):
+    in quel caso data["train"] / data["val"] possono anche essere dei Subset.
+    Lo usano anche altri modelli (tft.py): `name` finisce nel checkpoint per evaluate.py."""
     torch.manual_seed(args.seed); np.random.seed(args.seed)
     scaler, train_ds, val_ds = data["scaler"], data["train"], data["val"]
 
-    model = build_model(train_ds.feature_names, scaler, vars(args)).to(device)
-    model.set_vi_mean(observed_vi_mean(train_ds).to(device))
+    if model is None:
+        model = build_model(train_ds.feature_names, scaler, vars(args)).to(device)
+        model.set_vi_mean(observed_vi_mean(train_ds).to(device))
     if verbose:
         print(f"Parametri: {sum(p.numel() for p in model.parameters()):,}  device: {device}")
 
@@ -279,7 +284,8 @@ def fit(args, data: dict, device, verbose: bool = True):
     tr_loader = make_loader(tr_set, args.batch, shuffle=True)   # shuffle solo DOPO lo split
     va_loader = make_loader(va_set, 1024)
 
-    opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.wd)
+    opt = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad],   # salta i congelati
+                            lr=args.lr, weight_decay=args.wd)
     sched = torch.optim.lr_scheduler.ReduceLROnPlateau(
         opt, mode="min", factor=args.lr_factor, patience=args.lr_patience)
     best, bad, best_ep = float("inf"), 0, 0
@@ -298,7 +304,7 @@ def fit(args, data: dict, device, verbose: bool = True):
         if improved:
             best, bad, best_ep = va["loss"], 0, ep
             hp = {k: (str(v) if isinstance(v, Path) else v) for k, v in vars(args).items()}
-            torch.save(dict(model=model.state_dict(), args=hp, epoch=ep, name=NAME), args.ckpt)
+            torch.save(dict(model=model.state_dict(), args=hp, epoch=ep, name=name), args.ckpt)
         else:
             bad += 1
             if bad >= args.patience:
