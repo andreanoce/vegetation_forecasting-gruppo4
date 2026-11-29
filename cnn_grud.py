@@ -188,16 +188,16 @@ def pinball_loss(pred: torch.Tensor, target: torch.Tensor, valid: torch.Tensor) 
 def build_parser(ap: argparse.ArgumentParser | None = None) -> argparse.ArgumentParser:
     """Iperparametri di questo modello. main.py li aggiunge al proprio parser."""
     ap = ap or argparse.ArgumentParser()
-    ap.add_argument("--epochs", type=int, default=20)
-    ap.add_argument("--patience", type=int, default=4, help="epoche senza miglioramento prima di fermarsi")
+    ap.add_argument("--epochs", type=int, default=30)   # ~20 s/epoca sul train completo
+    ap.add_argument("--patience", type=int, default=6, help="epoche senza miglioramento prima di fermarsi")
     ap.add_argument("--lr-patience", type=int, default=2,
                     help="epoche senza miglioramento prima di ridurre il learning rate")
     ap.add_argument("--lr-factor", type=float, default=0.5)
     ap.add_argument("--batch", type=int, default=256)
     ap.add_argument("--lr", type=float, default=1e-3)
-    ap.add_argument("--wd", type=float, default=1e-4)
+    ap.add_argument("--wd", type=float, default=1e-3)   # piu' regolarizzazione: i test sono "lontani"
     ap.add_argument("--kernel", type=int, default=5)
-    ap.add_argument("--dropout", type=float, default=0.1)
+    ap.add_argument("--dropout", type=float, default=0.2)
     ap.add_argument("--hidden", type=int, default=128, help="dimensione delle GRU")
     ap.add_argument("--channels", type=int, default=64, help="filtri della CNN sul meteo")
     ap.add_argument("--seed", type=int, default=SEED)
