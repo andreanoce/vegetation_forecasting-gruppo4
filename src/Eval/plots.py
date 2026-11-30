@@ -19,8 +19,10 @@ import seaborn as sns
 from src.Eval.evaluator import _sanitize_prefix, build_comparison_table
 from src.Eval.metrics import (
     CLIMATE_CLASSES,
+    QUANTILES,
     TARGET_NAMES,
     _short_target_name,
+    _validate_quantiles,
 )
 
 METRIC_LABELS: dict[str, str] = {
@@ -200,7 +202,7 @@ def plot_horizon_degradation(
     close: bool = True,
 ) -> Path | None:
     """
-    Mostra il degrado della metrica da step_1 a step_3 separatamente per ogni indice
+    Mostra l'andamento della metrica da step_1 a step_3 separatamente per ogni indice
     (NDVI, GNDVI, EVI) e per la media complessiva (overall).
     """
     by_step = report.get("by_step", {})
@@ -266,6 +268,7 @@ def plot_horizon_degradation(
         ax.set_xticklabels([f"Step {i}" for i in x], fontsize=10)
         ax.set_xlabel("Forecast Horizon (Clear-Sky Steps)", fontsize=10)
         ax.set_ylabel(_metric_label(metric), fontsize=10)
+
         if title is not None:
             resolved_title = title
         elif metric == "mase":
@@ -451,6 +454,7 @@ def plot_forecast_examples(
     selection: str = "random",
     sample_indices: Sequence[int] | None = None,
     seed: int = 42,
+    quantiles: Sequence[float] = QUANTILES,
     target_names: Sequence[str] = TARGET_NAMES,
     climate_classes: Sequence[str] = CLIMATE_CLASSES,
     model_name: str = "Model",
@@ -463,7 +467,7 @@ def plot_forecast_examples(
     Griglia qualitativa (n_examples x 3 indici) che mostra per ciascuna finestra:
       - ultimo valore clear-sky storico (t = 0, se disponibile)
       - valori reali futuri y_true (escludendo eventuali target mascherati)
-      - mediana prevista q50 e banda di incertezza ombreggiata [q10, q90]
+      - mediana prevista q50 e banda di incertezza ombreggiata [q_low, q_high]
 
     Parametro `selection`: 'random', 'best' (MAE minore) o 'worst' (MAE maggiore).
     """
@@ -472,6 +476,13 @@ def plot_forecast_examples(
     if yt.ndim != 3 or yp.ndim != 4 or yp.shape[:3] != yt.shape:
         raise ValueError(
             f"Shape incoerenti: y_true={yt.shape}, y_pred={yp.shape} (attese (N,H,C) e (N,H,C,Q))."
+        )
+
+    q_arr, med_idx = _validate_quantiles(quantiles)
+    if yp.shape[-1] != len(q_arr):
+        raise ValueError(
+            f"L'ultima dimensione di y_pred ({yp.shape[-1]}) non corrisponde "
+            f"al numero di quantili forniti ({len(q_arr)})."
         )
 
     n_samples, n_steps, n_targets = yt.shape
@@ -494,7 +505,6 @@ def plot_forecast_examples(
             rng = np.random.default_rng(seed)
             chosen = rng.choice(n_samples, size=k, replace=False).tolist()
         elif selection in ("best", "worst"):
-            med_idx = yp.shape[-1] // 2
             abs_err = np.where(valid_mask, np.abs(yt - yp[:, :, :, med_idx]), np.nan)
             counts = valid_mask.sum(axis=(1, 2))
             sums = np.where(valid_mask, abs_err, 0.0).sum(axis=(1, 2))
@@ -514,8 +524,9 @@ def plot_forecast_examples(
         raise ValueError("Nessun indice campione valido da visualizzare.")
 
     short_names = [_short_target_name(t) for t in target_names]
-    med_idx = yp.shape[-1] // 2
     steps_x = np.arange(1, n_steps + 1)
+    pi_pct = int(round((q_arr[-1] - q_arr[0]) * 100))
+    pi_label = f"{pi_pct}% PI [q{int(round(q_arr[0] * 100)):02d}, q{int(round(q_arr[-1] * 100)):02d}]"
 
     with sns.axes_style("whitegrid"):
         fig, axes = plt.subplots(
@@ -562,14 +573,14 @@ def plot_forecast_examples(
                         alpha=0.8,
                     )
 
-                # Banda [q10, q90] e mediana q50
+                # Banda [q_low, q_high] (ordinata per evitare glitch in caso di quantile crossing) e mediana q50
                 ax.fill_between(
                     steps_x,
-                    y_low,
-                    y_high,
+                    np.minimum(y_low, y_high),
+                    np.maximum(y_low, y_high),
                     color="#3498db",
                     alpha=0.25,
-                    label="80% PI [q10, q90]",
+                    label=pi_label,
                 )
                 ax.plot(
                     steps_x,
@@ -648,7 +659,7 @@ def generate_all_report_plots(
       - curve di degrado per orizzonte (per ciascuna metrica in `horizon_metrics`)
       - breakdown per classe climatica di Köppen (se presente nel report)
       - riepilogo calibrazione probabilistica (PICP + MPIW)
-      - esempi qualitativi di serie temporali con banda [q10, q90] (se presenti le predizioni)
+      - esempi qualitativi di serie temporali con banda [q_low, q_high] (se presenti le predizioni)
     """
     out_dir = Path(output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -702,6 +713,7 @@ def generate_all_report_plots(
             climate_idx=preds_bundle.get("climate_idx"),
             n_examples=n_examples,
             selection="random",
+            quantiles=report.get("quantiles", QUANTILES),
             model_name=model_name,
             split_name=split_name,
             save_path=out_dir / f"{prefix}_examples.png",

@@ -11,7 +11,10 @@ import numpy as np
 import pandas as pd
 import torch
 from torch import nn
-from tqdm import tqdm
+try:
+    from tqdm import tqdm
+except ImportError:
+    tqdm = None
 
 from src.Eval.metrics import (
     CLIMATE_CLASSES,
@@ -31,7 +34,7 @@ DEFAULT_SUMMARY_METRICS = (
     "mpiw",
     "quantile_crossing_rate",
 )
-TARGET_LEAKAGE_KEYS = ("target_raw", "target_norm", "target_valid")
+TARGET_LEAKAGE_KEYS = ("target", "target_raw", "target_norm", "target_valid")
 
 
 def _to_numpy(arr: Any, dtype: Any | None = None) -> np.ndarray:
@@ -166,7 +169,7 @@ def evaluate_model(
 
     iterator: Iterable[Mapping[str, Any]] = (
         tqdm(dataloader, desc=f"Eval [{resolved_model_name} | {split_name}]", leave=False)
-        if show_progress
+        if (show_progress and tqdm is not None)
         else dataloader
     )
 
