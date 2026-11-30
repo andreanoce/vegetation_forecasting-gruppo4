@@ -151,6 +151,7 @@ def _plot_grouped_bars(
     ax.set_ylabel(ylabel, fontsize=10)
     ax.set_title(title, fontsize=11, fontweight="bold")
     ax.grid(axis="y", linestyle=":", alpha=0.6, zorder=0)
+    ax.margins(y=0.15)
     ax.legend(frameon=True, fontsize=8.5, loc="best")
 
 
@@ -545,7 +546,7 @@ def plot_forecast_examples(
                         marker="D",
                         s=42,
                         zorder=5,
-                        label="Last clear (t=0)" if (row_i == 0 and col_j == 0) else None,
+                        label="Last clear (t=0)",
                     )
                     ax.plot(
                         [0, 1],
@@ -563,7 +564,7 @@ def plot_forecast_examples(
                     y_high,
                     color="#3498db",
                     alpha=0.25,
-                    label="80% PI [q10, q90]" if (row_i == 0 and col_j == 0) else None,
+                    label="80% PI [q10, q90]",
                 )
                 ax.plot(
                     steps_x,
@@ -572,7 +573,7 @@ def plot_forecast_examples(
                     marker="o",
                     linewidth=2.0,
                     markersize=5,
-                    label="Predicted q50" if (row_i == 0 and col_j == 0) else None,
+                    label="Predicted q50",
                 )
 
                 # Valori reali validi
@@ -586,7 +587,7 @@ def plot_forecast_examples(
                         linewidth=1.5,
                         markersize=7,
                         markeredgewidth=2.0,
-                        label="Ground truth" if (row_i == 0 and col_j == 0) else None,
+                        label="Ground truth",
                     )
 
                 if row_i == 0:
@@ -599,14 +600,19 @@ def plot_forecast_examples(
                     ax.set_xticks(tick_positions)
                     ax.set_xticklabels(tick_labels, fontsize=9)
 
-        handles, labels = axes[0, 0].get_legend_handles_labels()
-        if handles:
+        legend_entries: dict[str, Any] = {}
+        for ax in axes.flat:
+            for handle, lbl in zip(*ax.get_legend_handles_labels()):
+                if lbl not in legend_entries:
+                    legend_entries[lbl] = handle
+
+        if legend_entries:
             fig.legend(
-                handles,
-                labels,
+                list(legend_entries.values()),
+                list(legend_entries.keys()),
                 loc="upper center",
                 bbox_to_anchor=(0.5, 0.995),
-                ncol=len(handles),
+                ncol=len(legend_entries),
                 frameon=True,
                 fontsize=9,
             )
