@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import time
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Sequence, Union
@@ -94,6 +95,11 @@ def _fmt_metric(val: Any, width: int = 8, precision: int = 4) -> str:
         return f"{'n/a':>{width}}"
     return f"{fval:>{width}.{precision}f}"
 
+def _sanitize_prefix(name: str, default: str = "eval") -> str:
+    """Rimuove caratteri non validi per i nomi file su Windows/Linux (es. :, /, \\, spazi)."""
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", str(name).strip())
+    cleaned = cleaned.strip("._-")
+    return cleaned or default
 
 def evaluate_model(
     model: Callable[[Mapping[str, Any]], torch.Tensor],
@@ -383,34 +389,32 @@ def save_evaluation_results(
     prefix: str | None = None,
     save_predictions: bool = False,
 ) -> dict[str, Path]:
-    """
-    Salva i risultati di valutazione su disco:
-      - `<prefix>_metrics.json` (report gerarchico completo, senza array 'predictions')
-      - `<prefix>_metrics.csv`  (tabella piatta di tutte le slice)
-      - `<prefix>_predictions.npz` (opzionale, solo se save_predictions=True e 'predictions' è presente)
-    """
+
     out_dir = Path(output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
     meta = report.get("metadata", {})
     if prefix is None:
-        m_name = str(meta.get("model_name", "model")).replace(" ", "_")
-        s_name = str(meta.get("split", "eval")).replace(" ", "_")
-        prefix = f"{m_name}_{s_name}"
+        m_name = str(meta.get("model_name", "model"))
+        s_name = str(meta.get("split", "eval"))
+        raw_prefix = f"{m_name}_{s_name}"
+    else:
+        raw_prefix = str(prefix)
+    safe_prefix = _sanitize_prefix(raw_prefix, default="eval")
 
     json_payload = {k: v for k, v in report.items() if k != "predictions"}
-    json_path = out_dir / f"{prefix}_metrics.json"
+    json_path = out_dir / f"{safe_prefix}_metrics.json"
     with open(json_path, "w", encoding="utf-8") as f:
         json.dump(_sanitize_for_json(json_payload), f, indent=2)
 
     df_flat = flatten_metrics_report(json_payload)
-    csv_path = out_dir / f"{prefix}_metrics.csv"
+    csv_path = out_dir / f"{safe_prefix}_metrics.csv"
     df_flat.to_csv(csv_path, index=False)
 
     saved_paths: dict[str, Path] = {"json": json_path, "csv": csv_path}
 
     if save_predictions and "predictions" in report:
-        npz_path = out_dir / f"{prefix}_predictions.npz"
+        npz_path = out_dir / f"{safe_prefix}_predictions.npz"
         np.savez_compressed(npz_path, **report["predictions"])
         saved_paths["predictions"] = npz_path
 

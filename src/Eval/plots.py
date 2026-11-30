@@ -16,7 +16,7 @@ import numpy as np
 import pandas as pd
 import seaborn as sns
 
-from src.Eval.evaluator import build_comparison_table
+from src.Eval.evaluator import _sanitize_prefix, build_comparison_table
 from src.Eval.metrics import (
     CLIMATE_CLASSES,
     TARGET_NAMES,
@@ -645,8 +645,8 @@ def generate_all_report_plots(
     meta = report.get("metadata", {})
     model_name = str(meta.get("model_name", "model"))
     split_name = str(meta.get("split", "eval"))
-    if prefix is None:
-        prefix = f"{model_name.replace(' ', '_')}_{split_name.replace(' ', '_')}"
+    raw_prefix = f"{model_name}_{split_name}" if prefix is None else str(prefix)
+    prefix = _sanitize_prefix(raw_prefix, default="eval")
 
     saved: dict[str, Path] = {}
 
