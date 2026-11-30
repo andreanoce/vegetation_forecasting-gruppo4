@@ -266,11 +266,16 @@ def plot_horizon_degradation(
         ax.set_xticklabels([f"Step {i}" for i in x], fontsize=10)
         ax.set_xlabel("Forecast Horizon (Clear-Sky Steps)", fontsize=10)
         ax.set_ylabel(_metric_label(metric), fontsize=10)
-        ax.set_title(
-            title or f"Horizon Degradation ({_metric_label(metric)}) — {model_name} [{split_name}]",
-            fontsize=11,
-            fontweight="bold",
-        )
+        if title is not None:
+            resolved_title = title
+        elif metric == "mase":
+            resolved_title = f"Relative Error vs Persistence (MASE / RelMAE) — {model_name} [{split_name}]"
+        elif metric == "picp":
+            resolved_title = f"Coverage Across Horizons ({_metric_label(metric)}) — {model_name} [{split_name}]"
+        else:
+            resolved_title = f"Horizon Degradation ({_metric_label(metric)}) — {model_name} [{split_name}]"
+
+        ax.set_title(resolved_title, fontsize=11, fontweight="bold")
         ax.legend(frameon=True, fontsize=9, loc="best")
         fig.tight_layout()
 

@@ -139,7 +139,9 @@ def compute_metrics_slice(
     denom_wmape = float(np.sum(np.abs(yt)))
     wmape = float(np.sum(abs_err) / denom_wmape) if denom_wmape > eps else float("nan")
 
-    # MASE rispetto alla persistenza (esclude dove last_clear_target_raw è NaN)
+    # MASE horizon-matched (RelMAE rispetto alla persistenza sullo stesso orizzonte h:
+    # |y_{t+h} - y_hat| / |y_{t+h} - y_t|). Fissa Persistence = 1.0 su ogni split/orizzonte
+    # ed esclude le finestre in cui last_clear_target_raw è NaN.
     if last_clear_bcast is not None:
         lc = last_clear_bcast[valid_mask].astype(np.float64)
         mase_ok = np.isfinite(lc)
