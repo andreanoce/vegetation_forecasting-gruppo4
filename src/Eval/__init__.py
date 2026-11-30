@@ -10,6 +10,7 @@ from src.Eval.evaluator import (
     print_metrics_summary,
     save_evaluation_results,
 )
+from src.Eval.losses import MaskedPinballLoss
 from src.Eval.metrics import (
     compute_all_metrics,
     compute_metrics_slice,
@@ -25,9 +26,10 @@ from src.Eval.plots import (
 )
 
 __all__ = [
-    # Metriche
+    # Metriche & Loss
     "compute_all_metrics",
     "compute_metrics_slice",
+    "MaskedPinballLoss",
     # Baseline
     "DeterministicPersistenceBaseline",
     "ProbabilisticPersistenceBaseline",
