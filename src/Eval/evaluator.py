@@ -322,6 +322,9 @@ def flatten_metrics_report(report: Mapping[str, Any]) -> pd.DataFrame:
     if "overall" in report:
         _add_row("overall", "all", "", report["overall"])
 
+    if "macro_overall" in report:
+        _add_row("macro_overall", "all", "", report["macro_overall"])
+
     for target_key, m in report.get("by_target", {}).items():
         _add_row("by_target", target_key, "", m)
 
@@ -371,7 +374,13 @@ def print_metrics_summary(
             vals = "".join(_fmt_metric(m.get(c), width=9, precision=4) for c in cols)
             print(f"{label:<14}{vals}")
 
-    _print_block("Overall", {"overall": report["overall"]})
+    overall_block: dict[str, Mapping[str, Any]] = {}
+    if "overall" in report:
+        overall_block["overall"] = report["overall"]
+    if "macro_overall" in report:
+        overall_block["macro_overall"] = report["macro_overall"]
+
+    _print_block("Overall", overall_block)
     _print_block("By Target", report.get("by_target", {}))
     _print_block("By Horizon", report.get("by_step", {}))
 
@@ -452,8 +461,8 @@ def build_comparison_table(
         rep = load_evaluation_report(item) if isinstance(item, (str, Path)) else item
         meta = rep.get("metadata", {})
 
-        if section == "overall":
-            slice_dict = rep.get("overall", {})
+        if section in ("overall", "macro_overall"):
+            slice_dict = rep.get(section, {})
         else:
             sec_map = rep.get(section, {})
             if group is None:

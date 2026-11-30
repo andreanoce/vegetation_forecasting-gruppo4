@@ -81,6 +81,31 @@ def _empty_metrics_dict(q_arr: np.ndarray) -> dict[str, float | int]:
     )
     return result
 
+def _compute_macro_average(
+    by_target: dict[str, dict[str, float | int]],
+    q_arr: np.ndarray,
+) -> dict[str, float | int]:
+    """
+    Calcola la media aritmetica equa (peso 1/C per ciascun indice) delle metriche in `by_target`.
+    I conteggi (`n_valid`, `n_mase_valid`) vengono sommati per mantenere lo stesso schema di `overall`.
+    """
+    template = _empty_metrics_dict(q_arr)
+    if not by_target:
+        return template
+
+    count_keys = {"n_valid", "n_mase_valid"}
+    result: dict[str, float | int] = {}
+    for key in template:
+        if key in count_keys:
+            result[key] = int(sum(int(m.get(key, 0)) for m in by_target.values()))
+        else:
+            vals = [
+                float(m[key])
+                for m in by_target.values()
+                if m.get(key) is not None and np.isfinite(m[key])
+            ]
+            result[key] = float(np.mean(vals)) if vals else float("nan")
+    return result
 
 def compute_metrics_slice(
     y_true: np.ndarray,
@@ -266,6 +291,8 @@ def compute_all_metrics(
             quantiles=q_arr,
         )
 
+    macro_overall = _compute_macro_average(by_target, q_arr)
+
     # 3. Per orizzonte (step_1, step_2, step_3)
     by_step: dict[str, dict[str, float | int]] = {}
     by_step_and_target: dict[str, dict[str, dict[str, float | int]]] = {}
@@ -295,6 +322,7 @@ def compute_all_metrics(
         "n_samples": int(n_samples),
         "quantiles": [float(q) for q in q_arr],
         "overall": overall,
+        "macro_overall": macro_overall,
         "by_target": by_target,
         "by_step": by_step,
         "by_step_and_target": by_step_and_target,
