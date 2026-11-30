@@ -190,6 +190,22 @@ class ProbabilisticPersistenceBaseline(nn.Module):
                     if np.any(mask_hc):
                         buckets[h][c].append(residuals[mask_hc, h, c])
 
+        if total_samples == 0:
+            raise ValueError(
+                "Impossibile eseguire fit(): il dataloader non ha restituito alcun campione."
+            )
+
+        has_any_valid = any(
+            buckets[h][c]
+            for h in range(self.n_steps)
+            for c in range(self.n_targets)
+        )
+        if not has_any_valid:
+            raise ValueError(
+                "Impossibile eseguire fit(): nessun residuo valido trovato nel dataloader "
+                "(verifica 'target_valid', 'target_raw' e 'last_clear_target_raw')."
+            )
+
         rq = np.zeros((self.n_steps, self.n_targets, self.n_quantiles), dtype=np.float32)
         for h in range(self.n_steps):
             for c in range(self.n_targets):
