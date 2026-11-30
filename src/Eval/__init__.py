@@ -21,6 +21,7 @@ from src.Eval.plots import (
     plot_forecast_examples,
     plot_horizon_degradation,
     plot_model_comparison,
+    plot_reliability_diagram,
 )
 
 __all__ = [
@@ -42,6 +43,7 @@ __all__ = [
     "plot_horizon_degradation",
     "plot_climate_breakdown",
     "plot_calibration_summary",
+    "plot_reliability_diagram",
     "plot_forecast_examples",
     "generate_all_report_plots",
 ]

@@ -16,7 +16,7 @@ import numpy as np
 import pandas as pd
 import seaborn as sns
 
-from src.Eval.evaluator import _sanitize_prefix, build_comparison_table
+from src.Eval.evaluator import _sanitize_prefix, build_comparison_table, load_evaluation_report
 from src.Eval.metrics import (
     CLIMATE_CLASSES,
     QUANTILES,
@@ -36,8 +36,8 @@ METRIC_LABELS: dict[str, str] = {
     "calibration_error": "Calibration Error",
     "mpiw": "MPIW (Interval Width)",
     "quantile_crossing_rate": "Quantile Crossing Rate",
+    "quantile_calibration_error": "Quantile Calibration Error (ECE)",
 }
-
 
 def _safe_float(val: Any) -> float:
     """Converte scalari o None in float (restituendo NaN se mancante/non numerico)."""
@@ -443,6 +443,139 @@ def plot_calibration_summary(
 
     return _finalize_figure(fig, save_path, dpi=dpi, close=close)
 
+def plot_reliability_diagram(
+    data: Union[Mapping[str, Any], Sequence[Union[str, Path, Mapping[str, Any]]]],
+    section: str = "overall",
+    save_path: Union[str, Path, None] = None,
+    title: str | None = None,
+    dpi: int = 300,
+    close: bool = True,
+) -> Path | None:
+    """
+    Reliability Diagram (calibrazione marginale per singolo quantile):
+    confronta il livello nominale q_k (asse X) con la copertura empirica P(y <= y_hat_{q_k})
+    (asse Y) rispetto alla diagonale ideale y = x.
+
+    Accetta:
+      - un singolo report (mostra Overall + NDVI/GNDVI/EVI), oppure
+      - una sequenza di report o percorsi JSON (confronta più modelli/split).
+    """
+    curves: list[tuple[str, np.ndarray, np.ndarray, float, bool]] = []
+
+    def _extract_curve(
+        slice_dict: Mapping[str, Any],
+        q_vals: Sequence[float],
+    ) -> tuple[np.ndarray, np.ndarray, float] | None:
+        q_arr = np.asarray(q_vals, dtype=np.float64)
+        emp = np.array(
+            [
+                _safe_float(slice_dict.get(f"empirical_coverage_q{int(round(q * 100)):02d}"))
+                for q in q_arr
+            ],
+            dtype=np.float64,
+        )
+        if not np.any(np.isfinite(emp)):
+            return None
+        ece = _safe_float(slice_dict.get("quantile_calibration_error"))
+        if not math.isfinite(ece):
+            ece = float(np.nanmean(np.abs(emp - q_arr)))
+        return q_arr, emp, ece
+
+    if isinstance(data, Mapping):
+        meta = data.get("metadata", {})
+        model_name = meta.get("model_name", "Model")
+        split_name = meta.get("split", "eval")
+        q_vals = data.get("quantiles", QUANTILES)
+
+        for t_name, m_dict in data.get("by_target", {}).items():
+            extracted = _extract_curve(m_dict, q_vals)
+            if extracted is not None:
+                curves.append((t_name, *extracted, False))
+
+        overall_slice = data.get(section, data.get("overall", {}))
+        extracted_ov = _extract_curve(overall_slice, q_vals)
+        if extracted_ov is not None:
+            ov_label = "Macro Overall" if section == "macro_overall" else "Overall"
+            curves.append((ov_label, *extracted_ov, True))
+
+        default_title = f"Quantile Reliability Diagram — {model_name} [{split_name}]"
+    else:
+        for item in data:
+            rep = load_evaluation_report(item) if isinstance(item, (str, Path)) else item
+            meta = rep.get("metadata", {})
+            lbl = f"{meta.get('model_name', 'Model')} [{meta.get('split', 'eval')}]"
+            q_vals = rep.get("quantiles", QUANTILES)
+            slice_dict = rep.get(section, rep.get("overall", {}))
+            extracted = _extract_curve(slice_dict, q_vals)
+            if extracted is not None:
+                curves.append((lbl, *extracted, False))
+        default_title = "Quantile Reliability Diagram — Model Comparison"
+
+    if not curves:
+        raise ValueError(
+            "Nessuna metrica 'empirical_coverage_qXX' valida trovata per il Reliability Diagram."
+        )
+
+    palette = sns.color_palette("colorblind", n_colors=max(len(curves), 3))
+    markers = ("o", "s", "^", "D", "v", "P")
+
+    with sns.axes_style("whitegrid"):
+        fig, ax = plt.subplots(figsize=(6.2, 5.4))
+
+        # Diagonale ideale y = x
+        ax.plot(
+            [0.0, 1.0],
+            [0.0, 1.0],
+            color="#c0392b",
+            linestyle="--",
+            linewidth=1.5,
+            label="Ideal Calibration (y = x)",
+            zorder=2,
+        )
+
+        all_ticks: set[float] = set()
+        color_idx = 0
+        for label, q_arr, emp, ece, is_overall in curves:
+            all_ticks.update(q_arr.tolist())
+            legend_lbl = f"{label} (ECE={ece:.3f})" if math.isfinite(ece) else label
+            if is_overall:
+                ax.plot(
+                    q_arr,
+                    emp,
+                    marker="X",
+                    linestyle="--",
+                    linewidth=2.3,
+                    markersize=7.5,
+                    color="#2c3e50",
+                    label=legend_lbl,
+                    zorder=4,
+                )
+            else:
+                ax.plot(
+                    q_arr,
+                    emp,
+                    marker=markers[color_idx % len(markers)],
+                    linewidth=2.0,
+                    markersize=6.5,
+                    color=palette[color_idx % len(palette)],
+                    label=legend_lbl,
+                    zorder=3,
+                )
+                color_idx += 1
+
+        ticks = sorted(all_ticks)
+        ax.set_xticks(ticks)
+        ax.set_xticklabels([f"q{int(round(t * 100)):02d}\n({t:.1f})" for t in ticks], fontsize=9.5)
+        ax.set_xlim(-0.02, 1.02)
+        ax.set_ylim(-0.02, 1.02)
+        ax.set_aspect("equal", adjustable="box")
+        ax.set_xlabel("Nominal Quantile Level", fontsize=10)
+        ax.set_ylabel("Empirical Coverage  P(y ≤ ŷ_q)", fontsize=10)
+        ax.set_title(title or default_title, fontsize=11, fontweight="bold")
+        ax.legend(frameon=True, fontsize=8.5, loc="upper left")
+        fig.tight_layout()
+
+    return _finalize_figure(fig, save_path, dpi=dpi, close=close)
 
 def plot_forecast_examples(
     y_true: Any,
@@ -702,6 +835,20 @@ def generate_all_report_plots(
     )
     if p_cal is not None:
         saved["calibration"] = p_cal
+
+    rep_quantiles = report.get("quantiles", QUANTILES)
+    first_cov_key = f"empirical_coverage_q{int(round(float(rep_quantiles[0]) * 100)):02d}"
+    if first_cov_key in report.get("overall", {}):
+        try:
+            p_rel = plot_reliability_diagram(
+                data=report,
+                save_path=out_dir / f"{prefix}_reliability.png",
+                dpi=dpi,
+            )
+            if p_rel is not None:
+                saved["reliability"] = p_rel
+        except ValueError:
+            pass
 
     preds_bundle = predictions if predictions is not None else report.get("predictions")
     if preds_bundle is not None and "y_true" in preds_bundle and "y_pred" in preds_bundle:

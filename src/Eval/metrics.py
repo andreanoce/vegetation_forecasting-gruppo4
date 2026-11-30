@@ -56,7 +56,6 @@ def _validate_quantiles(quantiles: Sequence[float]) -> tuple[np.ndarray, int]:
         raise ValueError(f"La lista dei quantili deve includere la mediana 0.5, ricevuti: {quantiles}.")
     return q_arr, int(median_matches[0])
 
-
 def _empty_metrics_dict(q_arr: np.ndarray) -> dict[str, float | int]:
     """Restituisce un dizionario metriche vuoto (tutti NaN, conteggi a 0) per slice senza dati validi."""
     result: dict[str, float | int] = {
@@ -73,8 +72,15 @@ def _empty_metrics_dict(q_arr: np.ndarray) -> dict[str, float | int]:
             "crps": float("nan"),
             "picp": float("nan"),
             "calibration_error": float("nan"),
+            "quantile_calibration_error": float("nan"),
             "mpiw": float("nan"),
             "quantile_crossing_rate": float("nan"),
+        }
+    )
+    for q in q_arr:
+        result[f"empirical_coverage_q{int(round(q * 100)):02d}"] = float("nan")
+    result.update(
+        {
             "n_valid": 0,
             "n_mase_valid": 0,
         }
@@ -173,6 +179,8 @@ def compute_metrics_slice(
     picp = float(np.mean((yt >= y_low) & (yt <= y_high)))
     nominal_coverage = float(q_arr[-1] - q_arr[0])
     calibration_error = float(abs(picp - nominal_coverage))
+    emp_cov_per_q = np.mean(yt[:, None] <= yp, axis=0)  # (Q,) -> P(y <= y_hat_q)
+    quantile_calibration_error = float(np.mean(np.abs(emp_cov_per_q - q_arr)))
     mpiw = float(np.mean(y_high - y_low))
 
     # Quantile crossing: almeno una coppia adiacente viola q_k <= q_{k+1}
@@ -194,14 +202,20 @@ def compute_metrics_slice(
             "crps": crps,
             "picp": picp,
             "calibration_error": calibration_error,
+            "quantile_calibration_error": quantile_calibration_error,
             "mpiw": mpiw,
             "quantile_crossing_rate": quantile_crossing_rate,
+        }
+    )
+    for idx_q, q in enumerate(q_arr):
+        result[f"empirical_coverage_q{int(round(q * 100)):02d}"] = float(emp_cov_per_q[idx_q])
+    result.update(
+        {
             "n_valid": n_valid,
             "n_mase_valid": n_mase_valid,
         }
     )
     return result
-
 
 def compute_all_metrics(
     y_true: Any,
