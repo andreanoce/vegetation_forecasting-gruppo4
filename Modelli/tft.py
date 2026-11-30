@@ -33,8 +33,8 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch.nn.utils.rnn import pack_padded_sequence, pad_packed_sequence
 
-import cnn_grud
-from cnn_grud import evaluate, meteo_columns, pinball_loss, run_epoch  # noqa: F401 (interfaccia)
+from Modelli import cnn_grud
+from Modelli.cnn_grud import evaluate, meteo_columns, pinball_loss, run_epoch  # noqa: F401 (interfaccia)
 from preprocess import VEGETATION_INDEX_COLUMNS, ArcsinhScaler
 
 NAME = "tft"

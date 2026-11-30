@@ -37,7 +37,7 @@ import numpy as np
 import torch
 from torch.utils.data import Subset
 
-import cnn_grud as module
+from Modelli import cnn_grud as module
 from main import get_device
 from metrics import format_table, save_json
 from preprocess import build_datasets, make_loader
