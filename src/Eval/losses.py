@@ -141,9 +141,10 @@ class MaskedPinballLoss(nn.Module):
 
         denom = weights.sum()
         zero_attached = y_pred.sum() * 0.0
+        safe_denom = torch.where(denom > 0.0, denom, torch.ones_like(denom))
         pinball_loss = torch.where(
             denom > 0.0,
-            (pinball_per_elem * weights).sum() / denom.clamp_min(1.0),
+            (pinball_per_elem * weights).sum() / safe_denom,
             zero_attached,
         )
 
@@ -154,9 +155,10 @@ class MaskedPinballLoss(nn.Module):
                 c_elem = crossing.mean(dim=-1)
                 c_weights = valid_mask.to(dtype=y_pred.dtype)
                 c_denom = c_weights.sum()
+                safe_c_denom = torch.where(c_denom > 0.0, c_denom, torch.ones_like(c_denom))
                 crossing_penalty = torch.where(
                     c_denom > 0.0,
-                    (c_elem * c_weights).sum() / c_denom.clamp_min(1.0),
+                    (c_elem * c_weights).sum() / safe_c_denom,
                     zero_attached,
                 )
             else:
