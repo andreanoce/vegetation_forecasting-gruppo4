@@ -30,6 +30,7 @@ DEFAULT_SUMMARY_METRICS = (
     "mpiw",
     "quantile_crossing_rate",
 )
+TARGET_LEAKAGE_KEYS = ("target_raw", "target_norm", "target_valid")
 
 
 def _to_numpy(arr: Any, dtype: Any | None = None) -> np.ndarray:
@@ -42,10 +43,17 @@ def _to_numpy(arr: Any, dtype: Any | None = None) -> np.ndarray:
 def _move_batch_to_device(
     batch: Mapping[str, Any],
     device: torch.device,
+    exclude_keys: Sequence[str] = (),
 ) -> dict[str, Any]:
-    """Sposta su 'device' tutti i tensori PyTorch del batch lasciando intatti eventuali metadati."""
+    """
+    Sposta su 'device' tutti i tensori PyTorch del batch, escludendo eventuali
+    chiavi (es. target futuri) per prevenire data leakage durante l'inferenza.
+    """
+    excluded = set(exclude_keys)
     moved: dict[str, Any] = {}
     for key, val in batch.items():
+        if key in excluded:
+            continue
         if isinstance(val, torch.Tensor):
             moved[key] = val.to(device, non_blocking=(device.type == "cuda"))
         else:
@@ -166,7 +174,11 @@ def evaluate_model(
                 if "target_raw" not in batch:
                     raise KeyError("Chiave obbligatoria 'target_raw' mancante nel batch.")
 
-                batch_dev = _move_batch_to_device(batch, torch_device)
+                batch_dev = _move_batch_to_device(
+                    batch,
+                    torch_device,
+                    exclude_keys=TARGET_LEAKAGE_KEYS,
+                )
                 raw_out = model(batch_dev)
 
                 if not isinstance(raw_out, torch.Tensor):
