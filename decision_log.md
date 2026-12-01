@@ -386,3 +386,9 @@ Si adatta la procedura originale di Gabriele (`Modelli/finetune.py`, `dbc403f6`)
 - `pipeline` usa per default entrambi i modelli, 128 finestre fit, una epoca, scaler comune fit-only e manifest fisso; confronta gli artefatti soltanto a parita' di ID, target, maschere, scaler, codice e provenance. Baseline di persistenza deduplicate nella tabella comune dopo controllo di identita'. Le metriche di controllo ricavate dalle predizioni non sostituiscono `src/Eval`.
 - Check delle sole popolazioni autorizzate; no forward/metriche sulla calibration, ID/OOD non utilizzabili. Predict custom solo debug e percorso esterno. Gate P.5.1 preservati. Checkpoint di vecchio codice non ricaricabili dal nuovo orchestrator fixed-manifest.
 - `session.json` distingue pending/running/verified/failed, directory nuove, errori espliciti e nessuna ripresa automatica: i checkpoint sono di inferenza, non resume. La campagna M0-M5, Ridge, ablation, compact, freeze e calibrazione definitiva restano estensioni successive alla revisione tecnica. Non eseguire merge senza revisione e autorizzazione del gruppo.
+
+### P.5.3 - Baseline residuale Ridge
+
+**Data:** 1 dicembre 2026
+
+**Decisione:** implementare B2 history point, B3 history OOF probabilistica e B4 weather future point dal protocollo A.5.2.8, senza calendario o nuove feature. Conservare B0/B1 di Andrea e l'evaluator comune. Per B3 stimare i quantili dai residui dei tre fold spaziali interni al fit; nessun uso della selection per stimare coefficienti o quantili. B4 solo diagnostica puntuale; nessun ampliamento del piano. Modulo NumPy separato, runner e verificatore di reload, stesse popolazioni P.5.2. I risultati della fase EDA motivano il confronto, non sono risultati della campagna M. Il lavoro prosegue sul branch gianluca. Validazione Mac completata.

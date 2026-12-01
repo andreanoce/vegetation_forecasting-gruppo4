@@ -278,3 +278,14 @@ La pipeline A.5.1a rimane la base. Si aggiungono reservation delle aree interne,
 ## Protocollo sperimentale P.5.1 (candidato)
 
 Il manifest A.5.2.8 e' versionato in `configs/split_manifest.json`; `configs/experiment_plan.json` e' la specifica della campagna, non ancora un runner. Per i nuovi training usare `--fixed-manifest` (obbligatorio senza `--limit`) e `--val-reduction equal`, senza `--calibration-fraction`. Il seed 2026 dei subset pilot non dipende dal seed della rete. Prima del fit si verifica il metadata snapshot e si controllano gli ID del Dataset reale. Le partizioni riservate non sono usate per early stopping, baseline o ranking. La calibrazione del protocollo fisso, la valutazione ufficiale e la valutazione custom sono sospese fino al freeze P.5.6. I vecchi smoke test con reservation casuale restano supportati come debug, non come evidenza scientifica. Per verificare il Dataset: `python -m scripts.verify_experiment_manifest --scaler-path runs/a51_scaler/scaler.json`. Dettagli in `docs/p51_manifest.md`.
+
+## P.5.3 - Baseline Ridge
+
+Estensione scientifica validata sul Mac. Vedi [protocollo Ridge](docs/p53_ridge.md). Smoke interno:
+
+```bash
+python -m scripts.run_ridge --scaler-path runs/a51_scaler/scaler.json --limit 128 --run-dir runs/ridge_debug
+python -m scripts.verify_ridge --run-dir runs/ridge_debug
+```
+
+Il fit completo e' riservato alla campagna scientifica approvata. Nessun accesso agli split ufficiali o fit sulla calibration.

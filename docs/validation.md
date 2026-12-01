@@ -199,3 +199,16 @@ Smoke test tecnici, non risultati scientifici definitivi.
 - Su Apple Silicon utilizzare Python ARM64 nativo,
   evitando interpreti Anaconda x86_64.
 - Nessuna valutazione ufficiale effettuata.
+
+## Validazione P.5.3 - 1 dicembre 2026
+
+- Suite automatica: 68/68 test superati.
+- Ridge History point, Ridge History OOF e Ridge Weather Future verificate.
+- Smoke test: 128 finestre fit, 32 per ciascuna selection.
+- Tre fold spaziali OOF disgiunti.
+- Sei report interni verificati.
+- Reload esatto di quantili e report.
+- ID, target e maschere identici alla sessione neurale P.5.2.
+- Nessun fit o valutazione sulla calibration o sugli split ufficiali.
+
+Risultati diagnostici, non conclusioni scientifiche definitive.
