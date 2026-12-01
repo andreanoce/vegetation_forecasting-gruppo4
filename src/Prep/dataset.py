@@ -8,24 +8,15 @@ from torch.utils.data import DataLoader, Dataset
 from src.config import (
     SEED,
     WEATHER_COLS,
+    TRAIN_CUTOFF_DATE,
+    VAL_START_DATE,
+    SPATIAL_VAL_AREAS,
+    CLIMATE_DROPOUT_PROB,
+    WEATHER_DROPOUT_PROB,
     resolve_dataset_folder,
 )
 from src.Prep.preprocessing import apply_weather_sensor_dropout, preprocess_window
 from src.Prep.scaler import ArcsinhScaler
-
-# 8 aree stratificate per clima riservate alla validazione spaziale (coprono BSk, Csa, Csb, Cfa, Cfb, Dfb, Dfc, unknown
-# senza svuotare nessuna classe rara come Dfa dal training set)
-SPATIAL_VAL_AREAS = {
-    "29TPH.npz",  # Csb
-    "30TYR.npz",  # Cfb
-    "31TDH.npz",  # Csa
-    "32TNR.npz",  # Cfa
-    "32VMM.npz",  # Dfc
-    "32VPP.npz",  # unknown
-    "34TDQ.npz",  # Dfb
-    "34TEL.npz",  # BSk
-}
-
 
 def _to_iso_date(val: Any) -> str:
     """Estrae 'YYYY-MM-DD' da stringhe, numpy.str_, bytes o datetime64."""
@@ -71,11 +62,11 @@ class GreenEarthNetDataset(Dataset):
         split: Union[str, Path, None] = None,
         data_dir: Union[str, Path, None] = None,
         scaler: ArcsinhScaler | None = None,
-        train_cutoff_date: str = "2019-07-01",
-        val_start_date: str = "2019-07-08",
+        train_cutoff_date: str = TRAIN_CUTOFF_DATE,
+        val_start_date: str = VAL_START_DATE,
         spatial_val_areas: set[str] | None = None,
-        climate_dropout_prob: float = 0.25,
-        weather_dropout_prob: float = 0.0,
+        climate_dropout_prob: float = CLIMATE_DROPOUT_PROB,
+        weather_dropout_prob: float = WEATHER_DROPOUT_PROB,
         cache_in_ram: bool | None = None,
     ):
         super().__init__()
@@ -259,6 +250,8 @@ def create_dataloader(
     num_workers: int = 0,
     data_dir: Union[str, Path, None] = None,
     scaler: ArcsinhScaler | None = None,
+    *,
+    seed: int = SEED,
     **dataset_kwargs: Any,
 ) -> DataLoader:
     """
@@ -277,7 +270,7 @@ def create_dataloader(
         **dataset_kwargs,
     )
     shuffle = resolved_split == "train"
-    generator = torch.Generator().manual_seed(SEED) if shuffle else None
+    generator = torch.Generator().manual_seed(seed) if shuffle else None
 
     return DataLoader(
         dataset,

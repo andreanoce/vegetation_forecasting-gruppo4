@@ -58,6 +58,7 @@ def inspect_split(
     batch_size: int,
     num_workers: int,
     verbose_shapes: bool = False,
+    seed: int = SEED,
 ) -> None:
     """Carica uno split, estrae un batch di prova e stampa il riepilogo del preprocessing."""
     label = split if split is not None else f"custom ({data_dir})"
@@ -70,6 +71,7 @@ def inspect_split(
         batch_size=batch_size,
         num_workers=num_workers,
         cache_in_ram=False,
+        seed=seed,
     )
     batch = next(iter(loader))
     verify_batch(batch)
@@ -105,6 +107,7 @@ def run_check(args: argparse.Namespace, scaler: ArcsinhScaler) -> None:
             scaler=scaler,
             batch_size=args.batch_size,
             num_workers=args.num_workers,
+            seed=args.seed,
             verbose_shapes=True,
         )
     elif args.split is not None and args.split != "all":
@@ -115,6 +118,7 @@ def run_check(args: argparse.Namespace, scaler: ArcsinhScaler) -> None:
             batch_size=args.batch_size,
             num_workers=args.num_workers,
             verbose_shapes=True,
+            seed=args.seed,
         )
     else:
         for idx, split_name in enumerate(ALL_SPLITS):
@@ -125,6 +129,7 @@ def run_check(args: argparse.Namespace, scaler: ArcsinhScaler) -> None:
                 batch_size=args.batch_size,
                 num_workers=args.num_workers,
                 verbose_shapes=(idx == 0),
+                seed=args.seed,
             )
 
     print("[2/2] Verifica completata: tutti i batch sono validi e pronti per il modello.")
@@ -139,6 +144,7 @@ def run_train(args: argparse.Namespace, scaler: ArcsinhScaler, device: torch.dev
         scaler=scaler,
         batch_size=args.batch_size,
         num_workers=args.num_workers,
+        seed=args.seed,
     )
     val_loader = create_dataloader(
         split="train_val",
@@ -146,6 +152,7 @@ def run_train(args: argparse.Namespace, scaler: ArcsinhScaler, device: torch.dev
         scaler=scaler,
         batch_size=args.batch_size,
         num_workers=args.num_workers,
+        seed=args.seed,
     )
     print(
         f"      Pronti {len(train_loader.dataset)} campioni di train e "
@@ -167,6 +174,7 @@ def run_eval(args: argparse.Namespace, scaler: ArcsinhScaler, device: torch.devi
         scaler=scaler,
         batch_size=args.batch_size,
         num_workers=args.num_workers,
+        seed=args.seed,
     )
     print(f"      Pronti {len(eval_loader.dataset)} campioni per l'inferenza su {device}.")
     print(

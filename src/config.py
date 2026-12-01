@@ -111,13 +111,41 @@ OFFICIAL_TRAIN_SCALER_STATS = {
     ],
 }
 
-# Seed globale per riproducibilità
-SEED = 42
+# ============================================================
+# Requisiti della consegna
+# ============================================================
 
-# Orizzonte e quantili richiesti dalla traccia
 HISTORY_CLEAR_SKY_STEPS = 3
 FORECAST_CLEAR_SKY_STEPS = 3
 QUANTILES = (0.1, 0.5, 0.9)
+
+
+# ============================================================
+# Configurazione sperimentale
+# ============================================================
+
+# Riproducibilità
+SEED = 42
+
+# Validazione temporale interna al training set ufficiale
+TRAIN_CUTOFF_DATE = "2019-07-01"
+VAL_START_DATE = "2019-07-08"
+
+# Aree riservate alla validazione spaziale
+SPATIAL_VAL_AREAS = {
+    "29TPH.npz",  # Csb
+    "30TYR.npz",  # Cfb
+    "31TDH.npz",  # Csa
+    "32TNR.npz",  # Cfa
+    "32VMM.npz",  # Dfc
+    "32VPP.npz",  # unknown
+    "34TDQ.npz",  # Dfb
+    "34TEL.npz",  # BSk
+}
+
+# Data augmentation opzionale, disattivata di default
+CLIMATE_DROPOUT_PROB = 0.0
+WEATHER_DROPOUT_PROB = 0.0
 
 # Le 21 feature in ordine esatto come nei file .npz
 FEATURE_NAMES = [
