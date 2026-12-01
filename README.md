@@ -246,3 +246,9 @@ Lo stato della roadmap viene aggiornato soltanto quando le attività sono state 
 Nel branch dedicato `gianluca/integration` il preprocessing rimane quello della Foundation. Sono importati e adattati i modelli dal commit `dbc403f6` e l'evaluation dal commit `d57f7f9a`. La nuova CLI provvisoria `python -m Modelli.main` usa esclusivamente `src/Prep` e `src/Eval`; `orchestrator.py` rimane il punto di ingresso dei controlli di preprocessing fino alla revisione P.5. Le precedenti indicazioni sullo stato della Foundation si riferiscono alla milestone v0.1.0, non a questa integrazione validata.
 
 Vedere [Integration A.5.1a](docs/integration_a51.md) per i comandi di verifica e le limitazioni. Calibrazione e fine-tuning non sono ancora collegati: manca il modulo di collegamento originario `Modelli/evaluation.py`. Le architetture, il criterio di selezione e le convenzioni metriche sono provvisori; non sono dichiarati risultati predittivi verificati.
+
+---
+
+## Estensione A.5.1b (validata)
+
+La pipeline A.5.1a rimane la base. Si aggiungono reservation delle aree interne, calibrazione empirica in scala originale e fine-tuning climatico CNN-GRU-D a budget fisso. Non si introduce il preprocessing alternativo. La CLI provvisoria accetta `--calibration-fraction` durante il training; `python -m Modelli.calibration` e `python -m Modelli.finetune` utilizzano il checkpoint generale. Vedere [Integration A.5.1b](docs/integration_a51b.md). L'estensione supera operativamente la precedente sospensione, ma il modulo originale `Modelli/evaluation.py` manca ancora nel branch modeling: il calibratore e' una nuova implementazione di riferimento, validata tecnicamente sul worktree, da confrontare con l'originale. Nessuna scelta sperimentale definitiva.

@@ -1,7 +1,7 @@
 """Entry point provvisorio A.5.1a; il preprocessing resta in src/Prep.
 
-Training e debug solo sulle partizioni interne. Calibrazione e fine-tuning
-restano sospesi in attesa del modulo originale di Gabriele.
+Training e debug solo sulle partizioni interne. Estensioni A.5.1b: reservation
+per calibration empirica e fine-tuning climatico a budget fisso.
 """
 from __future__ import annotations
 
@@ -23,6 +23,8 @@ from src.Eval import (DeterministicPersistenceBaseline, ProbabilisticPersistence
                       generate_all_report_plots)
 from src.Eval.contracts import make_loader, dataset_provenance
 from Modelli.training import MODELS, load_model_module, fit_model, load_checkpoint, code_identity
+from Modelli.advanced_protocol import (reserve_calibration, provenance_with_areas,
+                                       reconstruct_validation, sample_subset)
 
 INTERNAL = ("train_val_s", "train_val_t")
 OFFICIAL = ("val_id", "ood_s", "ood_t")
@@ -45,10 +47,16 @@ def parse_args():
     ap.add_argument("--scaler-path", type=Path, help="Scaler fit-only gia' verificato; solo training.")
     ap.add_argument("--val-reduction", choices=("pooled", "equal"), default="pooled",
                     help="Provvisorio: pinball normalizzata pooled o media equa delle due validation.")
+    ap.add_argument("--calibration-fraction", type=float, default=0.,
+                    help="Riserva intere aree da entrambe le validation; 0 disabilita.")
     ap.add_argument("--baselines", action="store_true", help="Stima baseline solo sul fit durante training.")
     ap.add_argument("--plots", action="store_true")
     ap.add_argument("--official-final", action="store_true", help="Evaluation ufficiale esplicita, solo dopo freeze.")
     args = ap.parse_args()
+    if not np.isfinite(args.calibration_fraction) or not 0 <= args.calibration_fraction <= .5:
+        ap.error("calibration-fraction deve essere in [0, 0.5].")
+    if args.calibration_fraction and args.mode != "train":
+        ap.error("Reservation di calibration solo in modalita' train.")
     if min(args.batch, args.val_batch, args.epochs, args.patience) <= 0 or args.limit < 0 or args.num_workers < 0:
         ap.error("Batch, epochs, patience positivi; limit e workers non negativi.")
     if args.mode == "train":
@@ -121,14 +129,15 @@ def evaluate_and_save(model, loader, scaler, device, split, run_dir, *, name=Non
 
 def checkpoint_info(path, ck):
     return {"path": str(Path(path).resolve()), "sha256": hashlib.sha256(Path(path).read_bytes()).hexdigest(),
-            "epoch": ck["epoch"], "debug": ck["debug"], "code": ck["code"]}
+            "epoch": ck["epoch"], "debug": ck["debug"], "code": ck["code"],
+            "calibration": ck.get("calibration"), "finetuning": ck["provenance"].get("finetuning")}
 
 
 def main():
     args = parse_args()
     set_seed(args.seed)
     device = select_device(args.device)
-    print(f"A.5.1a | {args.mode} | {device}", flush=True)
+    print(f"A.5.1b | {args.mode} | {device}", flush=True)
     if args.mode == "train":
         run_dir = safe_run_dir(args.run_dir, None)
         scaler = ArcsinhScaler.from_json(args.scaler_path) if args.scaler_path else ArcsinhScaler.fit_on_train()
@@ -137,10 +146,20 @@ def main():
         scaler.to_json(run_dir / "scaler.json")
         train = selected_dataset("train", scaler, args.limit, args.seed)
         val_limit = max(1, args.limit // 4) if args.limit else 0
-        vals = {s: selected_dataset(s, scaler, val_limit, args.seed) for s in INTERNAL}
+        reserved = None
+        if args.calibration_fraction:
+            vals, reserved = {}, {}
+            for s in INTERNAL:
+                full = selected_dataset(s, scaler, 0, args.seed)
+                vals[s], cal = reserve_calibration(full, args.calibration_fraction, args.seed, val_limit)
+                reserved[s] = provenance_with_areas(cal)
+            (run_dir / "calibration_reserved.json").write_text(json.dumps(reserved, indent=2, allow_nan=False), encoding="utf-8")
+        else:
+            vals = {s: selected_dataset(s, scaler, val_limit, args.seed) for s in INTERNAL}
         tr = make_loader(train, args.batch, shuffle=True, seed=args.seed, num_workers=args.num_workers)
         va = {s: make_loader(ds, args.val_batch, seed=args.seed, num_workers=args.num_workers) for s, ds in vals.items()}
-        model, scaler, ck = fit_model(load_model_module(args.model), args, tr, va, scaler, device, run_dir)
+        model, scaler, ck = fit_model(load_model_module(args.model), args, tr, va, scaler, device, run_dir,
+                                      calibration_reserved=reserved)
         ck_info = checkpoint_info(run_dir / "best.pt", ck)
         models = {args.model: model}
         if args.baselines:
@@ -162,9 +181,26 @@ def main():
         if ck["code"]["code_sha256"] != code_identity()["code_sha256"]:
             raise ValueError("Codice diverso dal checkpoint; verificare prima dell'evaluation ufficiale.")
     run_dir = safe_run_dir(args.run_dir, args.data_dir)
-    ds = selected_dataset(args.split, scaler, args.limit, args.seed, args.data_dir)
+    ft = ck["provenance"].get("finetuning")
+    reserved = ck["provenance"].get("calibration_reserved")
+    if args.split in (*INTERNAL, "train_val") and (reserved is not None or ft is not None):
+        if args.split == "train_val":
+            raise ValueError("Checkpoint con reservation o fine-tuning: indicare train_val_s o train_val_t separatamente.")
+        if ft is None:
+            selection, _ = reconstruct_validation(scaler, ck["args"], ck["provenance"]["validation"], reserved)
+        else:
+            selection, _ = reconstruct_validation(scaler, ft["parent_recipe"], ft["parent_selection"],
+                                                   ft["parent_calibration_reserved"])
+        ds = sample_subset(selection[args.split], args.limit, args.seed)
+    else:
+        ds = selected_dataset(args.split, scaler, args.limit, args.seed, args.data_dir)
     loader = make_loader(ds, args.val_batch, seed=args.seed, num_workers=args.num_workers)
-    evaluate_and_save(model, loader, scaler, device, args.split, run_dir, name=ck["name"],
+    name = ck["name"]
+    if ck.get("calibration") is not None:
+        name += "_calibrated"
+    if ft is not None:
+        name += "_" + ft["variant"]
+    evaluate_and_save(model, loader, scaler, device, args.split, run_dir, name=name,
                       plots=args.plots, inference_only=args.mode == "predict",
                       checkpoint=checkpoint_info(args.ckpt, ck))
 

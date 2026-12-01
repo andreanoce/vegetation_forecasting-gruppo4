@@ -56,3 +56,9 @@ I test sintetici costruiscono anche un batch senza alcuna chiave target, verific
 - Checkpoint originali senza scaler e protocollo non vengono accettati. Non e' implementato resume optimizer/scheduler.
 - Il fine-tuning e la calibrazione originali restano da recuperare e adattare in A.5.1b. Non viene inventata un'implementazione sostitutiva attribuita a Gabriele.
 - Le nuove funzionalita' hanno superato la suite di test sui sorgenti integrati e gli smoke test CPU/MPS sui dati reali. Vedere docs/validation.md. Nessun addestramento completo, nessuna scelta architetturale finale, nessun merge.
+
+---
+
+## Estensione successiva A.5.1b
+
+Le limitazioni relative a calibrazione e fine-tuning indicate sopra descrivono lo stato di A.5.1a. La nuova implementazione validata tecnicamente e le istruzioni sono in [integration_a51b.md](integration_a51b.md). Rimane aperto il confronto con il modulo originale di Gabriele; non attribuire il nuovo calibratore al suo lavoro.

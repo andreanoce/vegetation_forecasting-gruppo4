@@ -340,3 +340,25 @@ gianluca/integration, senza merge verso main.
 Le evidenze sono registrate in docs/validation.md.
 Le decisioni scientifiche restano demandate ad A.5.2.
 Calibrazione e fine-tuning rimangono nel perimetro A.5.1b.
+
+---
+
+## DL-015 — Reservation interna e calibrazione empirica degli intervalli
+
+**Data:** 1 dicembre 2026
+
+**Componente:** Calibration / Experimental methodology
+
+**Stato:** validato tecnicamente in A.5.1b.
+
+Il modulo originale `Modelli/evaluation.py` risulta assente al commit `dbc403f6`. Si conserva l'idea documentata di un fattore per indice attorno alla mediana; nuova implementazione esplicitamente indipendente in scala raw. Si riservano aree intere da ciascuna validation interna prima del training, per separare early stopping da stima dei fattori. Quantile empirico per ordine statistico dei moltiplicatori minimi di copertura, nominale 0.8; nessuna garanzia conformale, dati dipendenti, coverage non necessariamente generalizzabile. Niente fit di calibration su ID/OOD. Checkpoint derivato distinto; si conservano mediana e modello originale, scala, conteggi, provenienza e hash del genitore. Valutazione su selection gia' utilizzata per early stopping: diagnostica, non stima indipendente. La scelta di fraction, pooling, strategia e dimensioni minime resta ad A.5.2.
+
+## DL-016 — Fine-tuning climatico a budget di aggiornamenti confrontabile
+
+**Data:** 1 dicembre 2026
+
+**Componente:** Modeling / Fine-tuning
+
+**Stato:** validato tecnicamente in A.5.1b.
+
+Si adatta la procedura originale di Gabriele (`Modelli/finetune.py`, `dbc403f6`) conservando modello generale, specializzato, controllo generale aggiuntivo e from scratch. Il controllo generale usa un campione di uguale dimensione dalla stessa popolazione di fit del genitore, non l'intero fit per un numero uguale di epoche. Tutte le varianti addestrate hanno uguale batch size, numero di finestre, epoche, LR e weight decay; budget fisso senza early stopping o scheduler durante il confronto. Batch senza supervisione bloccano il confronto. Congelamento opzionale dei pesi di CNN/encoder nelle due varianti preaddestrate; dropout resta attivo in training, from scratch allena tutti i pesi. Lo scaler comune non viene ristimato; media storica GRU-D della variante scratch stimata solo sul suo subset. Seed prima della costruzione, provenance e hash del genitore. Confronto sulla selection per classe e complemento; gruppi vuoti segnalati, niente ID/OOD. Il flag debug e' ereditato. Auto-climate e limiti di finestre sono soltanto per smoke test; non determinano una scelta scientifica. Se freeze e' attivo, scratch vs fine-tuned non isola solo il pretraining (diversa trainabilita'). A.5.2 decide protocollo, budget e classi effettivi.

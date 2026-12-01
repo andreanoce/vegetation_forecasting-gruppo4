@@ -123,3 +123,34 @@ Gli smoke test non costituiscono esperimenti di performance
 e non autorizzano una scelta architetturale definitiva.
 Calibrazione, fine-tuning, Hidden Test reale, training completo
 e convenzioni metriche definitive rimangono da verificare.
+
+---
+
+## Validazione A.5.1b - 1 dicembre 2026
+
+- CPU: 43/43 test automatici superati.
+- MPS: 7/7 nuovi test automatici superati.
+- Training generale: 128 finestre di fit, una epoca.
+- Reservation: 25% delle aree per ciascuna validation.
+- 32 finestre per ciascun subset di selection e calibration.
+- Calibration empirica CPU/MPS completata.
+- 192 osservazioni valide per indice nella calibration.
+- Fattori NDVI/GNDVI/EVI: 0.601588, 0.656178, 0.523014.
+- Coverage empirica dopo calibration: 80.2083% per indice.
+- Mediane, pesi originali e sample ID invariati.
+- Fine-tuning climatico Csa: 16 finestre per variante.
+- Due optimizer steps per ciascuna variante addestrata.
+- CPU: fine-tuning senza freeze.
+- MPS: freeze di CNN ed encoder verificato.
+- Reload dei checkpoint calibrati: predizioni identiche
+  alle rispettive esecuzioni originali.
+- Verifica degli artefatti CPU/MPS superata.
+- Predict calibrato su dati sintetici senza target superato.
+- Nessun utilizzo degli split ufficiali ID/OOD.
+
+Esito: integrazione A.5.1b validata tecnicamente.
+
+La calibrazione e' un'implementazione indipendente di riferimento.
+Rimane aperto il confronto con il modulo originale di Gabriele.
+Gli smoke test non costituiscono evidenze di superiorita'
+predittiva. Protocollo scientifico definitivo demandato ad A.5.2.

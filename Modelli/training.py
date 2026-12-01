@@ -123,8 +123,6 @@ def load_checkpoint(path, device):
                           ("quantiles", list(QUANTILES)), ("split_policy", SplitPolicy().to_dict())):
         if ck.get(key) != expected:
             raise ValueError(f"Checkpoint incompatibile: {key}.")
-    if ck.get("calibration") is not None:
-        raise ValueError("Calibrazione non ancora integrata.")
     scaler = ArcsinhScaler.from_dict(ck["scaler"])
     scaler.validate_for_policy(SplitPolicy())
     if scaler.source != "fit_only":
@@ -138,12 +136,25 @@ def load_checkpoint(path, device):
         if key in model.state_dict() and not torch.equal(model.state_dict()[key], ck["model"][key]):
             raise ValueError(f"Buffer {key} del checkpoint incoerente con lo scaler salvato.")
     model.load_state_dict(ck["model"], strict=True)
+    if ck.get("calibration") is not None:
+        from Modelli.calibration import wrap_checkpoint
+        model = wrap_checkpoint(model, scaler, ck)
     return model.to(device).eval(), scaler, ck
 
 
-def fit_model(module, args, train_loader, val_loaders, scaler, device, run_dir):
+def fit_model(module, args, train_loader, val_loaders, scaler, device, run_dir, *, calibration_reserved=None):
     """AdamW, scheduler e early stopping condivisi, usando esclusivamente validation interne."""
     provenance = {"train": require_fit_loader(train_loader), "validation": {}}
+    if calibration_reserved is not None:
+        if set(calibration_reserved) != {"train_val_s", "train_val_t"}:
+            raise ValueError("Provenienza calibration incompleta.")
+        from Modelli.advanced_protocol import area_set
+        for split, info in calibration_reserved.items():
+            if (info["split"] != split or info["split_policy"] != provenance["train"]["split_policy"] or
+                    info["scaler_source"] != "fit_only" or not info["n_windows"] or
+                    area_set(val_loaders[split].dataset) & set(info["areas"])):
+                raise ValueError("Reservation sovrapposta o incoerente con selection.")
+        provenance["calibration_reserved"] = calibration_reserved
     if set(val_loaders) != {"train_val_s", "train_val_t"}:
         raise ValueError("Servono entrambe le validazioni interne del protocollo comune.")
     for split, loader in val_loaders.items():
