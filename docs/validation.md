@@ -233,3 +233,11 @@ Risultati diagnostici, non conclusioni scientifiche definitive.
 - Reload esatto di tutti i checkpoint.
 - Conteggi dei parametri confermati.
 - Nessun ranking scientifico o evaluation ufficiale.
+
+## Validazione P.5.6 - 1 dicembre 2026
+
+- Suite automatica: 109/109 test superati.
+- Checkpoint diagnostico reale rifiutato dal freeze scientifico.
+- Calibration ed evaluation ufficiale legacy bloccate.
+- Doppio freeze verificato mediante test sintetici.
+- Nessun accesso reale a calibration o test ufficiali.

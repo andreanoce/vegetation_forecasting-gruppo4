@@ -312,3 +312,8 @@ python -m scripts.run_p55_smoke --scaler-path runs/a51_scaler/scaler.json --run-
 ```
 
 Il manifest, la loss, le partizioni e lo scaler rimangono comuni. Nessun accesso alla calibration per fit/metriche e nessuna evaluation ufficiale. Validazione reale sul Mac richiesta prima di committare.
+
+
+### Freeze sperimentale (P.5.6)
+
+Il workflow [freeze e valutazione ufficiale](docs/p56_freeze.md) separa il congelamento dei modelli, la calibrazione delle reservation e il congelamento degli endpoint finali. I vecchi ingressi restano bloccati sugli split ufficiali; non usare `--official-final` per aggirare il protocollo. Il nuovo ingresso `python -m scripts.final_protocol` richiede la campagna completa e verificata di P.5.7, l'approvazione del gruppo e gli hash espliciti. La campagna M non e' ancora stata eseguita. La calibrazione e la fase V reali restano future, non fanno parte degli smoke test. Consultare la documentazione per convenzioni metriche e formato hidden da confermare.

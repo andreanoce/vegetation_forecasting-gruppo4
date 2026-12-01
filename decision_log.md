@@ -404,3 +404,10 @@ Si adatta la procedura originale di Gabriele (`Modelli/finetune.py`, `dbc403f6`)
 **Data:** 1 dicembre 2026
 
 **Decisione:** realizzare G (GRU encoder/decoder 30/35, hidden64, teste residuali monotone) e A1-A4 come interventi singoli, ricostruibili dalla ricetta. Conservare C/T e le interfacce di Andrea e Gabriele; A1 congela i parametri gamma e forza i due decadimenti a uno, A2 bypassa attention e gate, A3/A4 azzerano i blocchi e i relativi canali derivati in entrambe le rappresentazioni. Introdurre `--fixed-budget` per M1/M2, registrare tempi, LR e optimizer steps effettivi. Le prove diagnostiche non determinano il parent scientifico di A3/A4, che sara' scelto dopo M1. Nessuna modifica remota; solo branch gianluca. Il formato delle sessioni storiche P.5.2/P.5.4 resta invariato. Validazione Mac richiesta.
+
+
+## P.5.6 - Doppio freeze prima della valutazione ufficiale
+
+**Data:** 1 dicembre 2026
+
+Si mantiene il gate P.5.1 sulle CLI storiche. Nuovo workflow dedicato: freeze della selezione (campagna M0-M4 verificata, seed42 predefinito, Ridge e baseline, approvazione esplicita), calibrazione con reservation fisse, freeze finale (checkpoint derivati, pesi parent immutati, ricalcolo fattori/banca dai residui, hash). V soltanto con digest finale e flag esplicito, endpoint e split fissi; retry tecnico documentato senza sovrascritture. Hidden predict senza metriche per endpoint predesignato; formato finale da confermare. Si esclude routing climatico e calibrazione aggiuntiva di B1 dal protocollo base; nessuna scelta da calibration/test. Le approvazioni nominali non sono firme crittografiche, il gate e' metodologico, non sandbox. P.5.7 deve fornire il verificatore della campagna; nessun accesso ufficiale prima dell'accordo del gruppo. Validazione Mac ancora richiesta.
