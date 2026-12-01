@@ -1,5 +1,25 @@
 # Forecasting Vegetation Health from Satellite Time Series
 
+## Integrazione comune P.5.2 (candidata, revisione del gruppo richiesta)
+
+La Foundation, CNN-GRU-D e TFT (Gabriele), e l'Evaluation comune (Andrea) sono collegati nel branch locale di integrazione. A.5.1 e P.5.1 hanno superato le verifiche tecniche sul Mac; il nuovo entry point P.5.2 deve ancora essere verificato end-to-end. Nessuna prestazione scientifica e nessun merge sono dichiarati. Le sezioni successive relative a v0.1.0, A.5.1 e P.5.1 conservano il contesto storico.
+
+Dalla root, con l'ambiente e `GREENEARTHNET_DATA_DIR` configurati come indicato sotto:
+
+```bash
+python -m unittest discover -s tests -v
+python orchestrator.py --mode check --save-scaler runs/scaler_fit_only.json --batch-size 8
+python orchestrator.py --mode pipeline --model all --device auto --limit 128 --epochs 1 --batch 8 --val-batch 8 --scaler-path runs/scaler_fit_only.json --run-dir runs/integrazione
+```
+
+Se lo scaler fit-only e' gia' disponibile, usare il suo percorso in `--scaler-path` anche per `check` invece di `--save-scaler`. Omettendo `--scaler-path` in `pipeline`, lo scaler viene stimato una sola volta sul fit e salvato nel nuovo run. Il limite di 128 finestre e l'epoca singola costituiscono un test tecnico, non una comparazione scientifica. `--dry-run` mostra i comandi senza leggere DATA o scrivere output. L'output deve essere una directory nuova, esterna ai dati. `--mode train` e' un alias di `pipeline`. Per eval interna: `python orchestrator.py --mode eval --split train_val_s --ckpt runs/integrazione/tft/best.pt --device auto --val-batch 8 --run-dir runs/reload_tft`. Usare lo stesso backend/batch del training per la verifica numerica di reload.
+
+Entrambi i modelli usano lo stesso scaler, fit e selection, con baseline di persistenza stimate solo sul fit. `session.json` registra comando, stato, tempo, codice, checkpoint e manifest. Si producono tabelle aggregate solo se i run risultano appaiati. I checkpoint precedenti a P.5.2 hanno un hash del codice diverso: rigenerare gli smoke test. La calibrazione definitiva e ID/OOD rimangono bloccati fino al freeze. Gli esperimenti M0-M5, Ridge, GRU Compact e ablation non sono ancora automatizzati.
+
+Vedere [P.5.2](docs/p52_pipeline.md) per i dettagli e le limitazioni.
+
+---
+
 **Deep Learning Project · Gruppo 4**
 
 Addorisio Gianluca · Di Marzio Gabriele · Nocera Andrea
@@ -163,7 +183,7 @@ La verifica esaustiva delle 133.612 finestre assegnate (senza doppio conteggio d
 python -m scripts.verifica_integrazione --scaler-path "$SCALER_PATH"
 ```
 
-La diagnostica strutturale di tutti i file, comprese le finestre escluse dallo split, è disponibile con `python -m scripts.dataset_diagnostico`. Usare `--transform --scaler-path "$SCALER_PATH"` per trasformare anche ogni finestra originale, incluse le escluse. Non è necessario ripetere entrambe le verifiche di trasformazione per ogni modifica minore. L'orchestratore in modalità `check` verifica soltanto un batch per split, non costituisce un test esaustivo. Il round-trip dello scaler su MPS non certifica la compatibilità delle architetture neurali.
+La diagnostica strutturale di tutti i file, comprese le finestre escluse dallo split, è disponibile con `python -m scripts.dataset_diagnostico`. Usare `--transform --scaler-path "$SCALER_PATH"` per trasformare anche ogni finestra originale, incluse le escluse. Non è necessario ripetere entrambe le verifiche di trasformazione per ogni modifica minore. L'orchestratore in modalità `check` verifica manifest e primo batch per fit e selection interne; non effettua forward sulla calibration o evaluation ufficiale. Il round-trip dello scaler su MPS non certifica la compatibilità delle architetture neurali.
 
 Esempio di API comune:
 
@@ -180,7 +200,7 @@ val_s_loader = create_dataloader("train_val_s", scaler=scaler, batch_size=128)
 Per verificare un percorso di inferenza esterno, riusare lo scaler effettivo del training:
 
 ```bash
-python orchestrator.py --mode eval --split custom --data-dir "/percorso/hidden_test" --scaler-path "$SCALER_PATH"
+python orchestrator.py --mode predict --split custom --data-dir "/percorso/hidden_test" --ckpt runs/integrazione/cnn_grud/best.pt --run-dir runs/predict_debug
 ```
 
 Le modalità `train` ed `eval` dell'orchestratore preparano i dati; non addestrano ancora un modello e non calcolano metriche. Per l'Hidden Test senza etichette, il dataset produce `has_target=False` e `target_valid=0`: i placeholder non devono essere valutati come osservazioni reali.

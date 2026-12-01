@@ -172,3 +172,18 @@ predittiva. Protocollo scientifico definitivo demandato ad A.5.2.
 
 Verifiche esclusivamente tecniche, non risultati scientifici.
 Nessuna calibrazione definitiva o valutazione ufficiale.
+
+## Validazione P.5.2 - 1 dicembre 2026
+
+- Suite automatica: 59/59 test superati.
+- Corretta la portabilita' del test dei percorsi su macOS.
+- Preprocessing verificato con manifest immutabile.
+- Pipeline reale CNN-GRU-D e TFT su MPS:
+  128 finestre di fit, 32 per ciascuna selection, 1 epoca.
+- Otto report comparativi verificati.
+- Baseline identiche tra i due training.
+- Quantile crossing nullo.
+- Reload dei due modelli con predizioni identiche.
+- Nessun utilizzo della calibration o degli split ufficiali.
+
+Smoke test tecnici, non risultati scientifici definitivi.

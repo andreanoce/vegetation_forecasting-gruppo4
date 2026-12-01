@@ -1,4 +1,4 @@
-"""Orchestratore del preprocessing comune (training/evaluation ancora da integrare)."""
+"""Entry point comune: preprocessing, training ed evaluation interna (P.5.2)."""
 
 import argparse
 import random
@@ -51,7 +51,7 @@ def verify_batch(batch: dict[str, torch.Tensor]) -> None:
         if tuple(batch[key].shape) != shape:
             raise AssertionError(f"Shape errata: {key}: {tuple(batch[key].shape)} != {shape}")
     for key, x in batch.items():
-        if x.is_floating_point():
+        if torch.is_tensor(x) and x.is_floating_point():
             good = ~torch.isinf(x) if key == "last_clear_target_raw" else torch.isfinite(x)
             if not good.all():
                 raise AssertionError(f"Valori non finiti in {key}")
@@ -100,96 +100,10 @@ def verify_batch(batch: dict[str, torch.Tensor]) -> None:
         raise AssertionError("Placeholder dei target mancanti non nulli.")
 
 
-def inspect_split(split, data_dir, scaler, batch_size, num_workers, verbose_shapes=False, seed=SEED):
-    t0 = time.perf_counter()
-    loader = create_dataloader(split=split, data_dir=data_dir, scaler=scaler, batch_size=batch_size,
-                               num_workers=num_workers, cache_in_ram=False, seed=seed)
-    batch = next(iter(loader))
-    verify_batch(batch)
-    print(f"  [{loader.dataset.split:<12}] {len(loader.dataset):>6} finestre | "
-          f"batch={batch['target_raw'].shape[0]:>3} | "
-          f"target_valid={batch['target_valid'].mean().item():.1%} | {time.perf_counter()-t0:.2f}s")
-    if verbose_shapes:
-        for k, v in batch.items():
-            print(f"    {k:<28} {str(tuple(v.shape)):<20} {v.dtype}")
-    return len(loader.dataset)
-
-
-def run_check(args, scaler):
-    splits = ALL_SPLITS if args.split in (None, "all") and args.data_dir is None else (args.split,)
-    if args.split == "all" and args.data_dir is not None:
-        raise ValueError("Con --split all non specificare --data-dir; configurare la root DATA.")
-    for i, split in enumerate(splits):
-        inspect_split(split, args.data_dir, scaler, args.batch_size, args.num_workers,
-                      verbose_shapes=(i == 0), seed=args.seed)
-    print("Controlli sui batch superati. Non costituiscono un test di tutte le finestre trasformate.")
-
-
-def run_train(args, scaler, device):
-    if args.split not in (None, "train"):
-        raise ValueError("Il training usa esclusivamente split='train'.")
-    fit = create_dataloader("train", data_dir=args.data_dir, scaler=scaler, batch_size=args.batch_size,
-                            num_workers=args.num_workers, seed=args.seed)
-    val = create_dataloader("train_val", data_dir=args.data_dir, scaler=scaler, batch_size=args.batch_size,
-                            num_workers=args.num_workers, seed=args.seed)
-    print(f"Pronti {len(fit.dataset)} campioni di fit e {len(val.dataset)} di validation su {device}.")
-    print("Training neurale non ancora collegato. Per i futuri checkpoint salvare scaler.to_dict().")
-
-
-def run_eval(args, scaler, device):
-    if args.split in ("all", "train"):
-        raise ValueError("Modalita' eval: indicare una validation interna, uno split ufficiale di valutazione o custom.")
-    split = args.split if args.split is not None else (None if args.data_dir is not None else "val_id")
-    inspect_split(split, args.data_dir, scaler, args.batch_size, args.num_workers, True, args.seed)
-    print(f"Dataset di inferenza pronto su {device}; modello ed evaluator ancora da collegare.")
-
-
-def parse_args():
-    ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--mode", choices=("check", "train", "eval"), default="check")
-    ap.add_argument("--split", default=None, help="train, train_val_s, train_val_t, val_id, ood_s, ood_t, custom, all")
-    ap.add_argument("--data-dir", default=None, help="Root ufficiale o percorso esterno per custom")
-    group = ap.add_mutually_exclusive_group()
-    group.add_argument("--scaler-mode", choices=("official", "fit_only"), default=None)
-    group.add_argument("--scaler-path", default=None, help="Statistiche salvate dal training (JSON)")
-    ap.add_argument("--save-scaler", default=None, help="Esporta lo scaler in un nuovo JSON fuori da DATA")
-    ap.add_argument("--batch-size", type=int, default=128)
-    ap.add_argument("--num-workers", type=int, default=0)
-    ap.add_argument("--seed", type=int, default=SEED)
-    args = ap.parse_args()
-    if args.batch_size <= 0 or args.num_workers < 0:
-        ap.error("batch-size positivo e num-workers non negativo richiesti.")
-    # In inferenza non ricalcolare statistiche e non assumere quale scaler sia stato usato.
-    is_custom_check = (args.mode == "check" and
-                       ((args.split is not None and args.split not in SPLIT_SUBFOLDER_NAMES and args.split != "all")
-                        or (args.split is None and args.data_dir is not None)))
-    if args.mode == "eval" or is_custom_check:
-        if args.scaler_path is None and args.scaler_mode != "official":
-            ap.error("Per inferenza specificare --scaler-path o --scaler-mode official se usato nel training.")
-    return args
-
-
 def main():
-    args = parse_args()
-    set_seed(args.seed)
-    device = get_device()
-    print(f"GreenEarthNet | mode={args.mode} | device={device} | DATA_DIR={DATA_DIR}", flush=True)
-    if args.scaler_path is not None:
-        scaler = ArcsinhScaler.from_json(args.scaler_path)
-    elif (args.scaler_mode or DEFAULT_SCALER_MODE) == "fit_only":
-        print("Stima scaler sulle sole finestre di fit...", flush=True)
-        scaler = ArcsinhScaler.fit_on_train()
-    else:
-        scaler = ArcsinhScaler()
-    print(f"Scaler: {scaler.source} | seed: {args.seed}", flush=True)
-    if args.save_scaler:
-        print("Scaler salvato:", scaler.to_json(args.save_scaler))
-    if args.mode == "check":
-        run_check(args, scaler)
-    elif args.mode == "train":
-        run_train(args, scaler, device)
-    else:
-        run_eval(args, scaler, device)
+    # Import lazy: Modelli.main importa get_device/set_seed da questo modulo.
+    from Modelli.pipeline import main as pipeline_main
+    pipeline_main()
 
 
 if __name__ == "__main__":

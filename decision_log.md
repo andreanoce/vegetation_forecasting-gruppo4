@@ -375,3 +375,14 @@ Si adatta la procedura originale di Gabriele (`Modelli/finetune.py`, `dbc403f6`)
 - Confronto calibrazione Gabriele: commit `2ae36cb3e983a603193f5e44a09c63820df715df` in `modeling` pubblica l'analogo calibratore in `src/Eval/evaluator.py`. Manteniamo il metodo empirico A.5.1b (statistica d'ordine, rifiuto semilarghezze degeneri, reservation separata e checkpoint derivato), riconoscendo il contributo originale e la convergenza della formulazione. Confronto statico, non esecuzione del codice del collega.
 - Rettifica EDA A.5.2.4: TFT usa esplicitamente le maschere VI e la loro eta' temporale; manca il decadimento GRU-D. Entrambe le reti ignorano le maschere meteo esplicite della Foundation. Nessuna modifica alle architetture in P.5.1.
 - L'archivio dei dati originali e il codice comune restano le fonti. Le identita' di metadati e ID non certificano la parita' numerica degli array. Nessun training scientifico o uso ID/OOD. Protocollo e budget da approvare collegialmente prima della campagna M.
+
+---
+
+## 1 dicembre 2026 - P.5.2: ingresso pubblico per l'integrazione
+
+**Stato:** candidato da verificare sul Mac; P.5.1 validata (49 test, manifest, multi-seed, reload MPS e fine-tuning con reservation ereditata).
+
+- Separiamo la consegna dell'integrazione tecnica dalla futura campagna scientifica A.5.2.8. Entry point `orchestrator.py` per check, pipeline/train, eval interna e predict custom debug; `Modelli.main` resta unico runner di training/evaluation. Niente secondo trainer o secondo preprocessing.
+- `pipeline` usa per default entrambi i modelli, 128 finestre fit, una epoca, scaler comune fit-only e manifest fisso; confronta gli artefatti soltanto a parita' di ID, target, maschere, scaler, codice e provenance. Baseline di persistenza deduplicate nella tabella comune dopo controllo di identita'. Le metriche di controllo ricavate dalle predizioni non sostituiscono `src/Eval`.
+- Check delle sole popolazioni autorizzate; no forward/metriche sulla calibration, ID/OOD non utilizzabili. Predict custom solo debug e percorso esterno. Gate P.5.1 preservati. Checkpoint di vecchio codice non ricaricabili dal nuovo orchestrator fixed-manifest.
+- `session.json` distingue pending/running/verified/failed, directory nuove, errori espliciti e nessuna ripresa automatica: i checkpoint sono di inferenza, non resume. La campagna M0-M5, Ridge, ablation, compact, freeze e calibrazione definitiva restano estensioni successive alla revisione tecnica. Non eseguire merge senza revisione e autorizzazione del gruppo.
