@@ -1,6 +1,6 @@
 # Evidenze di validazione — Preprocessing Foundation v0.1.0
 
-**Data:** 1 dicembre 2026. **Stato:** candidato al rilascio, non ancora integrato in main.
+**Data:** 1 dicembre 2026. **Stato al 1 dicembre 2026:** verifiche P.4 concluse; branch pubblicato, integrazione in main da completare.
 
 ## Perimetro
 
@@ -8,19 +8,19 @@ Verifica del preprocessing, non delle prestazioni di forecasting. I dati sono qu
 
 ## Risultati effettivi
 
-| Controllo | Mac di sviluppo, P.2/P.3 | Linux CPU, P.4 |
+| Controllo | Mac di sviluppo, P.4 | Linux CPU, P.4 |
 |---|---|---|
-| Test automatici | 15/15, 0,674 s | 22/22, inclusi 7 test di regressione |
+| Test automatici | 22/22, 0,541 s | 22/22, inclusi 7 test di regressione |
 | Assegnazioni del train | 104.699; hash coincidente | Confermate nelle diagnostiche P.2/P.3 |
 | Provenienza scaler | 81.476 finestre, hash ID coincidente | Confermata dalla verifica del fit |
 | Caricamento e batch iniziale | 6/6 split | 6/6 split |
-| Iterazione esaustiva dei batch | Da replicare in P.4 | 133.612 finestre, 1.046 batch |
-| Validation combinata | Conteggio diagnostico 16.713 | Unione esatta degli ID val_s e val_t |
-| Backend | MPS rilevato; non ancora testato aritmeticamente | Round-trip scaler su CPU superato |
+| Iterazione esaustiva dei batch | 133.612 finestre, 1.046 batch | 133.612 finestre, 1.046 batch |
+| Validation combinata | Unione esatta degli ID val_s e val_t (16.713) | Unione esatta degli ID val_s e val_t |
+| Backend | Round-trip scaler su MPS superato | Round-trip scaler su CPU superato |
 
-Ambiente Linux: Python 3.13.5, NumPy 2.3.5, PyTorch 2.10.0+cpu. Sul Mac e' stata utilizzata la `.venv` del repository con le dipendenze condivise; il log P.2/P.3 indica che non sono emersi errori di compatibilita' nei controlli eseguiti. Le versioni del runtime Linux non coincidono con quelle del Mac.
+Ambiente Linux: Python 3.13.5, NumPy 2.3.5, PyTorch 2.10.0+cpu. Sul Mac e' stata utilizzata la `.venv` del repository con le dipendenze condivise; i log P.2/P.3 e P.4 confermano la riuscita dei controlli, inclusi i 22 test e la verifica esaustiva. Le versioni del runtime Linux non coincidono con quelle del Mac.
 
-### Integrazione esaustiva Linux (batch size 128)
+### Integrazione esaustiva Linux e Mac (batch size 128)
 
 | Split | Finestre | Batch | Target validi / elementi | Errore assoluto massimo round-trip | Collisioni semantiche |
 |---|---:|---:|---:|---:|---:|
@@ -32,7 +32,7 @@ Ambiente Linux: Python 3.13.5, NumPy 2.3.5, PyTorch 2.10.0+cpu. Sul Mac e' stata
 | ood_t | 6.511 | 51 | 58.599 / 58.599 | 1,788e-7 | 645 |
 | Totale | 133.612 | 1.046 | 1.202.508 / 1.202.508 | 2,384e-7 | 3.620 |
 
-Tutti i batch hanno superato la verifica del Data Contract: forme, finitezza, padding, maschere, posizioni, placeholder, coerenza dei canali daily/compact e inversa sui target validi. Gli ID posizionali sono univoci e le partizioni interne sono disgiunte. L'hash degli identificativi non certifica l'integrita' numerica dei dati, e la distinzione tra ID posizionali di split ufficiali non dimostra l'assenza di correlazioni o osservazioni fisiche condivise. Il conteggio delle collisioni indica righe successive alla prima con la stessa chiave semantica, non necessariamente copie identiche.
+Le numerosità, i conteggi delle collisioni e gli errori massimi per split riportati nella tabella coincidono nei log Linux e Mac. Tutti i batch hanno superato la verifica del Data Contract: forme, finitezza, padding, maschere, posizioni, placeholder, coerenza dei canali daily/compact e inversa sui target validi. Gli ID posizionali sono univoci e le partizioni interne sono disgiunte. L'hash degli identificativi non certifica l'integrita' numerica dei dati, e la distinzione tra ID posizionali di split ufficiali non dimostra l'assenza di correlazioni o osservazioni fisiche condivise. Il conteggio delle collisioni indica righe successive alla prima con la stessa chiave semantica, non necessariamente copie identiche.
 
 ### Impronte riproducibili
 
@@ -61,4 +61,8 @@ La suite sintetica usa dati temporanei e non richiede l'archivio ufficiale. La v
 - Prima del merge: prova da un clone o worktree pulito, dipendenze installate e dataset configurato localmente; verifica degli aggiornamenti concorrenti dei branch; revisione del gruppo e autorizzazione esplicita.
 - Restano aperti l'Hidden Test reale, la compatibilita' effettiva dei modelli CNN-GRU-D e TFT, l'evaluation end-to-end, l'EDA approfondita e gli esperimenti. Non si dichiara assenza assoluta di leakage o generalizzazione dimostrata soltanto sulla base di questi test.
 
-La replica P.4 sul Mac dovra' essere registrata quando eseguita; i risultati sopra non vengono attribuiti a un runtime che non li ha ancora prodotti.
+## Verifica del codice pubblicato e stato della chiusura
+
+Il 1 dicembre 2026 il commit `0511b283f87560aff35686bad692c2d96b7fdbb4` è stato pubblicato su `gianluca/preprocessing`. I 16 file Python tracciati coincidono byte per byte (hash blob Git) con il codice usato per le verifiche Linux di P.4. Una nuova esecuzione dei 22 test in una directory temporanea, contenente soltanto quei file Python, è riuscita; anche la stima e la serializzazione dello scaler sono riuscite con le statistiche attese. La successiva verifica dell'orchestratore in tale directory è stata interrotta dal limite di tempo del runtime Linux, non da un errore diagnostico del codice. Questo controllo non sostituisce la prova da un worktree Git pulito sul Mac con le dipendenze del repository.
+
+La replica esaustiva P.4 sul Mac è stata completata con successo. Prima del tag restano la prova finale del checkout pulito, la revisione del gruppo e il merge autorizzato. La pubblicazione del branch non equivale al rilascio nel main.

@@ -275,9 +275,13 @@ Aggiungere una suite di regressione e una verifica esaustiva delle sei partizion
 
 Mac (P.2/P.3): 15/15 test sintetici, caricamento e primo batch dei sei split, impronte dello splitting e del fit coincidenti, MPS rilevato. Linux CPU (P.4): 22/22 test sintetici e di regressione, 133.612 finestre in 1.046 batch verificate, validation combinata di 16.713 ID esattamente coincidente con l'unione disgiunta delle due validazioni interne, errore massimo assoluto dell'inversa dei target validi 2,384e-7. Dettagli in `docs/validation.md`.
 
+### Aggiornamento delle evidenze (1 dicembre 2026)
+
+Mac: 22/22 test superati (0,541 s), 133.612 finestre in 1.046 batch, 1.202.508 target validi, errore massimo assoluto dell'inversa 2,384e-7, collisioni semantiche identiche a Linux, unione disgiunta delle due validazioni interne e round-trip dello scaler su MPS superati. Il diff non presenta errori di whitespace. Il codice pubblicato nel commit `0511b283` coincide, per tutti i 16 file Python tracciati, con quello verificato nel runtime Linux di P.4. In una nuova directory separata i 22 test e la stima dello scaler sono riusciti; il successivo check dell'orchestratore e' stato interrotto per limite di tempo del runtime. La prova finale da worktree pulito e il merge autorizzato rimangono criteri della chiusura P.5.
+
 ### Limiti
 
-La replica esaustiva P.4 sul Mac e' da registrare dopo l'esecuzione. Il test sul device non e' un benchmark di training. Le prove non certificano la compatibilita' dei modelli non ancora integrati, l'Hidden Test reale o l'assenza di tutte le forme di dipendenza statistica fra finestre.
+La replica esaustiva P.4 sul Mac e' stata completata con esito positivo. Il test sul device non e' un benchmark di training. Le prove non certificano la compatibilita' dei modelli non ancora integrati, l'Hidden Test reale o l'assenza di tutte le forme di dipendenza statistica fra finestre.
 
 ### File coinvolti
 
