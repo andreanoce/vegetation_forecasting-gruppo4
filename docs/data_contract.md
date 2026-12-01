@@ -69,3 +69,11 @@ L'interfaccia di Andrea mantiene nomi e dimensioni originali. Gabriele usa histo
 ## Verifica del contratto
 
 La suite `unittest` verifica casi sintetici e regressioni. `scripts/verifica_integrazione.py` controlla ogni batch delle sei partizioni assegnate, inclusi padding, maschere, forme, coerenza daily/compact, inversa sui target validi, unicita' posizionale e unione della validation interna. Non certifica la compatibilita' di architetture non ancora integrate. I risultati e i limiti sono in [validation.md](validation.md).
+
+---
+
+## Estensione A.5.1a validata
+
+`src/Eval/contracts.py` definisce la allowlist `model_inputs(batch, device)`. Le reti importate ricevono il batch comune e internamente derivano `history`, `future`, observed numeriche, padding booleano e posizioni target. Non vengono ricreate colonne vegetative future. Le teste residuali leggono `last_clear_target_norm` (zero se l'indice non e' mai stato osservato). `target_raw`, `target_norm`, `target_valid`, `has_target`, `is_spatial_val` e gli ID non entrano nel forward. Il wrapper `IndexedDataset` aggiunge `sample_ids` ai batch di evaluation, senza cambiare il Dataset o la cache originali. I nomi e le dimensioni della Foundation non cambiano.
+
+Output `(B,3,3,3)`: modelli neurali in scala target normalizzata, baseline in scala originale; evaluator verifica forma, finitezza e monotonia prima e dopo l'inversa. In `predict` non si utilizzano etichette; l'NPZ contiene soltanto `y_pred` e `sample_ids`, con diagnostiche indipendenti dai target. In `eval` tutte le finestre devono dichiarare `has_target=True` e la maschera deve essere presente e binaria; dataset misti senza etichette vanno usati in predict. `fit` ed evaluation interna condividono il protocollo originale. Scaler e architetture vengono ricostruiti dal checkpoint; i checkpoint precedenti non sono accettati automaticamente. Test sui sorgenti integrati, CPU e MPS superati.

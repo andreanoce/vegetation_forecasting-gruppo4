@@ -238,3 +238,11 @@ Le modalità `train` ed `eval` dell'orchestratore preparano i dati; non addestra
 - [ ] C.5: verifica finale di repository, slide, eventuale report e materiali richiesti; consegna nei formati e nei termini indicati dai docenti.
 
 Lo stato della roadmap viene aggiornato soltanto quando le attività sono state effettivamente completate. Le prestazioni previsionali, il funzionamento dell'Hidden Test reale e l'integrazione end-to-end dei modelli non sono ancora risultati acquisiti.
+
+---
+
+## Integrazione A.5.1a validata (1 dicembre 2026)
+
+Nel branch dedicato `gianluca/integration` il preprocessing rimane quello della Foundation. Sono importati e adattati i modelli dal commit `dbc403f6` e l'evaluation dal commit `d57f7f9a`. La nuova CLI provvisoria `python -m Modelli.main` usa esclusivamente `src/Prep` e `src/Eval`; `orchestrator.py` rimane il punto di ingresso dei controlli di preprocessing fino alla revisione P.5. Le precedenti indicazioni sullo stato della Foundation si riferiscono alla milestone v0.1.0, non a questa integrazione validata.
+
+Vedere [Integration A.5.1a](docs/integration_a51.md) per i comandi di verifica e le limitazioni. Calibrazione e fine-tuning non sono ancora collegati: manca il modulo di collegamento originario `Modelli/evaluation.py`. Le architetture, il criterio di selezione e le convenzioni metriche sono provvisori; non sono dichiarati risultati predittivi verificati.

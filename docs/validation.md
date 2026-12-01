@@ -66,3 +66,60 @@ La suite sintetica usa dati temporanei e non richiede l'archivio ufficiale. La v
 Il 1 dicembre 2026 il commit `0511b283f87560aff35686bad692c2d96b7fdbb4` è stato pubblicato su `gianluca/preprocessing`. I 16 file Python tracciati coincidono byte per byte (hash blob Git) con il codice usato per le verifiche Linux di P.4. Una nuova esecuzione dei 22 test in una directory temporanea, contenente soltanto quei file Python, è riuscita; anche la stima e la serializzazione dello scaler sono riuscite con le statistiche attese. La successiva verifica dell'orchestratore in tale directory è stata interrotta dal limite di tempo del runtime Linux, non da un errore diagnostico del codice. Questo controllo non sostituisce la prova da un worktree Git pulito sul Mac con le dipendenze del repository.
 
 La replica esaustiva P.4 sul Mac è stata completata con successo. Prima del tag restano la prova finale del checkout pulito, la revisione del gruppo e il merge autorizzato. La pubblicazione del branch non equivale al rilascio nel main.
+
+---
+
+## Validazione integrazione A.5.1a - 1 dicembre 2026
+
+Branch: gianluca/integration.
+
+### Test automatici
+
+- CPU: 36/36 test superati.
+- MPS: 13/13 test di integrazione superati prima
+  dell'aggiunta del test di regressione della CLI.
+- Tutti i 22 test della Preprocessing Foundation superati.
+- Parsing delle modalita' train, eval e predict verificato.
+
+### Scaler e protocollo
+
+- Scaler fit-only stimato su 81476 finestre.
+- SHA256 degli ID del fit:
+  a42b45ceea9f9b8f584f59926e42d0cdd6e50f8c3eb67b2d22d99c99b636c320
+- Serializzazione e round-trip superati.
+- Nessun utilizzo degli split ufficiali ID/OOD.
+
+### Smoke test su dati reali
+
+Configurazione: 32 finestre di fit, 8 di validation spaziale,
+8 di validation temporale, batch size 8, una epoca.
+
+| Modello | Device | Train loss | Val selection loss |
+|---|---|---:|---:|
+| CNN-GRU-D | CPU | 0.103074 | 0.123329 |
+| CNN-GRU-D | MPS | 0.102583 | 0.123474 |
+| TFT | CPU | 0.168494 | 0.155726 |
+| TFT | MPS | 0.170399 | 0.165982 |
+
+Tutti i run hanno completato training ed evaluation.
+288 target validi nel fit, 72 per ciascuna validation.
+Zero batch saltati e zero quantile crossing.
+
+### Verifica degli artefatti
+
+- Quattro checkpoint verificati.
+- 24 export NPZ dei training verificati.
+- Shape delle predizioni: (8, 3, 3, 3).
+- Predizioni finite, quantili ordinati e ID univoci.
+- Scaler e provenienza presenti nei checkpoint.
+- Reload indipendente CNN-GRU-D su CPU:
+  predizioni e sample ID esattamente identici all'originale.
+
+### Esito e limitazioni
+
+A.5.1a tecnicamente validata.
+
+Gli smoke test non costituiscono esperimenti di performance
+e non autorizzano una scelta architetturale definitiva.
+Calibrazione, fine-tuning, Hidden Test reale, training completo
+e convenzioni metriche definitive rimangono da verificare.

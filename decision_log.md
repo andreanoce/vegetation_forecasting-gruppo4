@@ -290,3 +290,53 @@ La replica esaustiva P.4 sul Mac e' stata completata con esito positivo. Il test
 - `README.md`
 - `docs/data_contract.md`
 - `docs/validation.md`
+
+---
+
+## DL-011 — Interfaccia comune e adattamento delle architetture
+
+**Data:** 1 dicembre 2026
+**Componente:** Modeling / Data Contract
+**Stato:** validata tecnicamente; revisione del gruppo ancora necessaria.
+
+Conservare la Foundation come unica sorgente dei dati; importare CNN-GRU-D e TFT dal commit `dbc403f6`. Introdurre una allowlist comune degli input; adattare le feature daily (21 storiche, 18 future), maschere booleane e padding. Usare `last_clear_target_norm` per il residual forecasting, incluso il fallback zero normalizzato in assenza di storia per un indice. Correggere l'inizializzazione del decadimento GRU-D con peso positivo 0.01 e bias zero, preservando la formula ReLU originale. Non si introduce alcuna nuova feature o modifica sperimentale dell'architettura. I vecchi checkpoint non sono compatibili automaticamente con il nuovo protocollo. Il valore 0.01 e' un'inizializzazione tecnica, non un iperparametro selezionato mediante tuning.
+
+**Verifica richiesta:** forward/backward, gradiente del decadimento, causalita', padding, shape, finitezza e monotonia, CPU/MPS. Test superati; evidenze in docs/validation.md.
+
+## DL-012 — Trainer comune, checkpoint e protezione degli split
+
+**Data:** 1 dicembre 2026
+**Componente:** Training / Riproducibilita'
+**Stato:** validato tecnicamente in A.5.1a.
+
+Riutilizzare AdamW, scheduler, clipping, early stopping e i parser architetturali di Gabriele. Utilizzare esclusivamente lo scaler fit-only e le partizioni della Foundation. La loss condivisa e' la pinball normalizzata; l'early stopping provvisorio usa la media pooled pesata per target valido delle validation spaziale e temporale; e' disponibile anche la media equa delle due loss. Il criterio definitivo sara' fissato dopo EDA. Saltare gli step senza target validi, interrompere per valori non finiti, usare seed comune e device CPU/CUDA/MPS esplicito. Debug su subset tracciati, senza evaluation ufficiale. Salvare scaler completo, ordine feature/target/quantili, protocollo, impronte degli ID selezionati, iperparametri, versione del codice, stato del modello e criterio di validation. Checkpoint di inferenza, non resume del training. Gli hash degli ID non certificano l'integrita' dei dati.
+
+## DL-013 — Evaluation e predizioni senza etichette
+
+**Data:** 1 dicembre 2026
+**Componente:** Evaluation
+**Stato:** validato tecnicamente; convenzioni metriche da confermare con i docenti.
+
+Importare l'evaluation di Andrea da `d57f7f9a`, preservando entrambe le baseline, la loss, le metriche e i grafici. La persistence probabilistica usa solo il fit, con conteggi dei residui, ID e fallback dello scaler fit-only forniti dall'orchestratore. Maschera target obbligatoria nell'evaluation supervisionata; `predict` non richiede etichette e non esporta target fittizi. Controllare shape, finitezza e quantile crossing su tutte le predizioni, conservare ID negli export NPZ, indicare i risultati mancanti come N/A. Correggere conteggio dei gruppi e rifiutare confronti grafici ambigui. Le chiavi `mase` e `crps` sono alias legacy di `relmae_persistence` e `crps_quantile_approx` (2 * pinball media, WIS con tre quantili), non un MASE classico o CRPS esatto. Le definizioni definitive restano da concordare. Nessuna calibrazione o fine-tuning e' attivata in questo passaggio.
+
+## DL-014 — Chiusura tecnica dell'integrazione A.5.1a
+
+**Data:** 1 dicembre 2026
+
+**Componente:** Integrazione e validazione
+
+**Stato:** validato tecnicamente.
+
+Superati i test automatici, gli smoke test delle due
+architetture su CPU e MPS, i controlli degli artefatti
+e il reload indipendente del checkpoint CNN-GRU-D.
+
+Aggiunto un test di regressione per il parsing della CLI.
+Conservata la protezione contro la sovrascrittura dei run.
+
+Si consolida il nucleo comune nel branch personale
+gianluca/integration, senza merge verso main.
+
+Le evidenze sono registrate in docs/validation.md.
+Le decisioni scientifiche restano demandate ad A.5.2.
+Calibrazione e fine-tuning rimangono nel perimetro A.5.1b.
