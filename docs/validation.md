@@ -223,3 +223,13 @@ Risultati diagnostici, non conclusioni scientifiche definitive.
 - Tabelle identiche byte per byte nella ripetizione.
 - Nessun nuovo training o accesso agli split ufficiali.
 
+## Validazione P.5.5 - 1 dicembre 2026
+
+- Suite automatica: 94/94 test superati.
+- Tre architetture e quattro ablation verificate su MPS.
+- Sette training diagnostici appaiati.
+- 128 finestre fit, 32 per ciascuna selection.
+- 16 optimizer step per ricetta, learning rate costante.
+- Reload esatto di tutti i checkpoint.
+- Conteggi dei parametri confermati.
+- Nessun ranking scientifico o evaluation ufficiale.

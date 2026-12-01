@@ -18,6 +18,7 @@ from torch.nn.utils.rnn import pack_padded_sequence, pad_packed_sequence
 from Modelli.cnn_grud import meteo_columns, VEGETATION_INDEX_COLUMNS
 from src.Prep.scaler import ArcsinhScaler
 from src.Eval.contracts import adapt_daily_batch
+from Modelli.ablations import configure_model, mask_features
 
 NAME = "tft"
 CKPT = Path(__file__).resolve().parent / "checkpoints" / "tft_best.pt"
@@ -138,6 +139,7 @@ class TFT(nn.Module):
                  dropout=0.1, n_steps=3):
         super().__init__()
         d = hidden
+        self.ablation = "none"
         self.meteo_idx = meteo_columns(feature_names)
         self.vi_idx = [feature_names.index(c) for c in VEGETATION_INDEX_COLUMNS]
         n_met = len(self.meteo_idx)
@@ -173,7 +175,7 @@ class TFT(nn.Module):
         return torch.asinh((raw - self.t_mean) / self.t_std)
 
     def forward(self, b: dict) -> torch.Tensor:
-        b = adapt_daily_batch(b)
+        b = adapt_daily_batch(mask_features(b, self.ablation))
         hist, fut = b["history"], b["future"]
         h_pad, f_pad = b["history_padding"], b["future_padding"]   # True = giorno aggiunto
         B, Th, Tf = hist.size(0), hist.size(1), fut.size(1)
@@ -199,11 +201,14 @@ class TFT(nn.Module):
         temporal = self.lstm_gate(torch.cat([enc, dec], 1), torch.cat([past, future], 1))
 
         # 4. attention: query = giorni futuri; key = history reale + futuro fino a se stesso
-        causal = torch.ones(Tf, Th + Tf, dtype=torch.bool, device=hist.device).tril(Th)
-        allowed = causal.unsqueeze(0) & ~torch.cat([h_pad, f_pad], 1).unsqueeze(1)
         query = temporal[:, Th:]
-        att, attn = self.attention(query, temporal, allowed)
-        x = self.attn_gate(att, query)
+        if self.attention is None:
+            x, attn = query, None
+        else:
+            causal = torch.ones(Tf, Th + Tf, dtype=torch.bool, device=hist.device).tril(Th)
+            allowed = causal.unsqueeze(0) & ~torch.cat([h_pad, f_pad], 1).unsqueeze(1)
+            att, attn = self.attention(query, temporal, allowed)
+            x = self.attn_gate(att, query)
         # 5. feed-forward + skip verso l'uscita delle LSTM
         x = self.out_gate(self.ff(x), query)                 # (B, Tf, d)
 
@@ -220,8 +225,9 @@ class TFT(nn.Module):
 
         if not self.training:      # per l'interpretazione (solo l'ultimo batch)
             self.interp = dict(past_weights=w_past.detach(), future_weights=w_fut.detach(),
-                               attention=attn.detach(), history_padding=h_pad,
-                               future_padding=f_pad)
+                               history_padding=h_pad, future_padding=f_pad)
+            if attn is not None:
+                self.interp["attention"] = attn.detach()
         return q                                             # (B, 3, 3, 3)
 
 
@@ -248,5 +254,6 @@ def build_parser(ap: argparse.ArgumentParser | None = None) -> argparse.Argument
 
 
 def build_model(feature_names, scaler, hp: dict) -> TFT:
-    return TFT(feature_names, scaler, hidden=hp.get("hidden", 64), heads=hp.get("heads", 1),
-               dropout=hp.get("dropout", 0.1))
+    model = TFT(feature_names, scaler, hidden=hp.get("hidden", 64), heads=hp.get("heads", 1),
+                dropout=hp.get("dropout", 0.1))
+    return configure_model(model, NAME, hp)

@@ -11,7 +11,8 @@ import subprocess
 import sys
 import time
 
-MODELS = ('cnn_grud', 'tft')
+MODELS = ('cnn_grud', 'tft')  # sessione storica P.5.2/P.5.4
+MODEL_CHOICES = (*MODELS, 'gru_compact')
 INTERNAL = ('train_val_s', 'train_val_t')
 BASELINES = ('persistence', 'persistence_prob')
 
@@ -43,7 +44,7 @@ def write_json(path, value):
 def parse_args(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     ap.add_argument('--mode', choices=('check', 'pipeline', 'train', 'eval', 'predict'), default='check')
-    ap.add_argument('--model', choices=(*MODELS, 'all'), default=None)
+    ap.add_argument('--model', choices=(*MODEL_CHOICES, 'all'), default=None)
     ap.add_argument('--split', choices=('train', *INTERNAL, 'all', 'custom'))
     ap.add_argument('--data-dir', type=Path, help='Solo predict custom esterno a DATA.')
     ap.add_argument('--run-dir', type=Path)
@@ -168,7 +169,7 @@ def load_fixed_checkpoint(path):
     import torch
     from Modelli.experiment_manifest import MANIFEST_SHA256, SUBSET_SEED
     ck = torch.load(Path(path).expanduser().resolve(), map_location='cpu', weights_only=True)
-    require(ck.get('schema') == 'greenearthnet.integration.v1' and ck.get('name') in MODELS, 'Checkpoint incompatibile.')
+    require(ck.get('schema') == 'greenearthnet.integration.v1' and ck.get('name') in MODEL_CHOICES, 'Checkpoint incompatibile.')
     recipe = ck['args']
     require(recipe.get('fixed_manifest') and recipe.get('manifest_sha256') == MANIFEST_SHA256
             and recipe.get('subset_seed') == SUBSET_SEED and ck['provenance'].get('experiment_manifest') ==

@@ -40,6 +40,9 @@ def parse_args():
     ap = argparse.ArgumentParser(description=__doc__, parents=[pre], allow_abbrev=False)
     module.build_parser(ap)
     ap.set_defaults(ckpt=None)
+    from Modelli.ablations import ABLATIONS, validate_ablation
+    ap.add_argument("--ablation", choices=ABLATIONS, default="none")
+    ap.add_argument("--fixed-budget", action="store_true", help="LR costante, tutte le epoche, best checkpoint conservato.")
     ap.add_argument("--mode", choices=("train", "eval", "predict"), required=True)
     ap.add_argument("--split", choices=(*INTERNAL, "train_val", *OFFICIAL, "custom"))
     ap.add_argument("--data-dir", type=Path, help="Solo per predict/eval custom.")
@@ -57,6 +60,12 @@ def parse_args():
     ap.add_argument("--plots", action="store_true")
     ap.add_argument("--official-final", action="store_true", help="Evaluation ufficiale esplicita, solo dopo freeze.")
     args = ap.parse_args()
+    try:
+        validate_ablation(args.model, args.ablation)
+    except ValueError as exc:
+        ap.error(str(exc))
+    if args.mode != "train" and (args.ablation != "none" or args.fixed_budget):
+        ap.error("Ablation e fixed-budget solo in train; eval/predict usano la ricetta del checkpoint.")
     if not np.isfinite(args.calibration_fraction) or not 0 <= args.calibration_fraction <= .5:
         ap.error("calibration-fraction deve essere in [0, 0.5].")
     if args.fixed_manifest and (args.mode != "train" or args.calibration_fraction or args.val_reduction != "equal"):

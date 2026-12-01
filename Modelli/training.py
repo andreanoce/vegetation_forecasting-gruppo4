@@ -8,6 +8,7 @@ import math
 from pathlib import Path
 import subprocess
 import platform
+import time
 
 import numpy as np
 import torch
@@ -19,7 +20,8 @@ from src.Eval.contracts import (dataset_indices, dataset_provenance, model_input
                                 require_fit_loader, supervised_mask, validate_output)
 from src.Eval.losses import MaskedPinballLoss
 
-MODELS = {"cnn_grud": "Modelli.cnn_grud", "tft": "Modelli.tft"}
+MODELS = {"cnn_grud": "Modelli.cnn_grud", "tft": "Modelli.tft",
+          "gru_compact": "Modelli.gru_compact"}
 CHECKPOINT_SCHEMA = "greenearthnet.integration.v1"
 
 
@@ -72,6 +74,8 @@ def run_epoch(model, loader, device, optimizer=None):
     model.train(training)
     criterion = MaskedPinballLoss().to(device)
     total, count, skipped = 0., 0, 0
+    steps = 0
+    t0 = time.perf_counter()
     with torch.set_grad_enabled(training):
         for batch in loader:
             valid = supervised_mask(batch)
@@ -90,11 +94,13 @@ def run_epoch(model, loader, device, optimizer=None):
                 loss.backward()
                 torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0, error_if_nonfinite=True)
                 optimizer.step()
+                steps += 1
             total += float(loss.detach().item()) * n
             count += n
     if count == 0:
         raise ValueError("Epoca senza alcun target valido.")
-    return {"loss": total / count, "n_valid": count, "skipped_batches": skipped}
+    return {"loss": total / count, "n_valid": count, "skipped_batches": skipped,
+            "optimizer_steps": steps, "seconds": time.perf_counter() - t0}
 
 
 def save_checkpoint(path, model, name, hp, scaler, provenance, epoch, validation, *, debug):
@@ -185,22 +191,31 @@ def fit_model(module, args, train_loader, val_loaders, scaler, device, run_dir, 
     if module.NAME == "cnn_grud":
         model.set_vi_mean(observed_vi_mean(train_loader.dataset).to(device))
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.wd)
-    scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(opt, mode="min", factor=args.lr_factor,
-                                                           patience=args.lr_patience)
+    fixed_budget = bool(getattr(args, "fixed_budget", False))
+    scheduler = None if fixed_budget else torch.optim.lr_scheduler.ReduceLROnPlateau(
+        opt, mode="min", factor=args.lr_factor, patience=args.lr_patience)
+    n_params = sum(p.numel() for p in model.parameters())
+    n_active = sum(p.numel() for p in model.parameters() if p.requires_grad)
     history, best, bad = [], math.inf, 0
     ckpt = Path(run_dir) / "best.pt"
     for ep in range(1, args.epochs + 1):
+        lr_used = opt.param_groups[0]["lr"]
         tr = run_epoch(model, train_loader, device, opt)
         va = {split: run_epoch(model, loader, device) for split, loader in val_loaders.items()}
         if manifest_info is not None and (tr["skipped_batches"] or any(v["skipped_batches"] for v in va.values())):
             raise ValueError("Batch senza target nel protocollo fisso: budget non confrontabile.")
+        if manifest_info is not None and (tr["optimizer_steps"] != len(train_loader) or any(v["optimizer_steps"] for v in va.values())):
+            raise ValueError("Numero di optimizer step incompatibile con il budget fisso.")
         if args.val_reduction == "equal":
             score = sum(x["loss"] for x in va.values()) / len(va)
         else:
             score = sum(x["loss"] * x["n_valid"] for x in va.values()) / sum(x["n_valid"] for x in va.values())
-        scheduler.step(score)
+        if scheduler is not None:
+            scheduler.step(score)
         row = {"epoch": ep, "train": tr, "validation": va, "selection_loss": score,
-               "selection_reduction": args.val_reduction, "lr": opt.param_groups[0]["lr"]}
+               "selection_reduction": args.val_reduction, "lr": opt.param_groups[0]["lr"],
+               "lr_used": lr_used, "fixed_budget": fixed_budget,
+               "n_parameters": n_params, "n_trainable_parameters": n_active}
         history.append(row)
         print(json.dumps(row), flush=True)
         if score < best:
@@ -209,7 +224,7 @@ def fit_model(module, args, train_loader, val_loaders, scaler, device, run_dir, 
                             debug=args.limit > 0)
         else:
             bad += 1
-            if bad >= args.patience:
+            if not fixed_budget and bad >= args.patience:
                 break
     (Path(run_dir) / "history.json").write_text(json.dumps(history, indent=2, allow_nan=False), encoding="utf-8")
     return load_checkpoint(ckpt, device)

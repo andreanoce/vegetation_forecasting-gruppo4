@@ -300,3 +300,15 @@ python -m scripts.verify_advanced_evaluation --run-dir runs/advanced_eval_debug
 ```
 
 Output: metriche per step/indice/area/clima/lead, pooled e macro, code, bootstrap appaiato, confronto equal-split e provenienza. Le metriche probabilistiche delle baseline point-only sono N/A. I risultati debug non sono risultati scientifici definitivi.
+
+## P.5.5 - GRU Compact e ablation
+
+Terza famiglia `gru_compact` e quattro interventi controllati. Vedi [Modelli e ablation](docs/p55_variants.md). `Modelli.main` accetta `--ablation none|no_decay|no_attention|no_calendar|no_future_weather` e `--fixed-budget` (solo training). La modalita' `--model all` dell'orchestrator mantiene il formato storico P.5.2; per il nuovo modello singolo usare `--model gru_compact`.
+
+Smoke test appaiato delle sette ricette (non campagna scientifica):
+
+```bash
+python -m scripts.run_p55_smoke --scaler-path runs/a51_scaler/scaler.json --run-dir runs/p55_debug --device mps --limit 128 --batch 8 --val-batch 8
+```
+
+Il manifest, la loss, le partizioni e lo scaler rimangono comuni. Nessun accesso alla calibration per fit/metriche e nessuna evaluation ufficiale. Validazione reale sul Mac richiesta prima di committare.

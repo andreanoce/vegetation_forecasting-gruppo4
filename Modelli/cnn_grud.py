@@ -17,6 +17,7 @@ import torch.nn.functional as F
 from src.config import FEATURE_NAMES, HIST_TARGET_COLS
 from src.Prep.scaler import ArcsinhScaler
 from src.Eval.contracts import adapt_daily_batch
+from Modelli.ablations import configure_model, mask_features
 
 VEGETATION_INDEX_COLUMNS = [FEATURE_NAMES[i] for i in HIST_TARGET_COLS]
 
@@ -59,6 +60,7 @@ class GRUDEncoder(nn.Module):
     def __init__(self, n_emb: int, n_vi: int = N_VI, hidden: int = 128):
         super().__init__()
         self.hidden = hidden
+        self.disable_decay = False
         # decadimento dell'input: diagonale, un tasso per indice
         # Tasso iniziale piccolo e positivo: evita il gradiente nullo della ReLU in zero.
         self.gamma_x_w = nn.Parameter(torch.full((n_vi,), 0.01))
@@ -83,10 +85,10 @@ class GRUDEncoder(nn.Module):
             delta = torch.where(m_prev > 0, torch.zeros_like(delta), delta) + (t > 0)
             mt, xt = m[:, t], x[:, t]
 
-            gx = torch.exp(-F.relu(self.gamma_x_w * delta + self.gamma_x_b))
+            gx = torch.ones_like(delta) if self.disable_decay else torch.exp(-F.relu(self.gamma_x_w * delta + self.gamma_x_b))
             x_hat = mt * xt + (1 - mt) * (gx * x_last + (1 - gx) * self.x_mean)
 
-            gh = torch.exp(-F.relu(self.gamma_h(delta)))
+            gh = torch.ones_like(h) if self.disable_decay else torch.exp(-F.relu(self.gamma_h(delta)))
             inp = torch.cat([x_hat, mt, torch.log1p(delta), emb[:, t]], dim=-1)
             h_new = self.cell(inp, gh * h)
 
@@ -107,6 +109,7 @@ class CNNGRUD(nn.Module):
     def __init__(self, feature_names: list[str], scaler: ArcsinhScaler, channels=64,
                  kernel=5, hidden=128, dropout=0.1, n_steps=3):
         super().__init__()
+        self.ablation = "none"
         self.meteo_idx = meteo_columns(feature_names)
         self.vi_idx = [feature_names.index(c) for c in VEGETATION_INDEX_COLUMNS]
 
@@ -133,7 +136,7 @@ class CNNGRUD(nn.Module):
         return torch.asinh((raw - self.t_mean) / self.t_std)
 
     def forward(self, b: dict) -> torch.Tensor:
-        b = adapt_daily_batch(b)
+        b = adapt_daily_batch(mask_features(b, self.ablation))
         h_met = b["history"][..., self.meteo_idx]
         f_met = b["future"][..., self.meteo_idx]
         vi = b["history"][..., self.vi_idx]
@@ -182,6 +185,7 @@ def build_parser(ap: argparse.ArgumentParser | None = None) -> argparse.Argument
 
 def build_model(feature_names, scaler, hp: dict) -> CNNGRUD:
     """Costruisce il modello dagli iperparametri (args di train o salvati nel checkpoint)."""
-    return CNNGRUD(feature_names, scaler, channels=hp.get("channels", 64),
-                   kernel=hp.get("kernel", 5), hidden=hp.get("hidden", 128),
-                   dropout=hp.get("dropout", 0.1))
+    model = CNNGRUD(feature_names, scaler, channels=hp.get("channels", 64),
+                    kernel=hp.get("kernel", 5), hidden=hp.get("hidden", 128),
+                    dropout=hp.get("dropout", 0.1))
+    return configure_model(model, NAME, hp)

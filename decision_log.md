@@ -398,3 +398,9 @@ Si adatta la procedura originale di Gabriele (`Modelli/finetune.py`, `dbc403f6`)
 **Data:** 1 dicembre 2026
 
 **Decisione:** conservare le metriche canoniche dell'evaluator e aggiungere un postprocessore indipendente dalle architetture. Verificare appaiamento degli artefatti P.5.2/P.5.3 contro le selection ricostruite, non forzare l'uguaglianza dei code hash storici con quello del postprocessore. Lead da timestamp reali, macro-area distinta da macro-index, tail misses, N/A per distribuzioni point-only, bootstrap appaiato di 2.000 repliche di area seed 2026, media equa degli split. Nessun uso della calibration o del test per fit/metriche/selezione; nessuna graduatoria automatica dei pilot. La campagna completa e il freeze sono ancora da implementare. Lavoro sul solo branch gianluca, validazione Mac richiesta prima del commit.
+
+### P.5.5 - GRU Compact e ablation controllate
+
+**Data:** 1 dicembre 2026
+
+**Decisione:** realizzare G (GRU encoder/decoder 30/35, hidden64, teste residuali monotone) e A1-A4 come interventi singoli, ricostruibili dalla ricetta. Conservare C/T e le interfacce di Andrea e Gabriele; A1 congela i parametri gamma e forza i due decadimenti a uno, A2 bypassa attention e gate, A3/A4 azzerano i blocchi e i relativi canali derivati in entrambe le rappresentazioni. Introdurre `--fixed-budget` per M1/M2, registrare tempi, LR e optimizer steps effettivi. Le prove diagnostiche non determinano il parent scientifico di A3/A4, che sara' scelto dopo M1. Nessuna modifica remota; solo branch gianluca. Il formato delle sessioni storiche P.5.2/P.5.4 resta invariato. Validazione Mac richiesta.
