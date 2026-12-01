@@ -241,3 +241,15 @@ Risultati diagnostici, non conclusioni scientifiche definitive.
 - Calibration ed evaluation ufficiale legacy bloccate.
 - Doppio freeze verificato mediante test sintetici.
 - Nessun accesso reale a calibration o test ufficiali.
+
+## Validazione P.5.7 - 1 dicembre 2026
+
+- Suite automatica: 123/123 test superati.
+- Piano sperimentale verificato tramite SHA256.
+- Smoke M0 su MPS: tre architetture neurali e Ridge.
+- Fit e selection appaiati, budget e artefatti verificati.
+- Runner e registri della campagna funzionanti.
+- Freeze correttamente non autorizzato per sessioni debug.
+- Consolidamento delle 44 evidenze EDA in docs/eda.md.
+- Nessun training scientifico completo, calibration definitiva
+  o evaluation ufficiale effettuata.

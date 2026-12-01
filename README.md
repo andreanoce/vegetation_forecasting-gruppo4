@@ -317,3 +317,9 @@ Il manifest, la loss, le partizioni e lo scaler rimangono comuni. Nessun accesso
 ### Freeze sperimentale (P.5.6)
 
 Il workflow [freeze e valutazione ufficiale](docs/p56_freeze.md) separa il congelamento dei modelli, la calibrazione delle reservation e il congelamento degli endpoint finali. I vecchi ingressi restano bloccati sugli split ufficiali; non usare `--official-final` per aggirare il protocollo. Il nuovo ingresso `python -m scripts.final_protocol` richiede la campagna completa e verificata di P.5.7, l'approvazione del gruppo e gli hash espliciti. La campagna M non e' ancora stata eseguita. La calibrazione e la fase V reali restano future, non fanno parte degli smoke test. Consultare la documentazione per convenzioni metriche e formato hidden da confermare.
+
+## P.5.7 — Campagna sperimentale ed EDA
+
+Il piano `configs/experiment_plan.json` è implementato in `scripts/run_campaign.py` (M0–M4) e `scripts/run_m5.py` (opzionale). Consultare [procedura e controlli P.5.7](docs/p57_campaign.md) prima di eseguire qualsiasi stage. [Documento EDA](docs/eda.md): 44 evidenze, risultati numerici, motivazioni e script originali riproducibili in `scripts/eda/`.
+
+La pipeline tecnica è candidata alla chiusura dopo suite cumulativa e smoke reale P.5.7. Per validarla usare **solo** `--smoke`; la campagna scientifica richiede worktree pulito, approvazione del gruppo, M0 e consenso esplicito per ciascuno stage M1–M4. Il doppio freeze P.5.6 richiede il summary completo non-debug verificato. Nessun test ufficiale durante consolidamento. Le precedenti sezioni del README documentano le milestone storiche; per la campagna utilizzare il runner P.5.7 e non i comandi diagnostici legacy.
