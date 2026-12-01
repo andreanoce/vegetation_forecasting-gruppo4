@@ -187,3 +187,15 @@ Nessuna calibrazione definitiva o valutazione ufficiale.
 - Nessun utilizzo della calibration o degli split ufficiali.
 
 Smoke test tecnici, non risultati scientifici definitivi.
+
+## Verifica pre-merge - 1 dicembre 2026
+
+- Installazione da copia pulita del repository.
+- Python 3.13.7 ARM64, PyTorch 2.15.0.
+- 121 dipendenze installate e compatibili.
+- Suite automatica: 59/59 test superati.
+- Preprocessing e manifest verificati.
+- Nessuna modifica alle versioni delle dipendenze.
+- Su Apple Silicon utilizzare Python ARM64 nativo,
+  evitando interpreti Anaconda x86_64.
+- Nessuna valutazione ufficiale effettuata.
