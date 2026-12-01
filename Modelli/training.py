@@ -33,7 +33,8 @@ def code_identity():
     """Hash del codice effettivo, anche se il worktree non e' ancora committato."""
     h = hashlib.sha256()
     paths = sorted([*PROJECT_ROOT.glob("src/**/*.py"), *PROJECT_ROOT.glob("Modelli/**/*.py"),
-                    PROJECT_ROOT / "orchestrator.py"])
+                    PROJECT_ROOT / "orchestrator.py", PROJECT_ROOT / "scripts/build_experiment_manifest.py",
+                    PROJECT_ROOT / "configs/split_manifest.json"])
     for path in paths:
         h.update(str(path.relative_to(PROJECT_ROOT)).encode() + b"\0")
         h.update(hashlib.sha256(path.read_bytes()).digest())
@@ -130,6 +131,14 @@ def load_checkpoint(path, device):
     tr = ck["provenance"]["train"]
     if tr["split"] != "train" or tr["split_policy"] != ck["split_policy"] or tr["scaler_source"] != "fit_only":
         raise ValueError("Provenienza fit del checkpoint incoerente.")
+    from Modelli.experiment_manifest import recipe_manifest, MANIFEST_SHA256, SUBSET_SEED
+    manifest = recipe_manifest(ck["args"])
+    recorded = ck["provenance"].get("experiment_manifest")
+    if manifest is not None:
+        if recorded != {"sha256": MANIFEST_SHA256, "subset_seed": SUBSET_SEED}:
+            raise ValueError("Provenienza manifest del checkpoint incoerente.")
+    elif recorded is not None:
+        raise ValueError("Provenienza manifest senza ricetta.")
     module = load_model_module(ck["name"])
     model = module.build_model(list(FEATURE_NAMES), scaler, ck["args"])
     for key in ("f_mean", "f_std", "t_mean", "t_std"):
@@ -168,6 +177,10 @@ def fit_model(module, args, train_loader, val_loaders, scaler, device, run_dir, 
             raise ValueError("Lo scaler del Dataset non coincide con quello del training.")
     if provenance["train"]["split_policy"] != SplitPolicy().to_dict():
         raise ValueError("Il fit non usa il protocollo comune.")
+    from Modelli.experiment_manifest import check_training_roles
+    manifest_info = check_training_roles(args, train_loader, val_loaders, calibration_reserved)
+    if manifest_info is not None:
+        provenance["experiment_manifest"] = manifest_info
     model = module.build_model(list(FEATURE_NAMES), scaler, vars(args)).to(device)
     if module.NAME == "cnn_grud":
         model.set_vi_mean(observed_vi_mean(train_loader.dataset).to(device))
@@ -179,6 +192,8 @@ def fit_model(module, args, train_loader, val_loaders, scaler, device, run_dir, 
     for ep in range(1, args.epochs + 1):
         tr = run_epoch(model, train_loader, device, opt)
         va = {split: run_epoch(model, loader, device) for split, loader in val_loaders.items()}
+        if manifest_info is not None and (tr["skipped_batches"] or any(v["skipped_batches"] for v in va.values())):
+            raise ValueError("Batch senza target nel protocollo fisso: budget non confrontabile.")
         if args.val_reduction == "equal":
             score = sum(x["loss"] for x in va.values()) / len(va)
         else:

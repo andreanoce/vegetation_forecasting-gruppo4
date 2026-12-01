@@ -129,6 +129,8 @@ def main():
     device = select_device(args.device)
     model, scaler, ck = load_checkpoint(args.base_ckpt, device)
     require_general_checkpoint(ck)
+    from Modelli.experiment_manifest import guard_calibration_stage
+    guard_calibration_stage(ck)
     if ck["code"]["code_sha256"] != code_identity()["code_sha256"]:
         raise ValueError("Codice cambiato dal fit generale: ricreare il checkpoint con A.5.1b.")
     reserved = ck["provenance"].get("calibration_reserved")

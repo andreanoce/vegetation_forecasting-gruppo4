@@ -362,3 +362,16 @@ Il modulo originale `Modelli/evaluation.py` risulta assente al commit `dbc403f6`
 **Stato:** validato tecnicamente in A.5.1b.
 
 Si adatta la procedura originale di Gabriele (`Modelli/finetune.py`, `dbc403f6`) conservando modello generale, specializzato, controllo generale aggiuntivo e from scratch. Il controllo generale usa un campione di uguale dimensione dalla stessa popolazione di fit del genitore, non l'intero fit per un numero uguale di epoche. Tutte le varianti addestrate hanno uguale batch size, numero di finestre, epoche, LR e weight decay; budget fisso senza early stopping o scheduler durante il confronto. Batch senza supervisione bloccano il confronto. Congelamento opzionale dei pesi di CNN/encoder nelle due varianti preaddestrate; dropout resta attivo in training, from scratch allena tutti i pesi. Lo scaler comune non viene ristimato; media storica GRU-D della variante scratch stimata solo sul suo subset. Seed prima della costruzione, provenance e hash del genitore. Confronto sulla selection per classe e complemento; gruppi vuoti segnalati, niente ID/OOD. Il flag debug e' ereditato. Auto-climate e limiti di finestre sono soltanto per smoke test; non determinano una scelta scientifica. Se freeze e' attivo, scratch vs fine-tuned non isola solo il pretraining (diversa trainabilita'). A.5.2 decide protocollo, budget e classi effettivi.
+
+---
+
+## 1 dicembre 2026 - P.5.1: manifest sperimentale immutabile
+
+**Stato:** candidato, replica software sul worktree richiesta. Manifest A.5.2.8 riprodotto sul Mac senza discrepanze.
+
+- Identita' manifest SHA256 `335468d026872812d60d5e30150b0d6f5215d0f892afb30cbc9630bca1fc66f5`. Fit 81476; selection_s 3361; selection_t 9551; calibration_s 848; calibration_t 2953; excluded 6510. Fit e scaler invariati. Selection preserva Csa/Dfb in entrambi gli split.
+- Il seed della rete (42/43/44) non sceglie le aree o i subset pilot (seed 2026). Gli hash sono verificati sul Dataset prima del training e ricostruiti al reload. La loss di selection e' la media equa delle due loss normalizzate pooled.
+- Checkpoint con manifest, ricetta di subset e provenienza riservata; le varianti FT ereditano l'identita' del parent. Checkpoint di debug non comparabili ai training completi. Nessun uso della calibration del protocollo fisso prima del freeze. Gate temporanei per official/custom; P.5.6 introdurra' il freeze definitivo.
+- Confronto calibrazione Gabriele: commit `2ae36cb3e983a603193f5e44a09c63820df715df` in `modeling` pubblica l'analogo calibratore in `src/Eval/evaluator.py`. Manteniamo il metodo empirico A.5.1b (statistica d'ordine, rifiuto semilarghezze degeneri, reservation separata e checkpoint derivato), riconoscendo il contributo originale e la convergenza della formulazione. Confronto statico, non esecuzione del codice del collega.
+- Rettifica EDA A.5.2.4: TFT usa esplicitamente le maschere VI e la loro eta' temporale; manca il decadimento GRU-D. Entrambe le reti ignorano le maschere meteo esplicite della Foundation. Nessuna modifica alle architetture in P.5.1.
+- L'archivio dei dati originali e il codice comune restano le fonti. Le identita' di metadati e ID non certificano la parita' numerica degli array. Nessun training scientifico o uso ID/OOD. Protocollo e budget da approvare collegialmente prima della campagna M.

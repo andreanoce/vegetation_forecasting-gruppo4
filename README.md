@@ -252,3 +252,9 @@ Vedere [Integration A.5.1a](docs/integration_a51.md) per i comandi di verifica e
 ## Estensione A.5.1b (validata)
 
 La pipeline A.5.1a rimane la base. Si aggiungono reservation delle aree interne, calibrazione empirica in scala originale e fine-tuning climatico CNN-GRU-D a budget fisso. Non si introduce il preprocessing alternativo. La CLI provvisoria accetta `--calibration-fraction` durante il training; `python -m Modelli.calibration` e `python -m Modelli.finetune` utilizzano il checkpoint generale. Vedere [Integration A.5.1b](docs/integration_a51b.md). L'estensione supera operativamente la precedente sospensione, ma il modulo originale `Modelli/evaluation.py` manca ancora nel branch modeling: il calibratore e' una nuova implementazione di riferimento, validata tecnicamente sul worktree, da confrontare con l'originale. Nessuna scelta sperimentale definitiva.
+
+---
+
+## Protocollo sperimentale P.5.1 (candidato)
+
+Il manifest A.5.2.8 e' versionato in `configs/split_manifest.json`; `configs/experiment_plan.json` e' la specifica della campagna, non ancora un runner. Per i nuovi training usare `--fixed-manifest` (obbligatorio senza `--limit`) e `--val-reduction equal`, senza `--calibration-fraction`. Il seed 2026 dei subset pilot non dipende dal seed della rete. Prima del fit si verifica il metadata snapshot e si controllano gli ID del Dataset reale. Le partizioni riservate non sono usate per early stopping, baseline o ranking. La calibrazione del protocollo fisso, la valutazione ufficiale e la valutazione custom sono sospese fino al freeze P.5.6. I vecchi smoke test con reservation casuale restano supportati come debug, non come evidenza scientifica. Per verificare il Dataset: `python -m scripts.verify_experiment_manifest --scaler-path runs/a51_scaler/scaler.json`. Dettagli in `docs/p51_manifest.md`.

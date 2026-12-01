@@ -11,6 +11,9 @@ from torch.utils.data import Subset
 from src.Eval.contracts import dataset_indices, dataset_provenance
 from src.Prep.dataset import GreenEarthNetDataset
 
+from Modelli.experiment_manifest import (recipe_manifest, verify_metadata_snapshot,
+    split_fixed_validation, check_partition, SUBSET_SEED)
+
 INTERNAL = ("train_val_s", "train_val_t")
 
 
@@ -64,15 +67,23 @@ def reconstruct_validation(scaler, recipe, expected, reserved=None):
     limit = int(recipe.get("limit", 0))
     val_limit = max(1, limit // 4) if limit else 0
     fraction = float(recipe.get("calibration_fraction", 0.0))
-    if bool(fraction) != (reserved is not None):
+    manifest = recipe_manifest(recipe)
+    if manifest is not None:
+        verify_metadata_snapshot(manifest)
+        seed = SUBSET_SEED
+    if bool(fraction or manifest is not None) != (reserved is not None):
         raise ValueError("Ricetta e provenienza della calibration incoerenti.")
     if set(expected) != set(INTERNAL) or (reserved is not None and set(reserved) != set(INTERNAL)):
         raise ValueError("Partizioni interne del checkpoint incomplete.")
     selection, calibration = {}, {}
     for split in INTERNAL:
         ds = GreenEarthNetDataset(split=split, scaler=scaler, climate_dropout_prob=0, weather_dropout_prob=0)
-        if fraction:
-            ds, cal = reserve_calibration(ds, fraction, seed, val_limit)
+        if manifest is not None or fraction:
+            if manifest is not None:
+                ds, cal = split_fixed_validation(ds, manifest)
+                ds, cal = (sample_subset(x, val_limit, seed) for x in (ds, cal))
+            else:
+                ds, cal = reserve_calibration(ds, fraction, seed, val_limit)
             if provenance_with_areas(cal) != reserved[split]:
                 raise ValueError(f"Calibration {split}: hash, aree o protocollo diversi dal checkpoint.")
             calibration[split] = cal
@@ -86,7 +97,13 @@ def reconstruct_validation(scaler, recipe, expected, reserved=None):
 
 def reconstruct_fit(scaler, ck):
     ds = GreenEarthNetDataset(split="train", scaler=scaler, climate_dropout_prob=0, weather_dropout_prob=0)
-    ds = sample_subset(ds, int(ck["args"].get("limit", 0)), int(ck["args"]["seed"]))
+    manifest = recipe_manifest(ck["args"])
+    seed = int(ck["args"]["seed"])
+    if manifest is not None:
+        verify_metadata_snapshot(manifest)
+        check_partition(ds, manifest, "fit")
+        seed = SUBSET_SEED
+    ds = sample_subset(ds, int(ck["args"].get("limit", 0)), seed)
     if dataset_provenance(ds, fit=True) != ck["provenance"]["train"]:
         raise ValueError("Il fit ricostruito non coincide con il fit del checkpoint generale.")
     return ds

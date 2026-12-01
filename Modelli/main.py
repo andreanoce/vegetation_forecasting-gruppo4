@@ -26,6 +26,9 @@ from Modelli.training import MODELS, load_model_module, fit_model, load_checkpoi
 from Modelli.advanced_protocol import (reserve_calibration, provenance_with_areas,
                                        reconstruct_validation, sample_subset)
 
+from Modelli.experiment_manifest import (MANIFEST_PATH, MANIFEST_SHA256, SUBSET_SEED, load_manifest,
+    verify_metadata_snapshot, check_partition, split_fixed_validation, guard_stage)
+
 INTERNAL = ("train_val_s", "train_val_t")
 OFFICIAL = ("val_id", "ood_s", "ood_t")
 
@@ -45,8 +48,9 @@ def parse_args():
     ap.add_argument("--val-batch", type=int, default=128)
     ap.add_argument("--num-workers", type=int, default=0)
     ap.add_argument("--scaler-path", type=Path, help="Scaler fit-only gia' verificato; solo training.")
-    ap.add_argument("--val-reduction", choices=("pooled", "equal"), default="pooled",
+    ap.add_argument("--val-reduction", choices=("pooled", "equal"), default="equal",
                     help="Provvisorio: pinball normalizzata pooled o media equa delle due validation.")
+    ap.add_argument("--fixed-manifest", action="store_true", help="Protocollo A.5.2.8, obbligatorio per training completo.")
     ap.add_argument("--calibration-fraction", type=float, default=0.,
                     help="Riserva intere aree da entrambe le validation; 0 disabilita.")
     ap.add_argument("--baselines", action="store_true", help="Stima baseline solo sul fit durante training.")
@@ -55,6 +59,8 @@ def parse_args():
     args = ap.parse_args()
     if not np.isfinite(args.calibration_fraction) or not 0 <= args.calibration_fraction <= .5:
         ap.error("calibration-fraction deve essere in [0, 0.5].")
+    if args.fixed_manifest and (args.mode != "train" or args.calibration_fraction or args.val_reduction != "equal"):
+        ap.error("fixed-manifest solo in train, senza calibration-fraction e con val-reduction equal.")
     if args.calibration_fraction and args.mode != "train":
         ap.error("Reservation di calibration solo in modalita' train.")
     if min(args.batch, args.val_batch, args.epochs, args.patience) <= 0 or args.limit < 0 or args.num_workers < 0:
@@ -130,24 +136,46 @@ def evaluate_and_save(model, loader, scaler, device, split, run_dir, *, name=Non
 def checkpoint_info(path, ck):
     return {"path": str(Path(path).resolve()), "sha256": hashlib.sha256(Path(path).read_bytes()).hexdigest(),
             "epoch": ck["epoch"], "debug": ck["debug"], "code": ck["code"],
-            "calibration": ck.get("calibration"), "finetuning": ck["provenance"].get("finetuning")}
+            "calibration": ck.get("calibration"), "finetuning": ck["provenance"].get("finetuning"),
+            "experiment_manifest": ck["provenance"].get("experiment_manifest")}
 
 
 def main():
     args = parse_args()
+    guard_stage(args)
     set_seed(args.seed)
     device = select_device(args.device)
-    print(f"A.5.1b | {args.mode} | {device}", flush=True)
+    print(f"P.5.1 | {args.mode} | {device}", flush=True)
     if args.mode == "train":
+        manifest = load_manifest() if args.fixed_manifest else None
+        if manifest is not None:
+            verify_metadata_snapshot(manifest)
+            args.manifest_sha256 = MANIFEST_SHA256
+            args.subset_seed = SUBSET_SEED
         run_dir = safe_run_dir(args.run_dir, None)
         scaler = ArcsinhScaler.from_json(args.scaler_path) if args.scaler_path else ArcsinhScaler.fit_on_train()
         if scaler.source != "fit_only":
             raise ValueError("Serve lo scaler fit-only.")
         scaler.to_json(run_dir / "scaler.json")
-        train = selected_dataset("train", scaler, args.limit, args.seed)
+        if manifest is not None:
+            full_train = selected_dataset("train", scaler, 0, SUBSET_SEED)
+            check_partition(full_train, manifest, "fit")
+            train = sample_subset(full_train, args.limit, SUBSET_SEED)
+            del full_train
+        else:
+            train = selected_dataset("train", scaler, args.limit, args.seed)
         val_limit = max(1, args.limit // 4) if args.limit else 0
         reserved = None
-        if args.calibration_fraction:
+        if manifest is not None:
+            vals, reserved = {}, {}
+            for s in INTERNAL:
+                full = selected_dataset(s, scaler, 0, SUBSET_SEED)
+                sel, cal = split_fixed_validation(full, manifest)
+                vals[s] = sample_subset(sel, val_limit, SUBSET_SEED)
+                reserved[s] = provenance_with_areas(sample_subset(cal, val_limit, SUBSET_SEED))
+            (run_dir / "calibration_reserved.json").write_text(json.dumps(reserved, indent=2, allow_nan=False), encoding="utf-8")
+            (run_dir / "split_manifest.json").write_bytes(MANIFEST_PATH.read_bytes())
+        elif args.calibration_fraction:
             vals, reserved = {}, {}
             for s in INTERNAL:
                 full = selected_dataset(s, scaler, 0, args.seed)
@@ -175,11 +203,7 @@ def main():
         build_comparison_table(reports, section="macro_overall", save_csv_path=run_dir / "comparison_macro.csv")
         return
     model, scaler, ck = load_checkpoint(args.ckpt, device)
-    if args.official_final:
-        if ck["debug"]:
-            raise ValueError("Checkpoint di debug: vietata evaluation ufficiale.")
-        if ck["code"]["code_sha256"] != code_identity()["code_sha256"]:
-            raise ValueError("Codice diverso dal checkpoint; verificare prima dell'evaluation ufficiale.")
+    guard_stage(args, ck)
     run_dir = safe_run_dir(args.run_dir, args.data_dir)
     ft = ck["provenance"].get("finetuning")
     reserved = ck["provenance"].get("calibration_reserved")

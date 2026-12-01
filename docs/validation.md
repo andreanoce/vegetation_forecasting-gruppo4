@@ -154,3 +154,21 @@ La calibrazione e' un'implementazione indipendente di riferimento.
 Rimane aperto il confronto con il modulo originale di Gabriele.
 Gli smoke test non costituiscono evidenze di superiorita'
 predittiva. Protocollo scientifico definitivo demandato ad A.5.2.
+
+## Validazione P.5.1 - 1 dicembre 2026
+
+- Suite automatica: 49/49 test superati.
+- Manifest verificato sul Dataset reale.
+- Fit: 81.476 finestre.
+- Selection spaziale/temporale: 3.361 / 9.551.
+- Calibration spaziale/temporale: 848 / 2.953.
+- Escluse: 6.510 finestre.
+- Seed differenti: stessi ID, scaler, codice e target.
+- Reload MPS: predizioni, ID e maschere identici.
+- Fine-tuning: manifest, ricetta e reservation ereditati.
+- Budget identico fra le varianti di fine-tuning.
+- Reload specialistico: selection spaziale del parent
+  ricostruita senza includere la calibration.
+
+Verifiche esclusivamente tecniche, non risultati scientifici.
+Nessuna calibrazione definitiva o valutazione ufficiale.

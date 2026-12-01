@@ -75,13 +75,15 @@ def train_variant(model, name, train, selection, scaler, parent, parent_sha, arg
             "variant": name, "climate": args.climate, "parent_sha256": parent_sha,
             "parent_fit": parent["provenance"]["train"],
             "parent_selection": parent["provenance"]["validation"],
-            "parent_recipe": {k: parent["args"].get(k, 0) for k in ("seed", "limit", "calibration_fraction")},
+            "parent_recipe": {k: parent["args"][k] for k in ("seed", "limit", "calibration_fraction", "fixed_manifest", "manifest_sha256", "subset_seed") if k in parent["args"]},
             "parent_calibration_reserved": parent["provenance"].get("calibration_reserved"),
             "optimizer_steps": steps, "n_trainable_parameters": sum(p.numel() for p in parameters),
             "freeze_encoder_weights": bool(args.freeze_encoder and name != "from_scratch"),
             "schedule": "fixed_epochs_constant_lr", "seed": args.seed,
         },
     }
+    if parent["provenance"].get("experiment_manifest") is not None:
+        provenance["experiment_manifest"] = parent["provenance"]["experiment_manifest"]
     hp = dict(parent["args"], lr=args.lr, wd=args.wd, epochs=args.epochs, batch=args.batch,
               val_batch=args.val_batch, seed=args.seed, limit=args.limit, calibration_fraction=0.)
     checkpoint = out / f"{name}.pt"
