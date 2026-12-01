@@ -1,1 +1,187 @@
-# vegetation_forecasting-gruppo4
+# Forecasting Vegetation Health from Satellite Time Series
+
+**Deep Learning Project — Gruppo 4**
+Andrea, Gabriele e Gianluca
+
+**Versione candidata:** `v0.1.0` — Preprocessing Foundation.
+
+## Obiettivo
+
+Prevedere probabilisticamente tre indici di salute della vegetazione (NDVI, GNDVI ed EVI) alle prossime tre acquisizioni satellitari clear-sky, a partire da tre acquisizioni storiche, dalla sequenza giornaliera di osservazioni e dalle covariate meteorologiche future gia' perturbate del dataset distribuito, derivato da GreenEarthNet. Le sequenze hanno lunghezza variabile; il forecast contiene i quantili 0.1, 0.5 e 0.9 per ciascun indice e ciascuno step futuro.
+
+Il rilascio v0.1.0 consolida esclusivamente il preprocessing. I modelli CNN-GRU-D e TFT e i moduli di evaluation gia' sviluppati nei branch dedicati non sono ancora integrati in questa versione. Non vengono riportate prestazioni previsionali non verificate.
+
+## Protocollo sperimentale
+
+Il dataset originale rimane immutato. Solo lo split ufficiale di training puo' essere usato per fit, selezione di modelli, iperparametri e calibrazione. Gli split ID, OOD-S e OOD-T sono riservati alla valutazione; l'Hidden Test sara' fornito dai docenti.
+
+| Partizione | Finestre | Utilizzo |
+|---|---:|---|
+| Train ufficiale | 104.699 | Insieme di partenza |
+| `train` | 81.476 | Fit di scaler e modelli |
+| `train_val_s` | 4.209 | Generalizzazione spaziale interna |
+| `train_val_t` | 12.504 | Generalizzazione temporale interna |
+| `train_val` | 16.713 | Unione delle due validazioni, non partizione aggiuntiva |
+| Escluse | 6.510 | Finestre a cavallo dei limiti temporali |
+| `val_id` | 3.336 | Evaluation ID |
+| `ood_s` | 25.576 | Evaluation OOD spaziale |
+| `ood_t` | 6.511 | Evaluation OOD temporale |
+
+Le otto aree riservate sono `29TPH`, `30TYR`, `31TDH`, `32TNR`, `32VMM`, `32VPP`, `34TDQ`, `34TEL`. Nelle restanti aree, il fit termina prima del 1 luglio 2019 e la history della validation temporale inizia dall'8 luglio 2019. Le finestre intermedie sono escluse. Il gap effettivo osservato e' di otto giorni. La configurazione e' in `src/config.py`; la logica condivisa e' in `src/Prep/splitting.py`.
+
+Scaler di riferimento per gli esperimenti: **fit-only**, stimato sulle sole 81.476 finestre di fit. Lo scaler ufficiale resta disponibile per confronti. In entrambi i casi si applica la trasformazione arcsinh con statistiche distinte per feature e target. Lo stesso scaler va riutilizzato per training, validation e inferenza; i checkpoint dovranno conservarne statistiche e provenienza.
+
+## Struttura del repository
+
+```text
+.
+├── README.md
+├── decision_log.md
+├── requirements.txt
+├── orchestrator.py
+├── src/
+│   ├── config.py
+│   └── Prep/
+│       ├── raw_data.py
+│       ├── splitting.py
+│       ├── scaler.py
+│       ├── preprocessing.py
+│       └── dataset.py
+├── scripts/
+│   ├── split_diagnostico.py
+│   ├── scaler_diagnostico.py
+│   ├── dataset_diagnostico.py
+│   └── verifica_integrazione.py
+├── tests/
+│   ├── test_preprocessing_foundation.py
+│   └── test_preprocessing_regressions.py
+└── docs/
+    ├── data_contract.md
+    └── validation.md
+```
+
+Il codice `src/Prep` costituisce l'unica implementazione di riferimento per i futuri adattamenti di modeling ed evaluation. `scripts` contiene diagnostiche riproducibili, non componenti necessari alla rete neurale. Il [Data Contract](docs/data_contract.md) definisce shape, dtype, maschere, padding, scala e semantica delle chiavi; il [Decision Log](decision_log.md) conserva le motivazioni delle scelte. Le verifiche e le limitazioni sono raccolte in [Validation](docs/validation.md).
+
+## Setup locale
+
+Dalla root del repository, con Python 3.13 (ambiente verificato in sviluppo):
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python -m pip check
+```
+
+Su Windows, attivare l'ambiente con `.venv\Scripts\Activate.ps1` in PowerShell. Le versioni delle dipendenze condivise rimangono in `requirements.txt`.
+
+Il dataset non e' versionato. Posizionare la directory dei dati ufficiali sotto `DATA/` oppure impostare la variabile d'ambiente `GREENEARTHNET_DATA_DIR` sulla sua root, contenente le quattro directory ufficiali. Su Mac/Linux, e' possibile usare un collegamento simbolico locale `DATA` (da escludere in `.git/info/exclude` con `/DATA` prima di crearlo). Non copiare file di dati o percorsi personali nel codice.
+
+```bash
+export GREENEARTHNET_DATA_DIR="/percorso/locale/DATA"
+```
+
+## Verifica e utilizzo
+
+Eseguire i test sintetici anche senza i dati ufficiali:
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+Con i dati disponibili, eseguire la diagnostica dello split e stimare lo scaler in una directory temporanea esterna al dataset:
+
+```bash
+python -m scripts.split_diagnostico
+SCALER_PATH="$(mktemp -d)/scaler_fit_only.json"
+python -m scripts.scaler_diagnostico --save "$SCALER_PATH"
+python orchestrator.py --mode check --scaler-path "$SCALER_PATH" --batch-size 32
+```
+
+La verifica dell'intero benchmark (133.612 finestre assegnate, senza doppio conteggio della validation combinata) si esegue con:
+
+```bash
+python -m scripts.verifica_integrazione --scaler-path "$SCALER_PATH"
+```
+
+La diagnostica strutturale di tutti i file, comprese le finestre escluse dallo split, e' disponibile con `python -m scripts.dataset_diagnostico`. Usare `--transform --scaler-path "$SCALER_PATH"` per trasformare anche ogni finestra originale, incluse le escluse. Non e' necessario ripetere entrambe le verifiche di trasformazione per ogni modifica minore. L'orchestratore in modalita' `check` verifica soltanto un batch per split, non costituisce un test esaustivo. La validita' del backend CUDA/MPS/CPU e' distinta dalla compatibilita' delle architetture neurali.
+
+Esempio di API comune:
+
+```python
+from src.Prep.scaler import ArcsinhScaler
+from src.Prep.dataset import create_dataloader
+
+scaler = ArcsinhScaler.fit_on_train()
+train_loader = create_dataloader("train", scaler=scaler, batch_size=128)
+val_t_loader = create_dataloader("train_val_t", scaler=scaler, batch_size=128)
+val_s_loader = create_dataloader("train_val_s", scaler=scaler, batch_size=128)
+```
+
+Per verificare un percorso di inferenza esterno, riusare lo scaler effettivo del training:
+
+```bash
+python orchestrator.py --mode eval --split custom \
+    --data-dir "/percorso/hidden_test" --scaler-path "$SCALER_PATH"
+```
+
+Le modalita' `train` ed `eval` dell'orchestratore preparano i dati; non addestrano ancora un modello e non calcolano metriche. Per l'Hidden Test senza etichette, il dataset produce `has_target=False` e `target_valid=0`: i placeholder non devono essere valutati come osservazioni reali.
+
+## Contributi e collaborazione
+
+La base modulare del preprocessing (configurazione, split spazio-temporale, rappresentazioni daily/compact, imputazione differenziata) e i moduli di evaluation nei branch dedicati provengono dal lavoro di Andrea. Gabriele ha sviluppato una pipeline alternativa di preprocessing, la stima dello scaler sul fit, le maschere individuali, CNN-GRU-D e TFT, e le procedure di training/fine-tuning/calibrazione presenti nel branch modeling. Gianluca ha svolto l'audit comparativo e consolidato il preprocessing comune, con controlli anti-leakage, diagnostiche, test, Data Contract e Decision Log. Il contributo originale di entrambi i colleghi e' preservato nella storia Git.
+
+La divisione delle attivita' future va concordata con il gruppo: non si assegnano implicitamente nuove responsabilita' ai singoli membri. L'obiettivo e' mantenere una sola pipeline di dati e un'unica implementazione condivisa di loss e metriche. Ogni modifica metodologica rilevante deve essere registrata nel Decision Log con la relativa evidenza e committata insieme al codice. Evitare merge indiscriminati, force push, dati grezzi, checkpoint e ambienti virtuali nel repository.
+
+## Roadmap fino alla consegna
+
+### Fase P — Preprocessing Foundation (v0.1.0)
+
+- [x] P.0: setup locale, branch personale, ambiente e dataset.
+- [x] P.1: configurazione sperimentale e Decision Log.
+- [x] A.2-bis: audit comparativo delle due pipeline e verifica della consegna.
+- [x] P.2: splitting, protezione dei percorsi, identificativi, scaler ufficiale/fit-only.
+- [x] P.3: validazione NPZ/JSON, imputazione, maschere, daily/compact, DataLoader.
+- [ ] P.4: completare verifica esaustiva nel runtime locale e revisione finale del diff.
+- [ ] P.5: verificare aggiornamenti concorrenti, preparare PR, revisione del gruppo e merge autorizzato nel main; tag v0.1.0 dopo accettazione.
+
+### Fase A — Audit e integrazione delle componenti successive
+
+- [ ] A.3: revisionare in dettaglio CNN-GRU-D, TFT, training, fine-tuning, shape e scaling delle uscite.
+- [ ] A.4: verificare baseline, loss, metriche, calibrazione, gestione di target mancanti e inferenza senza etichette.
+- [ ] A.5: unificare le interfacce di dati e metrica, risolvere import e conflitti, aggiungere test end-to-end con modelli reali e checkpoint.
+
+### Fase EDA — Analisi esplorativa avanzata
+
+- [ ] E.1: popolazione, grain, copertura temporale/geografica e dipendenze fra finestre; collisioni semantiche e squilibri climatici.
+- [ ] E.2: distribuzioni di feature/target, missingness per sensore, clima, area e periodo, relazione tra missingness e copertura satellitare.
+- [ ] E.3: dinamica NDVI/GNDVI/EVI, stagionalita', autocorrelazioni, cambiamenti e differenze fra orizzonti di previsione.
+- [ ] E.4: associazioni contemporanee e ritardate fra meteo e vegetazione; stabilita' per area/clima/stagione, senza inferire causalita' da semplici correlazioni.
+- [ ] E.5: predictability e benchmark di persistenza sul fit/validation interna; analisi per orizzonte e classe climatica.
+- [ ] E.6: documentare lo shift degli split ufficiali a fini di valutazione, senza utilizzarli per scegliere feature, modelli, iperparametri o calibrazione.
+- [ ] E.7: sintetizzare evidenze e ipotesi da testare prima di fissare definitivamente architetture e ablation study.
+
+### Fase M — Modeling sperimentale
+
+- [ ] M.1: definire baseline deterministica e probabilistica, protocollo di confronto e loss comune.
+- [ ] M.2: selezionare le architetture candidate alla luce di audit ed EDA; uniformare l'interfaccia e il formato dei checkpoint.
+- [ ] M.3: addestrare sul fit, monitorare validation temporale/spaziale, early stopping e seed.
+- [ ] M.4: confrontare scaler, rappresentazioni daily/compact, imputazione e augmentation tramite ablation controllate; valutare fine-tuning per clima soltanto su fit e validation interna.
+- [ ] M.5: selezionare modello, iperparametri e calibrazione usando soltanto le partizioni interne; congelare protocollo e checkpoint prima dell'evaluation ufficiale.
+
+### Fase V — Evaluation e analisi dei risultati
+
+- [ ] V.1: metriche nella scala originale, gestione delle maschere, confronto con baseline e verifica della monotonia dei quantili.
+- [ ] V.2: valutazione finale ID, OOD-S, OOD-T con il protocollo congelato; metriche aggregate e disaggregate per indice, orizzonte e clima.
+- [ ] V.3: diagnostica degli intervalli, calibrazione, errori, casi difficili e limiti di generalizzazione; non usare i risultati ufficiali per ritoccare il modello.
+- [ ] V.4: preparare pipeline di inferenza e validarla sull'Hidden Test quando disponibile secondo le istruzioni dei docenti.
+
+### Fase C — Consegna
+
+- [ ] C.1: riproducibilita' da clone pulito, README aggiornato, dipendenze, checkpoint e comandi di inferenza, secondo le regole della consegna.
+- [ ] C.2: preparare figure e tabelle finali, motivare scelte sperimentali e limiti, verificare numeri e fonti.
+- [ ] C.3: preparare la presentazione: problema, dataset, metodologia, architetture, esperimenti, risultati e conclusioni; concordare esposizione tra i membri del gruppo.
+- [ ] C.4: eventuale report scritto, se utile o richiesto, e controllo incrociato delle evidenze.
+- [ ] C.5: verifica finale di repository, slide, eventuale report e materiali richiesti; consegna nei formati e nei termini indicati dai docenti.
+
+Lo stato della roadmap viene aggiornato soltanto quando le attivita' sono state effettivamente completate. Le prestazioni su dati reali, il funzionamento dell'Hidden Test e l'integrazione dei modelli non sono ancora risultati acquisiti.

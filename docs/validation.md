@@ -1,0 +1,64 @@
+# Evidenze di validazione — Preprocessing Foundation v0.1.0
+
+**Data:** 1 dicembre 2026. **Stato:** candidato al rilascio, non ancora integrato in main.
+
+## Perimetro
+
+Verifica del preprocessing, non delle prestazioni di forecasting. I dati sono quelli originali di `PROJECT.zip`. Nessun modello addestrato, nessuna statistica stimata su ID/OOD-S/OOD-T, nessuna finestra rimossa dagli split ufficiali. Il train ufficiale comprende 104.699 finestre, di cui 6.510 escluse dal protocollo interno. La validation combinata non viene contata una seconda volta.
+
+## Risultati effettivi
+
+| Controllo | Mac di sviluppo, P.2/P.3 | Linux CPU, P.4 |
+|---|---|---|
+| Test automatici | 15/15, 0,674 s | 22/22, inclusi 7 test di regressione |
+| Assegnazioni del train | 104.699; hash coincidente | Confermate nelle diagnostiche P.2/P.3 |
+| Provenienza scaler | 81.476 finestre, hash ID coincidente | Confermata dalla verifica del fit |
+| Caricamento e batch iniziale | 6/6 split | 6/6 split |
+| Iterazione esaustiva dei batch | Da replicare in P.4 | 133.612 finestre, 1.046 batch |
+| Validation combinata | Conteggio diagnostico 16.713 | Unione esatta degli ID val_s e val_t |
+| Backend | MPS rilevato; non ancora testato aritmeticamente | Round-trip scaler su CPU superato |
+
+Ambiente Linux: Python 3.13.5, NumPy 2.3.5, PyTorch 2.10.0+cpu. Sul Mac e' stata utilizzata la `.venv` del repository con le dipendenze condivise; il log P.2/P.3 indica che non sono emersi errori di compatibilita' nei controlli eseguiti. Le versioni del runtime Linux non coincidono con quelle del Mac.
+
+### Integrazione esaustiva Linux (batch size 128)
+
+| Split | Finestre | Batch | Target validi / elementi | Errore assoluto massimo round-trip | Collisioni semantiche |
+|---|---:|---:|---:|---:|---:|
+| train | 81.476 | 637 | 733.284 / 733.284 | 2,384e-7 | 0 |
+| train_val_s | 4.209 | 33 | 37.881 / 37.881 | 1,788e-7 | 0 |
+| train_val_t | 12.504 | 98 | 112.536 / 112.536 | 1,788e-7 | 0 |
+| val_id | 3.336 | 27 | 30.024 / 30.024 | 1,192e-7 | 357 |
+| ood_s | 25.576 | 200 | 230.184 / 230.184 | 1,788e-7 | 2.618 |
+| ood_t | 6.511 | 51 | 58.599 / 58.599 | 1,788e-7 | 645 |
+| Totale | 133.612 | 1.046 | 1.202.508 / 1.202.508 | 2,384e-7 | 3.620 |
+
+Tutti i batch hanno superato la verifica del Data Contract: forme, finitezza, padding, maschere, posizioni, placeholder, coerenza dei canali daily/compact e inversa sui target validi. Gli ID posizionali sono univoci e le partizioni interne sono disgiunte. L'hash degli identificativi non certifica l'integrita' numerica dei dati, e la distinzione tra ID posizionali di split ufficiali non dimostra l'assenza di correlazioni o osservazioni fisiche condivise. Il conteggio delle collisioni indica righe successive alla prima con la stessa chiave semantica, non necessariamente copie identiche.
+
+### Impronte riproducibili
+
+- SHA256 assegnazioni del train: `19a4e374a7e433666b29fa06ef5647e3cf6fb94e63d06588c26bf9f157ecfd2d`
+- SHA256 degli ID del fit: `a42b45ceea9f9b8f584f59926e42d0cdd6e50f8c3eb67b2d22d99c99b636c320`
+- Scaler fit-only: massimo scostamento delle medie in deviazioni standard ufficiali 0,139349 (feature) e 0,045924 (target).
+
+## Riproduzione delle verifiche
+
+```bash
+python -m compileall -q src scripts tests orchestrator.py
+python -m unittest discover -s tests -v
+python -m scripts.split_diagnostico
+SCALER_PATH="$(mktemp -d)/scaler_fit_only.json"
+python -m scripts.scaler_diagnostico --save "$SCALER_PATH"
+python -m scripts.verifica_integrazione --scaler-path "$SCALER_PATH" --batch-size 128
+```
+
+La suite sintetica usa dati temporanei e non richiede l'archivio ufficiale. La verifica esaustiva richiede la versione del dataset e il protocollo di splitting di questo rilascio; conteggi e impronte attesi sono intenzionalmente specifici dello snapshot. Il controllo finale su MPS/CUDA/CPU e' un test di round-trip dello scaler sul device, non un test di training. Il preprocessing dei batch avviene sulla CPU. L'output contiene anche i tempi di esecuzione locali, che non sono benchmark comparabili fra hardware diversi.
+
+## Criteri di accettazione e limiti
+
+- Suite sintetica superata, diagnostiche e verifica esaustiva coerenti con le evidenze attese.
+- Revisione del diff e dello staging: nessun dato, ambiente virtuale o artefatto pesante; decisioni metodologiche insieme al relativo codice.
+- Documentazione e Data Contract disponibili; percorsi portabili e scaler riproducibile.
+- Prima del merge: prova da un clone o worktree pulito, dipendenze installate e dataset configurato localmente; verifica degli aggiornamenti concorrenti dei branch; revisione del gruppo e autorizzazione esplicita.
+- Restano aperti l'Hidden Test reale, la compatibilita' effettiva dei modelli CNN-GRU-D e TFT, l'evaluation end-to-end, l'EDA approfondita e gli esperimenti. Non si dichiara assenza assoluta di leakage o generalizzazione dimostrata soltanto sulla base di questi test.
+
+La replica P.4 sul Mac dovra' essere registrata quando eseguita; i risultati sopra non vengono attribuiti a un runtime che non li ha ancora prodotti.

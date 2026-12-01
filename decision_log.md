@@ -80,3 +80,209 @@ L'impostazione del seed non garantisce da sola la  completa riproducibilità tra
 - src/config.py
 - src/Prep/dataset.py
 - orchestrator.py
+
+---
+
+## DL-004 — Conferma del protocollo di splitting spazio-temporale
+
+**Data:** 1 dicembre 2026
+**Componente:** Preprocessing / splitting
+
+### Contesto
+
+Andrea proponeva un holdout spaziale di otto aree e una separazione temporale a date fisse. Gabriele proponeva un taglio cronologico basato sull'80° percentile delle date di inizio previsione, con gap temporale.
+
+### Decisione e motivazione
+
+Conservare il protocollo di Andrea per misurare distintamente la generalizzazione temporale e spaziale. Centralizzare le regole in `SplitPolicy`; verificare sia l'ultimo target sia la fine effettiva delle covariate future. Conservare il confronto con l'alternativa temporale di Gabriele nello script diagnostico.
+
+### Evidenza diagnostica
+
+104.699 finestre, 84 file. Fit 81.476, validation spaziale 4.209, validation temporale 12.504, escluse 6.510. Ultimo giorno del fit 30 giugno 2019; prima history della validation temporale 8 luglio 2019. Nessuna sovrapposizione geografica fit/val_s. La validation combinata contiene 16.713 finestre ed e' l'unione disgiunta delle due partizioni. SHA256 delle assegnazioni: `19a4e374a7e433666b29fa06ef5647e3cf6fb94e63d06588c26bf9f157ecfd2d`. Alternativa Gabriele: cutoff 11 giugno 2019, fit 80.795, val_t 17.139, escluse 6.765.
+
+### Limiti
+
+La separazione spaziale vale per le aree riservate e quella temporale per le altre aree. Restano squilibri climatici (Dfa: 35 finestre nel fit, 404 nella validation temporale). L'hash delle assegnazioni non certifica il contenuto dei file. Approfondire la distribuzione e la dipendenza delle finestre durante l'EDA.
+
+### File coinvolti
+
+- `src/config.py`
+- `src/Prep/splitting.py`
+- `src/Prep/dataset.py`
+- `scripts/split_diagnostico.py`
+
+---
+
+## DL-005 — Protezione della provenienza dei dati
+
+**Data:** 1 dicembre 2026
+**Componente:** Preprocessing / data loading
+
+### Contesto
+
+Il percorso arbitrario `data_dir` poteva aggirare l'associazione fra split e directory ufficiale, anche per il fit.
+
+### Decisione e motivazione
+
+Vincolare gli split nominali alle directory ufficiali configurate. Risolvere i link simbolici e verificare che gli NPZ degli split interni appartengano alla directory del train. Conservare il supporto `custom` per l'inferenza esterna, senza shuffle da training né augmentation. Non utilizzare `future_noise` e non accettare gli indici vegetativi futuri come input.
+
+### Limiti
+
+La protezione impedisce gli errori di percorso nella pipeline, non certifica che file manualmente copiati o rinominati abbiano una provenienza lecita. Gli NPZ con array object devono provenire da una fonte attendibile.
+
+### File coinvolti
+
+- `src/config.py`
+- `src/Prep/raw_data.py`
+- `src/Prep/dataset.py`
+- `orchestrator.py`
+
+---
+
+## DL-006 — Scaler fit-only e riproducibilità delle statistiche
+
+**Data:** 1 dicembre 2026
+**Componente:** Preprocessing / scaler
+
+### Contesto
+
+Entrambe le implementazioni originali utilizzavano la normalizzazione arcsinh. Lo scaler ufficiale comprende le finestre riservate alla validation interna. Gabriele aveva implementato anche una stima alternativa sul solo fit.
+
+### Decisione e motivazione
+
+Adottare fit-only come riferimento sperimentale nell'orchestratore, mantenendo lo scaler ufficiale come alternativa. Stimare le statistiche prima dell'imputazione, soltanto sui valori validi del fit, con accumulo incrementale float64 per area e varianza di popolazione. Includere history e le 18 covariate future perturbate, separando le statistiche dei tre target. Passare esplicitamente lo stesso scaler a ogni Dataset/DataLoader e salvarne le statistiche e la provenienza nei checkpoint. Validare dimensioni, finitezza, varianze e eps; richiedere l'asse dei target esplicito nell'inversa per tensori di rango almeno tre. Non usare il clipping ±15: segnalare l'overflow invece di nascondere errori numerici.
+
+### Evidenza diagnostica
+
+Stima riprodotta sulle 81.476 finestre di fit: massimo scostamento delle medie rispetto allo scaler ufficiale 0,139349 deviazioni standard per le feature e 0,045924 per i target. SHA256 dei soli ID di fit: `a42b45ceea9f9b8f584f59926e42d0cdd6e50f8c3eb67b2d22d99c99b636c320`. Verificati round-trip NumPy/PyTorch e serializzazione.
+
+### Limiti
+
+La pesatura e' per osservazione nelle finestre, non per giorno unico; osservazioni ripetute possono contribuire piu' volte. La scelta dello scaler deve rimanere tracciata e non puo' essere cambiata a posteriori per un modello gia' addestrato. Non sono ancora disponibili checkpoint condivisi.
+
+### File coinvolti
+
+- `src/config.py`
+- `src/Prep/scaler.py`
+- `src/Prep/dataset.py`
+- `scripts/scaler_diagnostico.py`
+- `orchestrator.py`
+
+---
+
+## DL-007 — Validazione dei metadati e identificativi delle finestre
+
+**Data:** 1 dicembre 2026
+**Componente:** Preprocessing / data loading
+
+### Contesto
+
+Gabriele utilizzava i JSON associati alle aree, mentre la pipeline di Andrea si basava prevalentemente sui file NPZ.
+
+### Decisione e motivazione
+
+Verificare ordine delle feature e dei target, conteggi, area, classe climatica e date dei record JSON rispetto agli NPZ. Conservare un identificativo posizionale univoco per ciascuna finestra e una chiave semantica costruita da area, CSV e date. Richiedere l'unicita' della chiave semantica nel train interno. Negli split ufficiali di valutazione segnalare le collisioni senza rimuovere o riordinare arbitrariamente finestre: il benchmark rimane quello distribuito.
+
+### Evidenza diagnostica
+
+104.699 chiavi semantiche uniche nel train ufficiale. Finestre con chiave gia' incontrata: ID 357 su 3.336, OOD-S 2.618 su 25.576, OOD-T 645 su 6.511. Nel confronto con la prima finestra per ciascuna chiave, nessuna di queste ripetizioni ha tutte le matrici e maschere identiche; le covariate future differiscono in tutti i confronti. In una parte delle ripetizioni differiscono anche history e target. Non assumere che la chiave semantica sia un identificativo universale del minicubo.
+
+### Limiti
+
+La causa delle ripetizioni non e' stata stabilita. Valutare in EDA il loro effetto sulla dipendenza statistica senza modificare il benchmark. Nei file custom senza JSON la provenienza semantica e l'ordine delle colonne non sono verificabili in modo indipendente.
+
+### File coinvolti
+
+- `src/Prep/raw_data.py`
+- `src/Prep/dataset.py`
+- `scripts/split_diagnostico.py`
+- `scripts/dataset_diagnostico.py`
+
+---
+
+## DL-008 — Imputazione causale e maschere delle osservazioni
+
+**Data:** 1 dicembre 2026
+**Componente:** Preprocessing / feature engineering
+
+### Contesto
+
+Andrea distingueva le strategie di imputazione per tipo di variabile; Gabriele manteneva maschere individuali di osservazione, necessarie anche per GRU-D e TFT.
+
+### Decisione e motivazione
+
+Mantenere l'imputazione differenziata: forward fill causale per meteo continuo e indici vegetativi storici, zero normalizzato per precipitazioni e nubi mancanti, calendario obbligatorio. Le maschere originali hanno precedenza sui valori. Integrare maschere individuali di osservazione booleane con `True = osservato`, conservando le maschere meteo gia' presenti nelle rappresentazioni di Andrea. Verificare che augmentation opzionale, cache e maschere rimangano coerenti. I target non validi assumono placeholder zero ed esclusione tramite `target_valid`.
+
+### Limiti
+
+Le strategie di imputazione sono una configurazione iniziale, non scelte gia' ottimizzate. L'efficacia delle augmentation resta da valutare. Zero normalizzato corrisponde alla media e non allo zero fisico.
+
+### File coinvolti
+
+- `src/Prep/raw_data.py`
+- `src/Prep/preprocessing.py`
+- `src/Prep/dataset.py`
+
+---
+
+## DL-009 — Contratto dei dati e gestione delle anomalie
+
+**Data:** 1 dicembre 2026
+**Componente:** Preprocessing / Data Contract
+
+### Contesto
+
+Andrea proponeva due rappresentazioni complementari, ma il codice ricostruiva artificialmente acquisizioni storiche e applicava clipping alle posizioni future in presenza di anomalie. Gabriele utilizzava un'interfaccia giornaliera diversa.
+
+### Decisione e motivazione
+
+Preservare history daily (T_h,31), future daily (T_f,28), history compact (3,30) e future compact (3,35). Aggiungere maschere individuali, posizioni storiche e indicatore della presenza dei target. Validare le finestre senza correggere silenziosamente date, acquisizioni o posizioni. Mantenere padding a destra, maschere dei giorni reali e seed configurabile. Usare preprocessing lazy e cache opzionale, inizialmente disattivata per limitare la RAM. Per inferenza custom senza etichette, utilizzare placeholder con `has_target=False` e `target_valid=0`, non calcolare metriche sui placeholder.
+
+### Evidenza diagnostica
+
+Controlli sui batch di tutti e sei gli split superati nel runtime CPU Linux sui dati dell'archivio originale. La validation combinata coincide con l'unione delle due partizioni interne. Smoke test sintetici: 15/15 superati. Verifica di tutte le 3.336 finestre ID trasformate con scaler fit-only completata.
+
+### Limiti
+
+I test esaustivi di P.4 sul Mac e con le dipendenze del repository sono ancora da completare. L'Hidden Test reale non e' disponibile: e' stata verificata soltanto la gestione sintetica di un file compatibile senza target. L'adattamento delle interfacce di CNN-GRU-D e TFT e dell'evaluator rimane oggetto di A.3–A.5. Le maschere dei target non devono essere usate come input del modello.
+
+### File coinvolti
+
+- `src/Prep/raw_data.py`
+- `src/Prep/preprocessing.py`
+- `src/Prep/dataset.py`
+- `orchestrator.py`
+- `scripts/dataset_diagnostico.py`
+- `tests/test_preprocessing_foundation.py`
+- `docs/data_contract.md`
+
+---
+
+## DL-010 — Verifica esaustiva e criteri di accettazione del preprocessing
+
+**Data:** 1 dicembre 2026
+**Componente:** Preprocessing / testing e documentazione
+
+### Contesto
+
+Il controllo di un batch per split non verifica ogni finestra effettivamente trasformata. Occorre distinguere i test sintetici dalle verifiche sul benchmark completo e dalle prove di compatibilita' con i modelli.
+
+### Decisione e motivazione
+
+Aggiungere una suite di regressione e una verifica esaustiva delle sei partizioni assegnate, con scaler fit-only gia' stimato, senza tuning sugli split ufficiali di valutazione. Verificare Data Contract, maschere, padding, inversa sui target validi, identificativi e unione della validation interna. Documentare separatamente i risultati osservati, il runtime e le limitazioni. Non richiedere nuove dipendenze. Prima del rilascio, replicare i controlli in ambiente locale e verificare una copia pulita del repository.
+
+### Evidenza diagnostica
+
+Mac (P.2/P.3): 15/15 test sintetici, caricamento e primo batch dei sei split, impronte dello splitting e del fit coincidenti, MPS rilevato. Linux CPU (P.4): 22/22 test sintetici e di regressione, 133.612 finestre in 1.046 batch verificate, validation combinata di 16.713 ID esattamente coincidente con l'unione disgiunta delle due validazioni interne, errore massimo assoluto dell'inversa dei target validi 2,384e-7. Dettagli in `docs/validation.md`.
+
+### Limiti
+
+La replica esaustiva P.4 sul Mac e' da registrare dopo l'esecuzione. Il test sul device non e' un benchmark di training. Le prove non certificano la compatibilita' dei modelli non ancora integrati, l'Hidden Test reale o l'assenza di tutte le forme di dipendenza statistica fra finestre.
+
+### File coinvolti
+
+- `scripts/verifica_integrazione.py`
+- `tests/test_preprocessing_regressions.py`
+- `README.md`
+- `docs/data_contract.md`
+- `docs/validation.md`

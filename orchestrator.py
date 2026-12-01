@@ -1,3 +1,5 @@
+"""Orchestratore del preprocessing comune (training/evaluation ancora da integrare)."""
+
 import argparse
 import random
 import time
@@ -6,21 +8,16 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from src.config import DATA_DIR, SEED
+from src.config import DATA_DIR, SEED, DEFAULT_SCALER_MODE, TRAIN_FAMILY_SPLITS, SPLIT_SUBFOLDER_NAMES
 from src.Prep.dataset import create_dataloader
-from src.Prep.preprocessing import (
-    FUTURE_SEQ_DIM,
-    FUTURE_STEP_DIM,
-    HIST_STEP_DIM,
-    HISTORY_SEQ_DIM,
-)
+from src.Prep.preprocessing import FUTURE_SEQ_DIM, FUTURE_STEP_DIM, HIST_STEP_DIM, HISTORY_SEQ_DIM
 from src.Prep.scaler import ArcsinhScaler
 
 ALL_SPLITS = ("train", "train_val_s", "train_val_t", "val_id", "ood_s", "ood_t")
 
 
 def set_seed(seed: int) -> None:
-    """Imposta il seed per la riproducibilità su Python, NumPy e PyTorch."""
+    """Seed globale; lo stesso seed viene passato al DataLoader."""
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
@@ -28,215 +25,170 @@ def set_seed(seed: int) -> None:
         torch.cuda.manual_seed_all(seed)
 
 
+def get_device() -> torch.device:
+    if torch.cuda.is_available():
+        return torch.device("cuda")
+    if torch.backends.mps.is_available():
+        return torch.device("mps")
+    return torch.device("cpu")
+
+
 def verify_batch(batch: dict[str, torch.Tensor]) -> None:
-    """Verifica shape attese e integrità numerica (zero NaN/Inf) su un batch."""
-    expected_dims = {
-        "history_seq": HISTORY_SEQ_DIM,
-        "future_seq": FUTURE_SEQ_DIM,
-        "hist_clear_steps": HIST_STEP_DIM,
-        "future_step_features": FUTURE_STEP_DIM,
+    """Verifica forme, finitezza, padding, maschere e posizioni dei target."""
+    b = batch["history_seq"].shape[0]
+    for key, dim in (("history_seq", HISTORY_SEQ_DIM), ("future_seq", FUTURE_SEQ_DIM)):
+        x = batch[key]
+        if x.ndim != 3 or x.shape[0] != b or x.shape[-1] != dim:
+            raise AssertionError(f"Shape errata: {key}: {tuple(x.shape)}")
+    expected = {
+        "hist_clear_steps": (b, 3, HIST_STEP_DIM), "future_step_features": (b, 3, FUTURE_STEP_DIM),
+        "history_clear_positions": (b, 3), "future_target_positions": (b, 3),
+        "last_clear_target_raw": (b, 3), "last_clear_target_norm": (b, 3),
+        "target_raw": (b, 3, 3), "target_norm": (b, 3, 3), "target_valid": (b, 3, 3),
+        "climate_idx": (b,), "is_spatial_val": (b,), "has_target": (b,),
     }
-    for key, expected_dim in expected_dims.items():
-        actual_dim = batch[key].shape[-1]
-        if actual_dim != expected_dim:
-            raise AssertionError(
-                f"Dimensione inattesa per '{key}': attesa {expected_dim}, trovata {actual_dim}."
-            )
+    for key, shape in expected.items():
+        if tuple(batch[key].shape) != shape:
+            raise AssertionError(f"Shape errata: {key}: {tuple(batch[key].shape)} != {shape}")
+    for key, x in batch.items():
+        if x.is_floating_point():
+            good = ~torch.isinf(x) if key == "last_clear_target_raw" else torch.isfinite(x)
+            if not good.all():
+                raise AssertionError(f"Valori non finiti in {key}")
+    for prefix, obs_dim, pos_key in (("history", 21, "history_clear_positions"),
+                                     ("future", 18, "future_target_positions")):
+        seq = batch[f"{prefix}_seq"]
+        valid = batch[f"{prefix}_valid_mask"]
+        observed = batch[f"{prefix}_observed_mask"]
+        lengths = batch[f"{prefix}_lengths"]
+        if valid.dtype != torch.bool or observed.dtype != torch.bool:
+            raise AssertionError("Maschere non booleane.")
+        if tuple(valid.shape) != tuple(seq.shape[:2]) or tuple(observed.shape) != (*seq.shape[:2], obs_dim):
+            raise AssertionError("Shape delle maschere non valida.")
+        expected_valid = torch.arange(seq.shape[1], device=seq.device)[None, :] < lengths[:, None]
+        if not torch.equal(valid, expected_valid) or torch.any(lengths <= 0) or torch.any(lengths > seq.shape[1]):
+            raise AssertionError("Padding o lunghezze non coerenti.")
+        if observed[~valid].any() or (seq[~valid] != 0).any():
+            raise AssertionError("Il padding contiene osservazioni o valori non nulli.")
+        pos = batch[pos_key]
+        if pos.dtype != torch.long or not ((pos >= 0) & (pos < lengths[:, None])).all() or not (pos.diff(dim=1) > 0).all():
+            raise AssertionError(f"Posizioni non valide: {pos_key}")
+    # Coerenza tra le maschere individuali, i canali derivati e le due rappresentazioni.
+    for prefix, offset, flag, pos_key in (("history", 23, 21, "history_clear_positions"),
+                                          ("future", 20, 18, "future_target_positions")):
+        seq = batch[f"{prefix}_seq"]
+        valid_days = batch[f"{prefix}_valid_mask"]
+        observed = batch[f"{prefix}_observed_mask"]
+        if not torch.equal(seq[..., offset:offset + 8][valid_days], (~observed[..., :8][valid_days]).float()):
+            raise AssertionError(f"Maschere meteo non coerenti: {prefix}")
+        flags = torch.zeros_like(valid_days)
+        flags.scatter_(1, batch[pos_key], True)
+        if not torch.equal(seq[..., flag], flags.float()):
+            raise AssertionError(f"Flag acquisizioni non coerenti: {prefix}")
+    h_idx = batch["history_clear_positions"].unsqueeze(-1).expand(-1, -1, 21)
+    f_idx = batch["future_target_positions"].unsqueeze(-1).expand(-1, -1, 18)
+    if not torch.equal(batch["hist_clear_steps"][..., :21], batch["history_seq"][..., :21].gather(1, h_idx)):
+        raise AssertionError("Rappresentazioni storiche non coerenti.")
+    if not torch.equal(batch["future_step_features"][..., :18], batch["future_seq"][..., :18].gather(1, f_idx)):
+        raise AssertionError("Rappresentazioni future non coerenti.")
+    valid = batch["target_valid"]
+    if not ((valid == 0) | (valid == 1)).all():
+        raise AssertionError("target_valid non binaria.")
+    if (valid[~batch["has_target"]] != 0).any():
+        raise AssertionError("Target presenti in una finestra senza etichette.")
+    if (batch["target_raw"][valid == 0] != 0).any() or (batch["target_norm"][valid == 0] != 0).any():
+        raise AssertionError("Placeholder dei target mancanti non nulli.")
 
-    for key, tensor in batch.items():
-        if key == "last_clear_target_raw":
-            # Unico tensore in cui eventuali NaN sono ammessi (indice mai osservato -> escluso dal MASE)
-            continue
-        if tensor.is_floating_point() and not torch.isfinite(tensor).all():
-            raise AssertionError(f"Rilevati valori NaN o Inf nel tensore '{key}'.")
 
-
-def inspect_split(
-    split: str | None,
-    data_dir: str | None,
-    scaler: ArcsinhScaler,
-    batch_size: int,
-    num_workers: int,
-    verbose_shapes: bool = False,
-    seed: int = SEED,
-) -> None:
-    """Carica uno split, estrae un batch di prova e stampa il riepilogo del preprocessing."""
-    label = split if split is not None else f"custom ({data_dir})"
+def inspect_split(split, data_dir, scaler, batch_size, num_workers, verbose_shapes=False, seed=SEED):
     t0 = time.perf_counter()
-
-    loader = create_dataloader(
-        split=split,
-        data_dir=data_dir,
-        scaler=scaler,
-        batch_size=batch_size,
-        num_workers=num_workers,
-        cache_in_ram=False,
-        seed=seed,
-    )
+    loader = create_dataloader(split=split, data_dir=data_dir, scaler=scaler, batch_size=batch_size,
+                               num_workers=num_workers, cache_in_ram=False, seed=seed)
     batch = next(iter(loader))
     verify_batch(batch)
-    elapsed = time.perf_counter() - t0
-
-    n_samples = len(loader.dataset)
-    valid_target_pct = batch["target_valid"].mean().item() * 100.0
-    valid_last_pct = torch.isfinite(batch["last_clear_target_raw"]).float().mean().item() * 100.0
-
-    print(
-        f"  [{label:<12}] {n_samples:>6} finestre | "
-        f"batch={batch['target_raw'].shape[0]:>3} | "
-        f"target_valid={valid_target_pct:5.1f}% | "
-        f"last_clear_ok={valid_last_pct:5.1f}% | "
-        f"{elapsed:.2f}s"
-    )
-
+    print(f"  [{loader.dataset.split:<12}] {len(loader.dataset):>6} finestre | "
+          f"batch={batch['target_raw'].shape[0]:>3} | "
+          f"target_valid={batch['target_valid'].mean().item():.1%} | {time.perf_counter()-t0:.2f}s")
     if verbose_shapes:
-        print("\n  Dettaglio tensori del batch:")
-        for key, tensor in batch.items():
-            print(f"    - {key:<26} shape={str(tuple(tensor.shape)):<18} dtype={tensor.dtype}")
-        print()
+        for k, v in batch.items():
+            print(f"    {k:<28} {str(tuple(v.shape)):<20} {v.dtype}")
+    return len(loader.dataset)
 
 
-def run_check(args: argparse.Namespace, scaler: ArcsinhScaler) -> None:
-    """Esegue il sanity check completo del preprocessing."""
-    print("[1/2] Avvio verifica preprocessing...")
-
-    if args.data_dir is not None and args.split is None:
-        inspect_split(
-            split=None,
-            data_dir=args.data_dir,
-            scaler=scaler,
-            batch_size=args.batch_size,
-            num_workers=args.num_workers,
-            seed=args.seed,
-            verbose_shapes=True,
-        )
-    elif args.split is not None and args.split != "all":
-        inspect_split(
-            split=args.split,
-            data_dir=args.data_dir,
-            scaler=scaler,
-            batch_size=args.batch_size,
-            num_workers=args.num_workers,
-            verbose_shapes=True,
-            seed=args.seed,
-        )
-    else:
-        for idx, split_name in enumerate(ALL_SPLITS):
-            inspect_split(
-                split=split_name,
-                data_dir=args.data_dir,
-                scaler=scaler,
-                batch_size=args.batch_size,
-                num_workers=args.num_workers,
-                verbose_shapes=(idx == 0),
-                seed=args.seed,
-            )
-
-    print("[2/2] Verifica completata: tutti i batch sono validi e pronti per il modello.")
+def run_check(args, scaler):
+    splits = ALL_SPLITS if args.split in (None, "all") and args.data_dir is None else (args.split,)
+    if args.split == "all" and args.data_dir is not None:
+        raise ValueError("Con --split all non specificare --data-dir; configurare la root DATA.")
+    for i, split in enumerate(splits):
+        inspect_split(split, args.data_dir, scaler, args.batch_size, args.num_workers,
+                      verbose_shapes=(i == 0), seed=args.seed)
+    print("Controlli sui batch superati. Non costituiscono un test di tutte le finestre trasformate.")
 
 
-def run_train(args: argparse.Namespace, scaler: ArcsinhScaler, device: torch.device) -> None:
-    """Scheletro per il training (qui si innesteranno i modelli sviluppati dal gruppo)."""
-    print("[1/2] Preprocessing e caricamento DataLoader di training e validazione...")
-    train_loader = create_dataloader(
-        split="train",
-        data_dir=args.data_dir,
-        scaler=scaler,
-        batch_size=args.batch_size,
-        num_workers=args.num_workers,
-        seed=args.seed,
-    )
-    val_loader = create_dataloader(
-        split="train_val",
-        data_dir=args.data_dir,
-        scaler=scaler,
-        batch_size=args.batch_size,
-        num_workers=args.num_workers,
-        seed=args.seed,
-    )
-    print(
-        f"      Pronti {len(train_loader.dataset)} campioni di train e "
-        f"{len(val_loader.dataset)} di validazione su {device}."
-    )
-    print(
-        "[2/2] Nessun modello ancora collegato: quando i modelli in src/Models/ saranno pronti, "
-        "riceveranno direttamente 'train_loader' e 'val_loader'."
-    )
+def run_train(args, scaler, device):
+    if args.split not in (None, "train"):
+        raise ValueError("Il training usa esclusivamente split='train'.")
+    fit = create_dataloader("train", data_dir=args.data_dir, scaler=scaler, batch_size=args.batch_size,
+                            num_workers=args.num_workers, seed=args.seed)
+    val = create_dataloader("train_val", data_dir=args.data_dir, scaler=scaler, batch_size=args.batch_size,
+                            num_workers=args.num_workers, seed=args.seed)
+    print(f"Pronti {len(fit.dataset)} campioni di fit e {len(val.dataset)} di validation su {device}.")
+    print("Training neurale non ancora collegato. Per i futuri checkpoint salvare scaler.to_dict().")
 
 
-def run_eval(args: argparse.Namespace, scaler: ArcsinhScaler, device: torch.device) -> None:
-    """Scheletro per la valutazione (pronto per src/Eval/ e per l'Hidden Test Set)."""
-    eval_split = args.split if args.split not in (None, "all") else (None if args.data_dir else "val_id")
-    print(f"[1/2] Caricamento dataset di valutazione (split={eval_split}, data_dir={args.data_dir})...")
-    eval_loader = create_dataloader(
-        split=eval_split,
-        data_dir=args.data_dir,
-        scaler=scaler,
-        batch_size=args.batch_size,
-        num_workers=args.num_workers,
-        seed=args.seed,
-    )
-    print(f"      Pronti {len(eval_loader.dataset)} campioni per l'inferenza su {device}.")
-    print(
-        "[2/2] Modulo src/Eval/ non ancora collegato: qui verranno calcolate "
-        "baseline di persistenza, metriche e grafici."
-    )
+def run_eval(args, scaler, device):
+    if args.split in ("all", "train"):
+        raise ValueError("Modalita' eval: indicare una validation interna, uno split ufficiale di valutazione o custom.")
+    split = args.split if args.split is not None else (None if args.data_dir is not None else "val_id")
+    inspect_split(split, args.data_dir, scaler, args.batch_size, args.num_workers, True, args.seed)
+    print(f"Dataset di inferenza pronto su {device}; modello ed evaluator ancora da collegare.")
 
 
-def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
-        description="Orchestratore principale per GreenEarthNet Vegetation Forecasting."
-    )
-    parser.add_argument(
-        "--mode",
-        type=str,
-        default="check",
-        choices=("check", "train", "eval"),
-        help="Modalità di esecuzione: check (verifica preprocessing), train, eval.",
-    )
-    parser.add_argument(
-        "--split",
-        type=str,
-        default=None,
-        help="Split specifico (es. train, val_id, ood_s, ood_t) oppure 'all' in modalità check.",
-    )
-    parser.add_argument(
-        "--data-dir",
-        type=str,
-        default=None,
-        help="Percorso custom della cartella dati o dell'Hidden Test Set.",
-    )
-    parser.add_argument(
-        "--scaler-path",
-        type=str,
-        default=None,
-        help="Percorso opzionale a un file scaler.json alternativo.",
-    )
-    parser.add_argument("--batch-size", type=int, default=128, help="Dimensione del batch.")
-    parser.add_argument("--num-workers", type=int, default=0, help="Worker PyTorch (0 consigliato su Windows).")
-    parser.add_argument("--seed", type=int, default=SEED, help="Seed globale per riproducibilità.")
-    return parser.parse_args()
+def parse_args():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--mode", choices=("check", "train", "eval"), default="check")
+    ap.add_argument("--split", default=None, help="train, train_val_s, train_val_t, val_id, ood_s, ood_t, custom, all")
+    ap.add_argument("--data-dir", default=None, help="Root ufficiale o percorso esterno per custom")
+    group = ap.add_mutually_exclusive_group()
+    group.add_argument("--scaler-mode", choices=("official", "fit_only"), default=None)
+    group.add_argument("--scaler-path", default=None, help="Statistiche salvate dal training (JSON)")
+    ap.add_argument("--save-scaler", default=None, help="Esporta lo scaler in un nuovo JSON fuori da DATA")
+    ap.add_argument("--batch-size", type=int, default=128)
+    ap.add_argument("--num-workers", type=int, default=0)
+    ap.add_argument("--seed", type=int, default=SEED)
+    args = ap.parse_args()
+    if args.batch_size <= 0 or args.num_workers < 0:
+        ap.error("batch-size positivo e num-workers non negativo richiesti.")
+    # In inferenza non ricalcolare statistiche e non assumere quale scaler sia stato usato.
+    is_custom_check = (args.mode == "check" and
+                       ((args.split is not None and args.split not in SPLIT_SUBFOLDER_NAMES and args.split != "all")
+                        or (args.split is None and args.data_dir is not None)))
+    if args.mode == "eval" or is_custom_check:
+        if args.scaler_path is None and args.scaler_mode != "official":
+            ap.error("Per inferenza specificare --scaler-path o --scaler-mode official se usato nel training.")
+    return args
 
 
-def main() -> None:
+def main():
     args = parse_args()
     set_seed(args.seed)
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-
-    print("=" * 72)
-    print("GreenEarthNet Vegetation Forecasting - Pipeline Orchestrator")
-    print(f"Modalità  : {args.mode}")
-    print(f"Device    : {device}")
-    print(f"DATA_DIR  : {Path(args.data_dir).resolve() if args.data_dir else DATA_DIR}")
-    print("=" * 72)
-
-    scaler = ArcsinhScaler(scaler_path=args.scaler_path)
-
+    device = get_device()
+    print(f"GreenEarthNet | mode={args.mode} | device={device} | DATA_DIR={DATA_DIR}", flush=True)
+    if args.scaler_path is not None:
+        scaler = ArcsinhScaler.from_json(args.scaler_path)
+    elif (args.scaler_mode or DEFAULT_SCALER_MODE) == "fit_only":
+        print("Stima scaler sulle sole finestre di fit...", flush=True)
+        scaler = ArcsinhScaler.fit_on_train()
+    else:
+        scaler = ArcsinhScaler()
+    print(f"Scaler: {scaler.source} | seed: {args.seed}", flush=True)
+    if args.save_scaler:
+        print("Scaler salvato:", scaler.to_json(args.save_scaler))
     if args.mode == "check":
         run_check(args, scaler)
     elif args.mode == "train":
         run_train(args, scaler, device)
-    elif args.mode == "eval":
+    else:
         run_eval(args, scaler, device)
 
 
