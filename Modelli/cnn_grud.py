@@ -19,12 +19,14 @@ Training: pinball media sui quantili 0.1/0.5/0.9, solo sui target validi.
 AdamW, gradient clipping a 1, ReduceLROnPlateau; early stopping e scheduler guardano
 la loss sulla validazione interna (mai id/ood).
 
-Si lancia da main.py:
-  python main.py --model cnn_grud
-  python main.py --model cnn_grud --epochs 1 --limit 2000   # prova veloce
+Si lancia da main.py (dalla cartella principale del progetto):
+  python -m Modelli.main --model cnn_grud
+  python -m Modelli.main --model cnn_grud --epochs 1 --limit 2000   # prova veloce
 
-Interfaccia usata da main.py / evaluate.py (ogni file-modello espone la stessa):
-  NAME, CKPT, build_parser(), build_model(), fit(), evaluate(), run_epoch()
+Interfaccia usata da main.py (ogni file-modello espone la stessa):
+  NAME, CKPT, build_parser(), build_model(), fit()
+Loss e metriche vengono da src/Eval: il modello rispetta il contratto di evaluate_model,
+model(batch) -> (B, 3, 3, 3) in scala normalizzata (output_is_normalized = True).
 """
 
 from __future__ import annotations
@@ -39,8 +41,9 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch.utils.data import Subset
 
-from metrics import QUANTILES, format_short, metrics_from_model
+from Modelli.evaluation import evaluate, format_short
 from preprocess import VEGETATION_INDEX_COLUMNS, ArcsinhScaler, make_loader
+from src.Eval import MaskedPinballLoss
 
 NAME = "cnn_grud"
 CKPT = Path(__file__).resolve().parent / "checkpoints" / "cnn_grud_best.pt"
@@ -122,6 +125,9 @@ class GRUDEncoder(nn.Module):
 # Modello completo
 # --------------------------------------------------------------------------- #
 class CNNGRUD(nn.Module):
+    name = NAME
+    output_is_normalized = True      # contratto di src.Eval.evaluate_model
+
     def __init__(self, feature_names: list[str], scaler: ArcsinhScaler, channels=64,
                  kernel=5, hidden=128, dropout=0.1, n_steps=3):
         super().__init__()
@@ -173,15 +179,6 @@ class CNNGRUD(nn.Module):
         return torch.stack([q10, med, q90], dim=-1)                  # (B, 3, 3, 3)
 
 
-def pinball_loss(pred: torch.Tensor, target: torch.Tensor, valid: torch.Tensor) -> torch.Tensor:
-    """pred (B,3,3,Q), target/valid (B,3,3). Media solo sui target validi."""
-    tau = pred.new_tensor(QUANTILES)
-    err = target.unsqueeze(-1) - pred
-    loss = torch.maximum(tau * err, (tau - 1) * err)
-    w = valid.unsqueeze(-1).expand_as(loss)
-    return (loss * w).sum() / w.sum().clamp_min(1)
-
-
 # ===========================================================================
 # TRAINING
 # ===========================================================================
@@ -224,50 +221,30 @@ def observed_vi_mean(ds) -> torch.Tensor:
     return torch.tensor(total / np.maximum(count, 1), dtype=torch.float32)
 
 
-def run_epoch(model, loader, device, opt=None, clip=1.0) -> dict:
-    """Un passaggio sul loader. Con `opt` allena, senza valuta e raccoglie le previsioni."""
-    train = opt is not None
-    model.train(train)
-    total, n = 0.0, 0
-    preds, ys, valids, persist = [], [], [], []
-    with torch.set_grad_enabled(train):
-        for b in loader:
-            b = {k: v.to(device) for k, v in b.items()}
-            q = model(b)
-            loss = pinball_loss(q, b["target"], b["target_valid"])
-            if train:
-                opt.zero_grad()
-                loss.backward()
-                torch.nn.utils.clip_grad_norm_(model.parameters(), clip)
-                opt.step()
-            w = b["target_valid"].sum().item()
-            total += loss.item() * w; n += w
-            if not train:
-                preds.append(q.cpu()); ys.append(b["target_raw"].cpu())
-                valids.append(b["target_valid"].cpu()); persist.append(b["last_observed_raw"].cpu())
-    out = dict(loss=total / max(n, 1))
-    if not train:
-        out.update(q=torch.cat(preds), y=torch.cat(ys), valid=torch.cat(valids),
-                   persist=torch.cat(persist))
-    return out
-
-
-def evaluate(model, loader, device, scaler) -> dict:
-    """Metriche in scala originale (metrics.py) + "loss" = pinball in scala normalizzata,
-    la stessa ottimizzata in training (usata da early stopping e scheduler)."""
-    r = run_epoch(model, loader, device)
-    met = metrics_from_model(r["q"], r["y"], r["valid"], r["persist"], scaler)
-    met["loss"] = r["loss"]
-    return met
+def train_epoch(model, loader, device, opt, clip=1.0) -> float:
+    """Un'epoca di training. Ritorna la loss media (pesata sui target validi)."""
+    model.train()
+    criterion = MaskedPinballLoss().to(device)
+    total, n = 0.0, 0.0
+    for b in loader:
+        b = {k: v.to(device) for k, v in b.items()}
+        loss = criterion.from_batch(model(b), b)        # usa target_norm e target_valid
+        opt.zero_grad()
+        loss.backward()
+        torch.nn.utils.clip_grad_norm_(model.parameters(), clip)
+        opt.step()
+        w = b["target_valid"].sum().item()
+        total += loss.item() * w; n += w
+    return total / max(n, 1)
 
 
 def fit(args, data: dict, device, verbose: bool = True, model: nn.Module | None = None,
         name: str = NAME):
     """Allena con early stopping sulla validazione interna e salva il migliore in args.ckpt.
-    Ritorna (modello migliore, metriche sulla validazione interna, epoca migliore).
+    Ritorna (modello migliore, report di src/Eval sulla validazione interna, epoca migliore).
     Con `model` continua ad allenare un modello gia' costruito (fine-tuning, finetune.py):
     in quel caso data["train"] / data["val"] possono anche essere dei Subset.
-    Lo usano anche altri modelli (tft.py): `name` finisce nel checkpoint per evaluate.py."""
+    Lo usano anche altri modelli (tft.py): `name` finisce nel checkpoint e nei report."""
     torch.manual_seed(args.seed); np.random.seed(args.seed)
     scaler, train_ds, val_ds = data["scaler"], data["train"], data["val"]
 
@@ -293,13 +270,13 @@ def fit(args, data: dict, device, verbose: bool = True, model: nn.Module | None 
 
     for ep in range(1, args.epochs + 1):
         t = time.time()
-        tr = run_epoch(model, tr_loader, device, opt)
-        va = evaluate(model, va_loader, device, scaler)
+        tr_loss = train_epoch(model, tr_loader, device, opt)
+        va = evaluate(model, va_loader, device, scaler, name)
         sched.step(va["loss"])
         improved = va["loss"] < best
         if verbose:
             print(f"ep {ep:3d} {time.time() - t:5.0f}s | lr {opt.param_groups[0]['lr']:.1e}"
-                  f" | train {tr['loss']:.4f} | val {va['loss']:.4f} | {format_short(va)}"
+                  f" | train {tr_loss:.4f} | val {va['loss']:.4f} | {format_short(va)}"
                   + ("  *" if improved else ""), flush=True)
         if improved:
             best, bad, best_ep = va["loss"], 0, ep
@@ -313,4 +290,4 @@ def fit(args, data: dict, device, verbose: bool = True, model: nn.Module | None 
                 break
 
     model.load_state_dict(torch.load(args.ckpt, map_location=device)["model"])
-    return model, evaluate(model, va_loader, device, scaler), best_ep
+    return model, evaluate(model, va_loader, device, scaler, name), best_ep

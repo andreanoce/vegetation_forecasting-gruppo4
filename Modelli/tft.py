@@ -19,8 +19,8 @@ statica) e il modello e' piccolo (hidden 64, 1 head) per circa 80k finestre di t
 Dopo un forward in eval, model.interp contiene pesi delle variabili e dell'attention.
 
 Training identico a cnn_grud (stesso fit, loss pinball, early stopping):
-  python main.py --model tft
-  python main.py --model tft --epochs 1 --limit 2000   # prova veloce
+  python -m Modelli.main --model tft
+  python -m Modelli.main --model tft --epochs 1 --limit 2000   # prova veloce
 """
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ import torch.nn.functional as F
 from torch.nn.utils.rnn import pack_padded_sequence, pad_packed_sequence
 
 from Modelli import cnn_grud
-from Modelli.cnn_grud import evaluate, meteo_columns, pinball_loss, run_epoch  # noqa: F401 (interfaccia)
+from Modelli.cnn_grud import meteo_columns
 from preprocess import VEGETATION_INDEX_COLUMNS, ArcsinhScaler
 
 NAME = "tft"
@@ -149,6 +149,9 @@ def days_since_observed(m: torch.Tensor) -> torch.Tensor:
 # Modello completo
 # --------------------------------------------------------------------------- #
 class TFT(nn.Module):
+    name = NAME
+    output_is_normalized = True      # contratto di src.Eval.evaluate_model
+
     def __init__(self, feature_names: list[str], scaler: ArcsinhScaler, hidden=64, heads=1,
                  dropout=0.1, n_steps=3):
         super().__init__()

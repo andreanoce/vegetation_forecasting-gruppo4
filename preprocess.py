@@ -1,7 +1,10 @@
 """
 preprocess.py - Preprocessing del dataset GreenEarthNet (previsione di NDVI, GNDVI, EVI).
 
-File unico e autonomo: non dipende da config.py ne' da altri moduli del progetto.
+File unico: l'unica dipendenza interna e' la lista delle classi climatiche di src/Eval, perche'
+climate_idx deve usare la stessa numerazione. I nomi delle chiavi del batch usate in valutazione
+(target_norm, target_raw, target_valid, last_clear_target_raw, climate_idx) e
+ArcsinhScaler.inverse_transform_target sono quelli richiesti da src.Eval.evaluate_model.
 
 
   1. load_split()             legge i file <area>.npz / <area>.json di una cartella
@@ -50,6 +53,8 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader, Dataset
 
+from src.Eval.metrics import CLIMATE_CLASSES
+
 
 DATA_ROOT = Path(__file__).resolve().parent / "DATA" / "DATA"
 SPLIT_FOLDERS = {
@@ -62,6 +67,9 @@ SPLIT_FOLDERS = {
 TRAIN_FRACTION = 0.8      # 80% train, 20% validation (in ordine di tempo)
 GAP_DAYS = 7              # giorni di distacco tra la fine del train e l'inizio della validation
 SCALER_EPS = 1e-5         # stesso eps di scaler.json
+MAX_ARCSINH = 15.0        # limite prima di sinh, per non andare in overflow in float32
+HOLDOUT_SEED = 42         # scelta delle aree della validazione spaziale
+CLIMATE_TO_IDX = {name: i for i, name in enumerate(CLIMATE_CLASSES)}
 
 # Colonne degli indici di vegetazione passati dentro le 21 feature
 VEGETATION_INDEX_COLUMNS = [
@@ -244,6 +252,20 @@ class ArcsinhScaler:
             return torch.sinh(y) * std + mean
         return np.sinh(np.asarray(y, dtype=np.float64)) * self.target_std + self.target_mean
 
+    def inverse_transform_target(self, y, target_axis: int | None = None):
+        """Come denormalize_targets, ma con i 3 indici sull'asse `target_axis`: e' il metodo
+        chiamato da src.Eval.evaluate_model sulle previsioni (B, 3 passi, 3 indici, Q).
+        Default: -2 per array a 4 dimensioni (con i quantili), altrimenti -1."""
+        if target_axis is None:
+            target_axis = -2 if y.ndim == 4 else -1
+        if y.shape[target_axis] != len(self.target_mean):
+            raise ValueError(f"attesi {len(self.target_mean)} indici sull'asse {target_axis}, "
+                             f"trovata shape {tuple(y.shape)}")
+        lib = torch if isinstance(y, torch.Tensor) else np
+        y = lib.clip(y, -MAX_ARCSINH, MAX_ARCSINH)
+        out = self.denormalize_targets(lib.swapaxes(y, target_axis, -1))
+        return lib.swapaxes(out, target_axis, -1)
+
 
 def forward_fill(x: np.ndarray) -> np.ndarray:
     """Forward fill lungo il tempo su un array (giorni, colonne): ogni NaN prende
@@ -303,10 +325,11 @@ def preprocess_window(raw: RawWindows, i: int, scaler: ArcsinhScaler) -> dict:
         future=filled[n_history_days:],                   # (giorni_futuro, 21)
         future_observed=observed[n_history_days:],        # (giorni_futuro, 21)
         target_positions=raw.target_positions[i],         # (3,)
-        target=scaler.normalize_targets(target_raw),      # (3, 3) normalizzati
+        target_norm=scaler.normalize_targets(target_raw), # (3, 3) normalizzati
         target_raw=target_raw.astype(np.float32),         # (3, 3) scala originale
         target_valid=target_valid.astype(np.float32),     # (3, 3) 1 = target disponibile
-        last_observed_raw=last_observed_indices(history, raw.feature_names),  # (3,)
+        last_clear_target_raw=last_observed_indices(history, raw.feature_names),  # (3,)
+        climate_idx=CLIMATE_TO_IDX.get(raw.climate[i], 0),    # 0 = "unknown"
     )
 
 
@@ -352,8 +375,10 @@ def collate_batch(batch: list[dict]) -> dict:
         history=history, history_observed=history_observed, history_padding=history_padding,
         future=future, future_observed=future_observed, future_padding=future_padding,
         target_positions=stack("target_positions", torch.long),
-        target=stack("target"), target_raw=stack("target_raw"),
-        target_valid=stack("target_valid"), last_observed_raw=stack("last_observed_raw"),
+        target_norm=stack("target_norm"), target_raw=stack("target_raw"),
+        target_valid=stack("target_valid"),
+        last_clear_target_raw=stack("last_clear_target_raw"),
+        climate_idx=stack("climate_idx", torch.long),
     )
 
 
@@ -366,13 +391,24 @@ def make_loader(dataset: Dataset, batch_size: int = 256, shuffle: bool = False) 
 
 def build_datasets(include_official_splits: bool = False,
                    train_fraction: float = TRAIN_FRACTION, gap_days: int = GAP_DAYS,
-                   fit_scaler_on_train_part: bool = False) -> dict:
+                   fit_scaler_on_train_part: bool = False,
+                   holdout_areas: float = 0.0) -> dict:
     """Esegue i passi 1-6 e restituisce scaler, dataset e informazioni sullo split.
     Scaler: di default quello ufficiale scaler.json del train (README dei dati);
     con fit_scaler_on_train_part=True viene ricalcolato solo sull'80% di train.
     Con include_official_splits=True prepara anche id, ood_s, ood_t con LO STESSO
-    scaler del train (mai ricalcolato sugli split di valutazione)."""
+    scaler del train (mai ricalcolato sugli split di valutazione).
+    Con holdout_areas > 0 quella frazione di aree esce da train e val e diventa "val_space"
+    (validazione spaziale, imita ood-s): tutte le finestre di aree mai viste in training."""
     raw = load_split(SPLIT_FOLDERS["train"])                             # 1
+    raw_space, held_out = None, []
+    if holdout_areas > 0:
+        areas = np.unique(raw.area)
+        n_out = min(max(1, round(len(areas) * holdout_areas)), len(areas) - 1)
+        rng = np.random.default_rng(HOLDOUT_SEED)
+        held_out = sorted(rng.choice(areas, n_out, replace=False).tolist())
+        is_out = np.isin(raw.area, held_out)
+        raw_space, raw = raw.subset(np.flatnonzero(is_out)), raw.subset(np.flatnonzero(~is_out))
     train_idx, val_idx, split_info = temporal_split(raw, train_fraction, gap_days)  # 2-3
     raw_train, raw_val = raw.subset(train_idx), raw.subset(val_idx)
     if fit_scaler_on_train_part:                                         # 4
@@ -383,6 +419,9 @@ def build_datasets(include_official_splits: bool = False,
     result = dict(scaler=scaler, split_info=split_info,
                   train=VegetationDataset(raw_train, scaler),            # 5-6
                   val=VegetationDataset(raw_val, scaler))
+    if raw_space is not None:
+        split_info.update(n_val_space=len(raw_space), holdout_areas=held_out)
+        result["val_space"] = VegetationDataset(raw_space, scaler)
     if include_official_splits:
         for name in ("id", "ood_s", "ood_t"):
             result[name] = VegetationDataset(load_split(SPLIT_FOLDERS[name]), scaler)
@@ -423,7 +462,7 @@ if __name__ == "__main__":
     print("\nEsempio di batch:")
     for key, value in batch.items():
         print(f"  {key:18s} {str(tuple(value.shape)):14s} {value.dtype}")
-    # last_observed_raw puo' contenere NaN di proposito (indice mai osservato): lo escludo
-    model_inputs = [k for k in batch if k != "last_observed_raw" and batch[k].is_floating_point()]
+    # last_clear_target_raw puo' contenere NaN di proposito (indice mai osservato): lo escludo
+    model_inputs = [k for k in batch if k != "last_clear_target_raw" and batch[k].is_floating_point()]
     assert all(torch.isfinite(batch[k]).all() for k in model_inputs), "ci sono ancora NaN!"
     print("\nTutti i controlli superati.")

@@ -6,10 +6,10 @@ e lo si continua ad allenare, con learning rate piu' basso, solo sulle finestre 
 di una classe climatica. Early stopping sulla validazione interna della STESSA classe.
 id / ood-s / ood-t servono solo per la valutazione, mai per allenare.
 
-  python finetune.py --climate Cfb                    # generale vs fine-tuned
-  python finetune.py --climate Cfb --baselines        # + i due confronti di controllo
-  python finetune.py --climate Dfb --freeze-encoder   # allena solo decoder + teste
-  python finetune.py --climate Cfb --epochs 1 --limit 2000   # prova veloce
+  python -m Modelli.finetune --climate Cfb                    # generale vs fine-tuned
+  python -m Modelli.finetune --climate Cfb --baselines        # + i due confronti di controllo
+  python -m Modelli.finetune --climate Dfb --freeze-encoder   # allena solo decoder + teste
+  python -m Modelli.finetune --climate Cfb --epochs 1 --limit 2000   # prova veloce
 
 Varianti confrontate:
   generale         il checkpoint di partenza, senza altro training
@@ -22,25 +22,26 @@ Tutte le varianti scelgono l'epoca migliore sulla validazione interna della clas
 
 Valutazione: val, id e ood-t divisi in [classe] / [altre classi] (per vedere se il modello
 dimentica il resto). In ood-s il clima e' sempre "unknown", quindi si valuta per intero.
-Risultati in checkpoints/finetune/<classe>.metrics.json, checkpoint nella stessa cartella
-(valutabili anche con evaluate.py --ckpt ...).
+Metriche di src/Eval: report e tabelle in checkpoints/finetune/<classe>/, checkpoint in
+checkpoints/finetune/ (valutabili anche con python -m Modelli.main --eval-only --ckpt ...).
 """
 
 from __future__ import annotations
 
 import argparse
 import collections
+import json
 import time
 from pathlib import Path
 
 import numpy as np
-import torch
 from torch.utils.data import Subset
 
 from Modelli import cnn_grud as module
-from main import get_device
-from metrics import format_table, save_json
-from preprocess import build_datasets, make_loader
+from Modelli.evaluation import load_trained
+from Modelli.main import evaluate_and_save, get_device
+from preprocess import build_datasets
+from src.Eval import build_comparison_table, print_metrics_summary
 
 OUT_DIR = Path(__file__).resolve().parent / "checkpoints" / "finetune"
 
@@ -74,9 +75,8 @@ def by_climate(ds, climate: str, same: bool = True) -> Subset:
 
 
 def load_base(path: Path, data: dict, device):
-    ck = torch.load(path, map_location=device)
-    model = module.build_model(data["train"].feature_names, data["scaler"], ck["args"]).to(device)
-    model.load_state_dict(ck["model"])     # compresa la media degli indici per GRU-D
+    # nello stato c'e' anche la media degli indici per GRU-D
+    model, ck = load_trained(module, path, data["train"].feature_names, data["scaler"], device)
     return model, ck["args"]
 
 
@@ -118,11 +118,11 @@ def main():
         raise SystemExit(f"Nessuna finestra di validazione per {c}: niente early stopping possibile")
 
     eval_sets = {
-        f"val [{c}]": va_c,
-        f"id [{c}]": by_climate(data["id"], c), "id [altre]": by_climate(data["id"], c, False),
-        f"ood-t [{c}]": by_climate(data["ood_t"], c),
-        "ood-t [altre]": by_climate(data["ood_t"], c, False),
-        "ood-s [tutto]": data["ood_s"],      # clima sempre "unknown" in ood-s
+        f"val_interna [{c}]": va_c,
+        f"val_id [{c}]": by_climate(data["id"], c), "val_id [altre]": by_climate(data["id"], c, False),
+        f"ood_t [{c}]": by_climate(data["ood_t"], c),
+        "ood_t [altre]": by_climate(data["ood_t"], c, False),
+        "ood_s [tutto]": data["ood_s"],      # clima sempre "unknown" in ood-s
     }
     ft = dict(epochs=args.epochs, patience=args.patience, lr=args.lr, wd=args.wd,
               lr_patience=args.lr_patience, lr_factor=args.lr_factor, batch=args.batch)
@@ -151,28 +151,23 @@ def main():
                                           dict(batch=args.batch), args, data, device)
 
     # --- valutazione ------------------------------------------------------------
-    results = {}
-    for name, model in models.items():
-        results[name] = {}
-        for split, ds in eval_sets.items():
-            if len(ds) == 0:
-                continue
-            results[name][split] = module.evaluate(model, make_loader(ds, 1024), device,
-                                                   data["scaler"])
+    out = args.out_dir / c
+    eval_sets = {name: ds for name, ds in eval_sets.items() if len(ds) > 0}
+    reports = evaluate_and_save(models, eval_sets, device, data["scaler"], out)
 
-    for metric in ("RMSE", "CRPS", "coverage"):
-        print(f"\n{metric} medio sui 3 indici (coverage ideale 0.80)")
-        splits = [s for s in eval_sets if s in results["generale"]]
-        print(f"{'':16s}" + "".join(f"{s:>16s}" for s in splits))
-        for name, res in results.items():
-            print(f"{name:16s}" + "".join(f"{res[s]['mean'][metric]:16.4f}" for s in splits))
-        print(f"{'(finestre)':16s}" + "".join(f"{len(eval_sets[s]):16d}" for s in splits))
+    table = build_comparison_table(reports, section="macro_overall")
+    for metric in ("rmse", "crps", "picp"):
+        print(f"\n{metric.upper()} medio sui 3 indici (PICP ideale 0.80)")
+        print(table.pivot(index="model", columns="split", values=metric)
+              .reindex(index=list(models), columns=list(eval_sets)).round(4).to_string())
+    for report in reports:
+        meta = report["metadata"]
+        if meta["model_name"] == "fine-tuned" and meta["split"] == f"val_id [{c}]":
+            print_metrics_summary(report)
 
-    print("\n" + format_table(results["fine-tuned"][f"id [{c}]"], f"== fine-tuned, id [{c}] =="))
-
-    out = args.out_dir / f"{c}.metrics.json"
-    save_json(dict(climate=c, settings={k: str(v) for k, v in vars(args).items()},
-                   n_windows={s: len(d) for s, d in eval_sets.items()}, results=results), out)
+    (out / "run_info.json").write_text(json.dumps(
+        dict(climate=c, settings={k: str(v) for k, v in vars(args).items()},
+             n_windows={s: len(d) for s, d in eval_sets.items()}), indent=2))
     print(f"\nMetriche salvate in {out}")
 
 

@@ -1,11 +1,18 @@
 """
 Pipeline: dati -> training -> calibrazione degli intervalli -> valutazione -> metriche.
 
-  python main.py                                  # cnn_grud, training + val interna
-  python main.py --model cnn_grud --eval-official # alla fine anche id / ood-s / ood-t
-  python main.py --holdout-areas 0.1 --eval-official   # + validazione spaziale (10% aree)
-  python main.py --epochs 1 --limit 2000          # prova veloce
-  python main.py --model cnn_grud --help          # iperparametri del modello
+Si lancia dalla cartella principale del progetto:
+  python -m Modelli.main                                  # cnn_grud, training + val interna
+  python -m Modelli.main --model tft --eval-official      # alla fine anche id / ood-s / ood-t
+  python -m Modelli.main --eval-official --baselines --plots   # + baseline e grafici
+  python -m Modelli.main --eval-only --eval-official      # valuta il checkpoint, niente training
+  python -m Modelli.main --holdout-areas 0.1 --eval-official   # + validazione spaziale (10% aree)
+  python -m Modelli.main --epochs 1 --limit 2000          # prova veloce
+  python -m Modelli.main --model cnn_grud --help          # iperparametri del modello
+
+Valutazione: tutta con src/Eval (evaluate_model, baseline, report, grafici). I risultati vanno
+in --out-dir: un .json + .csv per modello e split, piu' comparison.csv (overall) e
+comparison_macro.csv (media sui 3 indici).
 
 Calibrazione (--calib): dopo il training si stima un fattore k per indice che allarga
 (o stringe) gli intervalli [q0.1, q0.9] attorno alla mediana fino a coverage 0.80 su:
@@ -13,31 +20,37 @@ Calibrazione (--calib): dopo il training si stima un fattore k per indice che al
   space  la validazione spaziale (aree tenute fuori, serve --holdout-areas): imita ood-s,
          quindi stima meglio quanto allargare sui dati nuovi
   auto   (default) space se c'e', altrimenti val;  none = nessuna calibrazione
-k finisce nel checkpoint (chiave "interval_scale") e evaluate.py lo usa. Le metriche si
-stampano sia originali sia "(calibrato)". id / ood-s / ood-t non si usano mai per stimarlo.
+k finisce nel checkpoint (chiave "interval_scale") e --eval-only lo riusa. Le metriche si
+salvano sia originali sia "(calibrato)". id / ood-s / ood-t non si usano mai per stimarlo.
 
 Ogni modello sta in un file con il suo nome (modello + training) e va registrato
 in MODELS. Il file deve esporre: NAME, CKPT, build_parser(ap), build_model(),
-fit(args, data, device), evaluate(model, loader, device, scaler), run_epoch().
+fit(args, data, device).
 """
 
 from __future__ import annotations
 
 import argparse
 import importlib
+import json
 import time
+from pathlib import Path
 
 import torch
 
-from metrics import (fit_interval_scale, format_table, metrics_from_model, quantiles_to_raw,
-                     save_json)
+from Modelli.evaluation import CalibratedModel, evaluate, fit_interval_scale, load_trained
 from preprocess import build_datasets, make_loader
+from src.Eval import (DeterministicPersistenceBaseline, ProbabilisticPersistenceBaseline,
+                      build_comparison_table, generate_all_report_plots, plot_model_comparison,
+                      print_metrics_summary, save_evaluation_results)
 
 MODELS = {
-    "cnn_grud": "cnn_grud",       # nome da riga di comando -> file .py
-    "tft": "tft",
+    "cnn_grud": "Modelli.cnn_grud",       # nome da riga di comando -> modulo
+    "tft": "Modelli.tft",
 }
-OFFICIAL_SPLITS = [("id", "id"), ("ood-s", "ood_s"), ("ood-t", "ood_t")]
+# nome nei report (lo stesso usato da src/Eval) -> chiave in data
+OFFICIAL_SPLITS = [("val_id", "id"), ("ood_s", "ood_s"), ("ood_t", "ood_t")]
+OUT_DIR = Path(__file__).resolve().parent / "results"
 CALIB_SETS = {"val": "val", "space": "val_space"}     # --calib -> chiave in data
 
 
@@ -67,23 +80,49 @@ def calibration_set(data: dict, which: str):
     return which, data[CALIB_SETS[which]]
 
 
-def fit_calibration(module, model, ds, device, scaler):
-    """Fattori k (uno per indice) che portano la coverage a 0.80 su `ds`."""
-    r = module.run_epoch(model, make_loader(ds, 1024), device)
-    return fit_interval_scale(quantiles_to_raw(r["q"], scaler), r["y"].numpy(),
-                              r["valid"].numpy() > 0)
+def calibrate(module, model, data: dict, which: str, device):
+    """Ritorna (k, nome del set) con cui la coverage su quel set e' 0.80, o (None, None)."""
+    name, ds = calibration_set(data, which)
+    if ds is None:
+        return None, None
+    report = evaluate(model, make_loader(ds, 1024), device, data["scaler"], module.NAME, name,
+                      keep_predictions=True)
+    return fit_interval_scale(report["predictions"]).tolist(), name
 
 
-def evaluate_splits(module, model, splits: dict, device, scaler, interval_scale=None) -> dict:
-    """Metriche in scala originale per ogni split; con interval_scale anche "(calibrato)"."""
-    results = {}
-    for name, ds in splits.items():
-        r = module.run_epoch(model, make_loader(ds, 1024), device)
-        args = (r["q"], r["y"], r["valid"], r["persist"], scaler)
-        results[name] = dict(metrics_from_model(*args), loss=r["loss"])
-        if interval_scale is not None:
-            results[f"{name} (calibrato)"] = metrics_from_model(*args, interval_scale=interval_scale)
-    return results
+def models_to_evaluate(module, model, data: dict, k, baselines: bool) -> dict:
+    """nome -> modello. Tutti rispettano il contratto di evaluate_model."""
+    models = {module.NAME: model}
+    if k is not None:
+        models[f"{module.NAME} (calibrato)"] = CalibratedModel(model, data["scaler"], k)
+    if baselines:
+        models["persistence"] = DeterministicPersistenceBaseline()
+        models["persistence_prob"] = ProbabilisticPersistenceBaseline().fit(
+            make_loader(data["train"], 1024))
+    return models
+
+
+def evaluate_and_save(models: dict, splits: dict, device, scaler, out_dir: Path,
+                      plots: bool = False) -> list[dict]:
+    """Valuta ogni modello su ogni split con src/Eval; salva report, tabelle e grafici."""
+    reports = []
+    for split, ds in splits.items():
+        for name, model in models.items():
+            report = evaluate(model, make_loader(ds, 1024), device, scaler, name, split,
+                              keep_predictions=plots)
+            save_evaluation_results(report, out_dir)
+            if plots:
+                generate_all_report_plots(report, out_dir / "plots")
+                del report["predictions"]
+            reports.append(report)
+    table = build_comparison_table(reports, save_csv_path=out_dir / "comparison.csv")
+    build_comparison_table(reports, section="macro_overall",
+                           save_csv_path=out_dir / "comparison_macro.csv")
+    if plots:
+        for metric in ("rmse", "crps"):
+            plot_model_comparison(table, metric=metric,
+                                  save_path=out_dir / "plots" / f"comparison_{metric}.png")
+    return reports
 
 
 def parse_args():
@@ -103,6 +142,13 @@ def parse_args():
                          "(es. 0.1); 0 = nessuna")
     ap.add_argument("--calib", default="auto", choices=["auto", "val", "space", "none"],
                     help="su quale validazione calibrare gli intervalli")
+    ap.add_argument("--eval-only", action="store_true",
+                    help="niente training: valuta il checkpoint --ckpt (con la sua calibrazione)")
+    ap.add_argument("--baselines", action="store_true",
+                    help="valuta anche le due baseline di persistenza di src/Eval")
+    ap.add_argument("--plots", action="store_true", help="salva i grafici di src/Eval")
+    ap.add_argument("--out-dir", type=Path, default=None,
+                    help="default: Modelli/results/<modello>")
     module.build_parser(ap)
     return ap.parse_args(), module
 
@@ -124,42 +170,50 @@ def main():
         print(f"Validazione spaziale: {info['n_val_space']} finestre da "
               f"{len(info['holdout_areas'])} aree tenute fuori ({', '.join(info['holdout_areas'])})")
 
-    # 2. Training (early stopping sulla validazione temporale interna)
-    model, va, best_ep = module.fit(args, data, device)
-    print(f"\nMiglior modello (epoca {best_ep}, val loss {va['loss']:.4f}) salvato in {args.ckpt}")
+    # 2. Training (early stopping sulla validazione temporale interna) o checkpoint esistente
+    scaler = data["scaler"]
+    if args.eval_only:
+        model, ck = load_trained(module, args.ckpt, data["train"].feature_names, scaler, device)
+        k, calib_name = ck.get("interval_scale"), ck.get("calibrated_on")
+        print(f"Checkpoint: {args.ckpt} (epoca {ck.get('epoch', '?')}, "
+              f"calibrazione: {calib_name or 'nessuna'})")
+    else:
+        model, va, best_ep = module.fit(args, data, device)
+        print(f"\nMiglior modello (epoca {best_ep}, val loss {va['loss']:.4f}) salvato in {args.ckpt}")
 
-    # 3. Calibrazione degli intervalli, salvata nel checkpoint
-    calib_name, calib_ds = calibration_set(data, args.calib)
-    k = None
-    if calib_ds is not None:
-        k = fit_calibration(module, model, calib_ds, device, data["scaler"])
-        ck = torch.load(args.ckpt, map_location="cpu")
-        ck.update(interval_scale=k.tolist(), calibrated_on=calib_name)
-        torch.save(ck, args.ckpt)
-        print(f"Calibrazione su '{calib_name}': k = {k.round(3).tolist()} (NDVI, GNDVI, EVI)")
+        # 3. Calibrazione degli intervalli, salvata nel checkpoint
+        k, calib_name = calibrate(module, model, data, args.calib, device)
+        if k is not None:
+            ck = torch.load(args.ckpt, map_location="cpu")
+            ck.update(interval_scale=k, calibrated_on=calib_name)
+            torch.save(ck, args.ckpt)
+            print(f"Calibrazione su '{calib_name}': k = {[round(v, 3) for v in k]} (NDVI, GNDVI, EVI)")
 
-    # 4. Valutazione in scala originale
+    # 4. Valutazione in scala originale, con src/Eval
     splits = {"val_interna": data["val"]}
     if "val_space" in data:
         splits["val_spaziale"] = data["val_space"]
     if args.eval_official:
         splits.update({name: data[key] for name, key in OFFICIAL_SPLITS})
-    results = evaluate_splits(module, model, splits, device, data["scaler"], k)
-    # a schermo: con --eval-official solo id / ood-s / ood-t (calibrati, se c'e' k);
-    # nel .metrics.json finiscono comunque tutti gli split, originali e calibrati
-    if args.eval_official:
-        shown = [name if k is None else f"{name} (calibrato)" for name, _ in OFFICIAL_SPLITS]
-    else:
-        shown = list(results)
-    print("Metriche in scala originale\n")
-    for name in shown:
-        print(format_table(results[name], f"== {name} ==") + "\n")
+    out_dir = args.out_dir or OUT_DIR / module.NAME
+    models = models_to_evaluate(module, model, data, k, args.baselines)
+    reports = evaluate_and_save(models, splits, device, scaler, out_dir, args.plots)
 
-    # 5. Salvataggio
-    metrics_path = args.ckpt.with_suffix(".metrics.json")
-    save_json(dict(results, calibration=dict(on=calib_name, interval_scale=None if k is None
-                                             else k.tolist()), split_info=info), metrics_path)
-    print(f"Metriche salvate in {metrics_path}")
+    # a schermo: con --eval-official solo gli split ufficiali, del modello calibrato se c'e' k;
+    # su disco finiscono comunque tutti i modelli e tutti gli split
+    shown_model = module.NAME if k is None else f"{module.NAME} (calibrato)"
+    official = {name for name, _ in OFFICIAL_SPLITS}
+    for report in reports:
+        meta = report["metadata"]
+        if meta["model_name"] == shown_model and (not args.eval_official or meta["split"] in official):
+            print_metrics_summary(report, show_climate=True)
+    print(build_comparison_table(reports).round(4).to_string(index=False))
+
+    # 5. Informazioni sul run
+    (out_dir / "run_info.json").write_text(json.dumps(
+        dict(args={key: str(v) for key, v in vars(args).items()}, split_info=info,
+             calibration=dict(on=calib_name, interval_scale=k)), indent=2))
+    print(f"\nRisultati salvati in {out_dir}")
 
 
 if __name__ == "__main__":
