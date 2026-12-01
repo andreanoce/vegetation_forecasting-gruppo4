@@ -185,9 +185,3 @@ def build_model(feature_names, scaler, hp: dict) -> CNNGRUD:
     return CNNGRUD(feature_names, scaler, channels=hp.get("channels", 64),
                    kernel=hp.get("kernel", 5), hidden=hp.get("hidden", 128),
                    dropout=hp.get("dropout", 0.1))
-
-
-
-
-
-

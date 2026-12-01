@@ -1,6 +1,6 @@
 # A.5.2.7 - Revisione critica delle architetture
 
-**Data:** 1 dicembre 2026  
+**Data:** 1 dicembre 2026
 **Stato:** audit scientifico, proposte da congelare in A.5.2.8. Nessuna modifica al repository.
 
 ## Perimetro e fonti

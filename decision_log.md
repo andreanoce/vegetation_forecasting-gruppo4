@@ -10,7 +10,7 @@ Le modifiche al codice e le relative decisioni sono registrate nello stesso comm
 
 ## DL-001 — Centralizzazione della configurazione
 
-**Data:** 1 Dicembre   
+**Data:** 1 Dicembre
 **Componente:** Preprocessing
 
 ### Contesto
@@ -34,7 +34,7 @@ Mantenere la risoluzione portabile dei percorsi del dataset, senza percorsi pers
 
 ## DL-002 — Disattivazione iniziale della data augmentation
 
-**Data:** 1 Dicembre   
+**Data:** 1 Dicembre
 **Componente:** Preprocessing
 
 ### Contesto
@@ -60,7 +60,7 @@ L'efficacia delle tecniche di dropout non è ancora stata verificata sperimental
 
 ## DL-003 — Gestione coerente del seed
 
-**Data:** 1 Dicembre   
+**Data:** 1 Dicembre
 **Componente:** Preprocessing
 
 ### Contesto

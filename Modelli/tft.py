@@ -250,5 +250,3 @@ def build_parser(ap: argparse.ArgumentParser | None = None) -> argparse.Argument
 def build_model(feature_names, scaler, hp: dict) -> TFT:
     return TFT(feature_names, scaler, hidden=hp.get("hidden", 64), heads=hp.get("heads", 1),
                dropout=hp.get("dropout", 0.1))
-
-
