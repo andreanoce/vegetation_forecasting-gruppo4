@@ -41,9 +41,8 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch.utils.data import Subset
 
-from Modelli.evaluation import evaluate, format_short
 from preprocess import VEGETATION_INDEX_COLUMNS, ArcsinhScaler, make_loader
-from src.Eval import MaskedPinballLoss
+from src.Eval import MaskedPinballLoss, evaluate_with_loss, format_short
 
 NAME = "cnn_grud"
 CKPT = Path(__file__).resolve().parent / "checkpoints" / "cnn_grud_best.pt"
@@ -271,7 +270,7 @@ def fit(args, data: dict, device, verbose: bool = True, model: nn.Module | None 
     for ep in range(1, args.epochs + 1):
         t = time.time()
         tr_loss = train_epoch(model, tr_loader, device, opt)
-        va = evaluate(model, va_loader, device, scaler, name)
+        va = evaluate_with_loss(model, va_loader, device, scaler, name)
         sched.step(va["loss"])
         improved = va["loss"] < best
         if verbose:
@@ -290,4 +289,4 @@ def fit(args, data: dict, device, verbose: bool = True, model: nn.Module | None 
                 break
 
     model.load_state_dict(torch.load(args.ckpt, map_location=device)["model"])
-    return model, evaluate(model, va_loader, device, scaler, name), best_ep
+    return model, evaluate_with_loss(model, va_loader, device, scaler, name), best_ep

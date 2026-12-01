@@ -38,10 +38,9 @@ import numpy as np
 from torch.utils.data import Subset
 
 from Modelli import cnn_grud as module
-from Modelli.evaluation import load_trained
 from Modelli.main import evaluate_and_save, get_device
 from preprocess import build_datasets
-from src.Eval import build_comparison_table, print_metrics_summary
+from src.Eval import build_comparison_table, load_trained, print_metrics_summary
 
 OUT_DIR = Path(__file__).resolve().parent / "checkpoints" / "finetune"
 

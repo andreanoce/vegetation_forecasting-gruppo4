@@ -38,11 +38,12 @@ from pathlib import Path
 
 import torch
 
-from Modelli.evaluation import CalibratedModel, evaluate, fit_interval_scale, load_trained
 from preprocess import build_datasets, make_loader
-from src.Eval import (DeterministicPersistenceBaseline, ProbabilisticPersistenceBaseline,
-                      build_comparison_table, generate_all_report_plots, plot_model_comparison,
-                      print_metrics_summary, save_evaluation_results)
+from src.Eval import (CalibratedModel, DeterministicPersistenceBaseline,
+                      ProbabilisticPersistenceBaseline, build_comparison_table,
+                      evaluate_with_loss, fit_interval_scale, generate_all_report_plots,
+                      load_trained, plot_model_comparison, print_metrics_summary,
+                      save_evaluation_results)
 
 MODELS = {
     "cnn_grud": "Modelli.cnn_grud",       # nome da riga di comando -> modulo
@@ -85,8 +86,8 @@ def calibrate(module, model, data: dict, which: str, device):
     name, ds = calibration_set(data, which)
     if ds is None:
         return None, None
-    report = evaluate(model, make_loader(ds, 1024), device, data["scaler"], module.NAME, name,
-                      keep_predictions=True)
+    report = evaluate_with_loss(model, make_loader(ds, 1024), device, data["scaler"], module.NAME,
+                                name, keep_predictions=True)
     return fit_interval_scale(report["predictions"]).tolist(), name
 
 
@@ -108,8 +109,8 @@ def evaluate_and_save(models: dict, splits: dict, device, scaler, out_dir: Path,
     reports = []
     for split, ds in splits.items():
         for name, model in models.items():
-            report = evaluate(model, make_loader(ds, 1024), device, scaler, name, split,
-                              keep_predictions=plots)
+            report = evaluate_with_loss(model, make_loader(ds, 1024), device, scaler, name, split,
+                                        keep_predictions=plots)
             save_evaluation_results(report, out_dir)
             if plots:
                 generate_all_report_plots(report, out_dir / "plots")

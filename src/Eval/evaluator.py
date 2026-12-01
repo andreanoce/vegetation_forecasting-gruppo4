@@ -16,6 +16,7 @@ try:
 except ImportError:
     tqdm = None
 
+from src.Eval.losses import MaskedPinballLoss
 from src.Eval.metrics import (
     CLIMATE_CLASSES,
     QUANTILES,
@@ -35,6 +36,7 @@ DEFAULT_SUMMARY_METRICS = (
     "quantile_crossing_rate",
 )
 TARGET_LEAKAGE_KEYS = ("target", "target_raw", "target_norm", "target_valid")
+MEDIAN = QUANTILES.index(0.5)
 
 
 def _to_numpy(arr: Any, dtype: Any | None = None) -> np.ndarray:
@@ -492,3 +494,79 @@ def build_comparison_table(
         df.to_csv(out_csv, index=False)
 
     return df
+
+
+# --------------------------------------------------------------------------- #
+# Supporto ai modelli: loss di validazione, calibrazione degli intervalli, checkpoint
+# --------------------------------------------------------------------------- #
+def _normalize_quantiles(q_raw: np.ndarray, scaler) -> torch.Tensor:
+    """(N, 3 passi, 3 indici, Q) in scala originale -> scala normalizzata dei target."""
+    q = scaler.normalize_targets(np.swapaxes(q_raw, -1, -2))
+    return torch.from_numpy(np.swapaxes(q, -1, -2))
+
+
+def evaluate_with_loss(model, loader, device, scaler, model_name: str | None = None,
+                       split_name: str = "val_interna", keep_predictions: bool = False) -> dict:
+    """Report di evaluate_model (scala originale), con in piu' report["loss"]: pinball in scala
+    normalizzata, la stessa del training, per early stopping e scheduler."""
+    report = evaluate_model(model, loader, scaler=scaler, device=device, model_name=model_name,
+                            split_name=split_name, return_predictions=True)
+    p = report["predictions"]
+    report["loss"] = float(MaskedPinballLoss()(
+        _normalize_quantiles(p["y_pred"], scaler),
+        torch.from_numpy(scaler.normalize_targets(p["y_true"])),
+        torch.from_numpy(p["target_valid"])))
+    if not keep_predictions:
+        del report["predictions"]
+    return report
+
+
+def format_short(report: dict) -> str:
+    """Riga breve per il log di training (media sui 3 indici)."""
+    m = report["macro_overall"]
+    return (f"RMSE {m['rmse']:.4f} MASE {m['mase']:.3f} CRPS {m['crps']:.4f} "
+            f"PICP {m['picp']:.3f}")
+
+
+def fit_interval_scale(predictions: dict) -> np.ndarray:
+    """(3,) un fattore k per indice. Per ogni target si misura quanto dista dalla mediana in
+    unita' di semi-intervallo (dal suo lato): il target e' coperto se la distanza e' <= k,
+    quindi il k che copre l'80% dei target e' il quantile 0.80 delle distanze.
+    `predictions` e' report["predictions"] di una valutazione NON calibrata."""
+    y, q = predictions["y_true"].astype(np.float64), predictions["y_pred"].astype(np.float64)
+    valid = (predictions["target_valid"] > 0.5) & np.isfinite(y)
+    med = q[..., MEDIAN]
+    half = np.where(y >= med, q[..., -1] - med, med - q[..., 0])
+    score = np.abs(y - med) / np.maximum(half, 1e-9)
+    coverage = QUANTILES[-1] - QUANTILES[0]
+    return np.array([np.quantile(score[..., c][valid[..., c]], coverage)
+                     for c in range(y.shape[-1])])
+
+
+class CalibratedModel(nn.Module):
+    """Allarga / stringe gli intervalli attorno alla mediana di un fattore k per indice.
+    Predice gia' in scala originale: evaluate_model lo capisce da output_is_normalized."""
+
+    output_is_normalized = False
+
+    def __init__(self, model: nn.Module, scaler, interval_scale):
+        super().__init__()
+        self.model, self.scaler = model, scaler
+        k = torch.as_tensor(np.asarray(interval_scale), dtype=torch.float32)
+        self.register_buffer("k", k.view(1, 1, -1, 1))
+
+    def forward(self, batch: dict) -> torch.Tensor:
+        q = self.scaler.inverse_transform_target(self.model(batch), target_axis=-2)
+        med = q[..., MEDIAN:MEDIAN + 1]
+        return med + (q - med) * self.k
+
+
+def load_trained(module, path: Path, feature_names, scaler, device):
+    """Ritorna (modello, checkpoint). Il checkpoint contiene gli iperparametri ("args") e, se
+    calibrato, i fattori k ("interval_scale")."""
+    ck = torch.load(path, map_location=device)
+    if ck.get("name", module.NAME) != module.NAME:
+        raise SystemExit(f"{path} e' un checkpoint di '{ck['name']}', non di '{module.NAME}'")
+    model = module.build_model(feature_names, scaler, ck["args"]).to(device)
+    model.load_state_dict(ck["model"])
+    return model, ck
