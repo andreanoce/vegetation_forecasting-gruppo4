@@ -289,3 +289,14 @@ python -m scripts.verify_ridge --run-dir runs/ridge_debug
 ```
 
 Il fit completo e' riservato alla campagna scientifica approvata. Nessun accesso agli split ufficiali o fit sulla calibration.
+
+## P.5.4 - Evaluation avanzata
+
+Postprocessing su sessioni interne P.5.2/P.5.3 gia' completate e appaiate. Vedi [Evaluation avanzata](docs/p54_evaluation.md). Non riaddestra i modelli, non accede agli split ufficiali e non ricalibra.
+
+```bash
+python -m scripts.run_advanced_evaluation --neural-run runs/pipeline_debug --ridge-run runs/ridge_debug --run-dir runs/advanced_eval_debug
+python -m scripts.verify_advanced_evaluation --run-dir runs/advanced_eval_debug
+```
+
+Output: metriche per step/indice/area/clima/lead, pooled e macro, code, bootstrap appaiato, confronto equal-split e provenienza. Le metriche probabilistiche delle baseline point-only sono N/A. I risultati debug non sono risultati scientifici definitivi.

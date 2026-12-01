@@ -392,3 +392,9 @@ Si adatta la procedura originale di Gabriele (`Modelli/finetune.py`, `dbc403f6`)
 **Data:** 1 dicembre 2026
 
 **Decisione:** implementare B2 history point, B3 history OOF probabilistica e B4 weather future point dal protocollo A.5.2.8, senza calendario o nuove feature. Conservare B0/B1 di Andrea e l'evaluator comune. Per B3 stimare i quantili dai residui dei tre fold spaziali interni al fit; nessun uso della selection per stimare coefficienti o quantili. B4 solo diagnostica puntuale; nessun ampliamento del piano. Modulo NumPy separato, runner e verificatore di reload, stesse popolazioni P.5.2. I risultati della fase EDA motivano il confronto, non sono risultati della campagna M. Il lavoro prosegue sul branch gianluca. Validazione Mac completata.
+
+### P.5.4 - Evaluation avanzata
+
+**Data:** 1 dicembre 2026
+
+**Decisione:** conservare le metriche canoniche dell'evaluator e aggiungere un postprocessore indipendente dalle architetture. Verificare appaiamento degli artefatti P.5.2/P.5.3 contro le selection ricostruite, non forzare l'uguaglianza dei code hash storici con quello del postprocessore. Lead da timestamp reali, macro-area distinta da macro-index, tail misses, N/A per distribuzioni point-only, bootstrap appaiato di 2.000 repliche di area seed 2026, media equa degli split. Nessun uso della calibration o del test per fit/metriche/selezione; nessuna graduatoria automatica dei pilot. La campagna completa e il freeze sono ancora da implementare. Lavoro sul solo branch gianluca, validazione Mac richiesta prima del commit.

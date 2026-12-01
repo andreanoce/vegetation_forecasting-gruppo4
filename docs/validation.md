@@ -212,3 +212,14 @@ Smoke test tecnici, non risultati scientifici definitivi.
 - Nessun fit o valutazione sulla calibration o sugli split ufficiali.
 
 Risultati diagnostici, non conclusioni scientifiche definitive.
+
+## Validazione P.5.4 - 1 dicembre 2026
+
+- Suite automatica: 82/82 test superati.
+- 14 report interni appaiati verificati.
+- Metriche per area, clima, indice, step e lead effettivo.
+- Aggregazioni pooled, macro-index e macro-area.
+- 22 confronti bootstrap appaiati.
+- Tabelle identiche byte per byte nella ripetizione.
+- Nessun nuovo training o accesso agli split ufficiali.
+
