@@ -253,3 +253,14 @@ Risultati diagnostici, non conclusioni scientifiche definitive.
 - Consolidamento delle 44 evidenze EDA in docs/eda.md.
 - Nessun training scientifico completo, calibration definitiva
   o evaluation ufficiale effettuata.
+
+## Verifica conclusiva di rilascio - 1 dicembre 2026
+
+- Commit verificato: bbf8d3d.
+- Installazione da copia pulita del repository.
+- Python 3.13.7 e PyTorch 2.15.0.
+- 121 dipendenze installate e compatibili.
+- Suite cumulativa: 123/123 test superati.
+- Piano sperimentale e manifest verificati.
+- Preprocessing reale verificato con scaler fit-only esterno.
+- Nessuna evaluation ufficiale effettuata.
