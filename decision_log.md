@@ -418,3 +418,13 @@ Si mantiene il gate P.5.1 sulle CLI storiche. Nuovo workflow dedicato: freeze de
 - Selezione a WIS raw medio delle due selection; best checkpoint a pinball normalizzata media; repliche e tie-break fissati dal piano. Nessun ranking dai pilot. Nessuna promozione automatica di specialisti o approvazione inventata. Peak memory non disponibile nel runner portabile: N/A; misurare sul dispositivo durante M0.
 - Conservare sintesi delle 44 evidenze in `docs/eda.md` e codice EDA originale con piccoli riferimenti aggregati in `scripts/eda/`. Non versionare dati grezzi, inventari finestra, output pesanti, checkpoint o archivi ZIP.
 - Stato: candidato verificato con regressioni sintetiche; accettazione locale dopo suite cumulativa e smoke reale. Nessuna campagna scientifica o evaluation ufficiale eseguita in P.5.7.
+
+## 2 dicembre 2026 — Riorganizzazione della documentazione
+
+Il README introduce il progetto; la documentazione corrente è organizzata per argomento in quattro file:
+[dataset e preprocessing](docs/data.md), [analisi esplorativa](docs/eda.md),
+[modelli e architetture](docs/models.md), [esperimenti e valutazione](docs/experiments.md).
+I riferimenti alle vecchie milestone e ai precedenti percorsi nei paragrafi storici conservano il significato originario.
+La [documentazione precedente](https://github.com/andreanoce/vegetation_forecasting-gruppo4/tree/4eee02b5d14167d80380a1e583eb8f7f45923b75/docs)
+resta recuperabile dalla storia Git, incluse tutte le evidenze di validazione e il registro delle 44 analisi.
+Questa modifica è esclusivamente editoriale: non cambia codice, dati, manifest, configurazioni, budget, criteri di selezione o risultati numerici.

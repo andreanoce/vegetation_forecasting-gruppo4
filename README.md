@@ -47,7 +47,7 @@ Il training set distribuito contiene 104.699 finestre temporali. Per evitare che
 
 Gli split ufficiali ID, OOD-S e OOD-T sono riservati alla valutazione finale. La normalizzazione è stimata soltanto sul fit; la calibrazione degli intervalli avviene dopo il congelamento dei modelli selezionati.
 
-La valutazione misura sia l'errore delle previsioni centrali (ad esempio MAE e RMSE), sia la qualità degli intervalli predittivi (ad esempio WIS, copertura e ampiezza). I risultati sono analizzati per indice, orizzonte in giorni, area geografica e classe climatica. L'elenco completo delle metriche è nel [protocollo sperimentale](docs/experimental_protocol.md).
+La valutazione misura sia l'errore delle previsioni centrali (ad esempio MAE e RMSE), sia la qualità degli intervalli predittivi (ad esempio WIS, copertura e ampiezza). I risultati sono analizzati per indice, orizzonte in giorni, area geografica e classe climatica. L'elenco completo delle metriche è nel [protocollo sperimentale](docs/experiments.md).
 
 ## Analisi esplorativa
 
@@ -108,7 +108,7 @@ python -m scripts.run_campaign verify --run-dir runs/smoke
 
 L'esempio usa Apple Silicon; su altri dispositivi scegliere un backend supportato (CPU o CUDA). Utilizzare una nuova directory per ogni sessione. Il test esegue le tre architetture neurali e Ridge e salva predizioni, checkpoint e report in `runs/`.
 
-Per gli esperimenti completi seguire la [guida alla campagna sperimentale](docs/p57_campaign.md); per la calibrazione e la valutazione finale consultare la [procedura di valutazione](docs/p56_freeze.md).
+Per gli esperimenti completi, la calibrazione e la valutazione finale consultare la [guida agli esperimenti](docs/experiments.md).
 
 ## Struttura del repository
 
@@ -136,11 +136,8 @@ La campagna scientifica completa, la calibrazione definitiva e la valutazione uf
 
 ## Documentazione
 
+- [Dataset e preprocessing](docs/data.md)
 - [Analisi esplorativa del dataset](docs/eda.md)
-- [Revisione delle architetture](docs/architecture_review.md)
-- [Protocollo sperimentale](docs/experimental_protocol.md)
-- [Guida alla campagna sperimentale](docs/p57_campaign.md)
-- [Calibrazione e valutazione finale](docs/p56_freeze.md)
-- [Formato dei dati e interfacce](docs/data_contract.md)
-- [Validazione e riproducibilità](docs/validation.md)
-- [Decisioni progettuali](decision_log.md)
+- [Modelli e architetture](docs/models.md)
+- [Esperimenti e valutazione](docs/experiments.md)
+- [Decisioni progettuali](decision_log.md) · cronologia dello sviluppo

@@ -1,0 +1,106 @@
+# Dataset e preprocessing
+
+**Forecasting Vegetation Health from Satellite Time Series · Gruppo 4**
+
+Il progetto utilizza il dataset distribuito per il corso, derivato da GreenEarthNet. L'unità di analisi è una finestra temporale: dalle tre acquisizioni satellitari storiche senza nubi e dalle covariate disponibili si prevedono NDVI, GNDVI ed EVI per le tre acquisizioni successive. Le acquisizioni sono irregolari; la sequenza meteorologica è giornaliera.
+
+## 1. Organizzazione dei dati
+
+I dati non sono inclusi nel repository. La root si configura tramite `GREENEARTHNET_DATA_DIR` oppure con una directory locale `DATA/`:
+
+```text
+DATA/
+├── train_multi_output_clear_sky/
+├── val_chopped_multi_output_clear_sky/
+├── ood-s_chopped_multi_output_clear_sky/
+└── ood-t_chopped_multi_output_clear_sky/
+```
+
+Il train ufficiale contiene 104.699 finestre. Per distinguere la generalizzazione nello spazio e nel tempo senza utilizzare i test ufficiali durante lo sviluppo, il manifest fisso assegna le seguenti popolazioni:
+
+| Partizione | Finestre | Aree | Utilizzo |
+|---|---:|---:|---|
+| Fit | 81.476 | 76 | Stima di scaler, baseline e pesi |
+| Selection spaziale | 3.361 | 6 | Scelta di modelli e configurazioni |
+| Selection temporale | 9.551 | 47 | Scelta di modelli e configurazioni |
+| Calibration spaziale | 848 | 2 | Intervalli predittivi dopo la selezione |
+| Calibration temporale | 2.953 | 16 | Intervalli predittivi dopo la selezione |
+| Escluse | 6.510 | 67 | Separazione temporale |
+| **Train ufficiale** | **104.699** | — | |
+
+Le aree non vanno sommate fra partizioni. Le otto aree riservate alla validation spaziale sono `29TPH`, `30TYR`, `31TDH`, `32TNR`, `32VMM`, `32VPP`, `34TDQ`, `34TEL`. Nelle altre aree il fit termina prima del 1° luglio 2019; le finestre della validation temporale iniziano dall'8 luglio 2019. Le finestre intermedie sono escluse. Le reservation di calibration sono per area all'interno di ciascuna validation; la parte temporale può condividere aree con il fit storico. Nella calibration spaziale sono riservate `29TPH` e `32TNR`. I nomi e gli ID esatti delle partizioni sono registrati in [`configs/split_manifest.json`](../configs/split_manifest.json); il subset seed 2026 è indipendente dai seed dei modelli.
+
+| Split ufficiale | Finestre nello snapshot | Scopo |
+|---|---:|---|
+| ID (`val_id`) | 3.336 | Valutazione in-distribution |
+| OOD-S (`ood_s`) | 25.576 | Generalizzazione spaziale |
+| OOD-T (`ood_t`) | 6.511 | Generalizzazione temporale |
+
+Questi conteggi sono quelli rilevati nei dati del gruppo; eventuali discordanze con la consegna vanno chiarite con i docenti. Gli split ufficiali restano immutati. La scelta dei modelli e la calibrazione utilizzano esclusivamente il train ufficiale. Vedere il [protocollo sperimentale](experiments.md).
+
+### Nomi usati dall'API
+
+`GreenEarthNetDataset(split="train")` restituisce il fit; `train_val_s` e `train_val_t` restituiscono le validation interne originarie (4.209 e 12.504 finestre), prima della separazione selection/calibration. `train_val` è la loro unione, non un'ulteriore popolazione. Il runner sperimentale applica il manifest e utilizza soltanto le selection autorizzate durante il training. Gli split noti si risolvono nelle rispettive directory ufficiali; `custom` è riservato ai dati esterni e non può essere usato come fit arbitrario.
+
+## 2. Formato e controllo dei dati in ingresso
+
+Le finestre ufficiali sono contenute in file NPZ accompagnati da metadati JSON. I campi principali sono `history`, `future`, le relative maschere e timeline, `target`, `target_mask`, `future_target_positions`, `target_timestamps` e `climate`. L'ordine delle 21 colonne è definito in [`src/config.py`](../src/config.py):
+
+- 8 variabili meteorologiche: vento, umidità, radiazione solare, precipitazioni, pressione, temperatura media, minima e massima;
+- 3 variabili relative a nubi e ombre;
+- 7 variabili calendariali: giorno dell'anno e tre coppie di armoniche Fourier;
+- 3 indici vegetativi storici: NDVI, GNDVI ed EVI.
+
+Le maschere originali usano `True` per i valori mancanti. I controlli verificano coerenza con la finitezza dei valori, ordine delle colonne, metadati, date giornaliere consecutive, tre acquisizioni storiche valide per almeno un indice e tre posizioni future intere, distinte, crescenti e corrispondenti alle date target. L'ultima posizione target coincide con l'ultimo giorno futuro. Non vengono corretti artificialmente timestamp, posizioni o valori perturbati.
+
+I modelli utilizzano solo le 18 covariate future consentite, già perturbate nel benchmark. Il campo `future_noise` non viene letto e gli indici vegetativi futuri non sono input del modello. Gli NPZ con object array richiedono pickle: caricare esclusivamente dati attendibili.
+
+## 3. Normalizzazione e valori mancanti
+
+Si applica la trasformazione
+
+$$z=\operatorname{arcsinh}\left(\frac{x-\mu}{\sqrt{\sigma^2+10^{-5}}}\right).$$
+
+Le statistiche delle feature e dei target sono distinte. Lo scaler sperimentale è stimato sulle sole 81.476 finestre fit, usando le osservazioni valide non imputate (history e covariate future ammesse), varianza di popolazione e accumulo incrementale in float64. Giorni ripetuti in più finestre contribuiscono più volte. Lo scaler ufficiale è disponibile come alternativa diagnostica, non è il riferimento della campagna.
+
+L'imputazione è causale: per gli indici storici e le sette variabili meteo continue si riutilizza l'ultima osservazione valida; il meteo può propagarsi dalla history al future. Pioggia e nubi mancanti assumono zero nella scala normalizzata, così come le lacune iniziali senza osservazioni precedenti. Zero normalizzato equivale alla media nella scala originale, non a zero fisico. Le maschere conservano l'informazione sulla missingness; i target mancanti sono esclusi dalla loss e dalle metriche. Il dropout di meteo e clima è disabilitato nel protocollo comune.
+
+Lo stesso scaler è riutilizzato per training, selezione, calibrazione e inferenza. Il JSON e i checkpoint ne conservano statistiche, conteggi e provenienza fit. L'inversa non applica clipping; usare `target_axis=-1` per i target `(B,3,3)` e `target_axis=-2` per le predizioni `(B,3,3,3)`.
+
+## 4. Interfaccia comune dei modelli
+
+Il preprocessing produce due rappresentazioni: sequenze giornaliere di lunghezza variabile per CNN-GRU-D e TFT, e tre step di acquisizione per GRU Compact. Le feature compatte future aggregano soltanto l'intervallo fino al target corrente incluso.
+
+| Chiave | Shape per finestra | Contenuto |
+|---|---|---|
+| `history_seq` | `(T_h,31)` | 18 covariate, 3 VI, flag clear-sky, età /10, 8 flag meteo mancante |
+| `future_seq` | `(T_f,28)` | 18 covariate, flag target, giorni dall'ultima acquisizione /15, 8 flag meteo mancante |
+| `hist_clear_steps` | `(3,30)` | 18 covariate, 3 VI, 8 flag meteo mancante, gap /10 (primo zero) |
+| `future_step_features` | `(3,35)` | 18 covariate al target, 8 medie meteo osservate normalizzate, 8 frazioni missing, durata intervallo /10 |
+| `history_observed_mask` | `(T_h,21)` | Bool: True = osservato |
+| `future_observed_mask` | `(T_f,18)` | Bool: True = osservato |
+| `history_clear_positions` | `(3,)` | Indici delle acquisizioni storiche, int64 |
+| `future_target_positions` | `(3,)` | Indici delle acquisizioni future, int64 |
+| `last_clear_target_raw` | `(3,)` | Ultimo valore osservato per VI; NaN se assente |
+| `last_clear_target_norm` | `(3,)` | Stesso riferimento, nella scala dei target; zero se assente |
+| `climate_idx` | scalare | Classe climatica int64 (0 = unknown) |
+| `is_spatial_val` | scalare | Bool: validation spaziale interna |
+| `target_raw`, `target_norm` | `(3,3)` | Target nelle due scale, zero dove non validi |
+| `target_valid` | `(3,3)` | Float binario: 1 = valido |
+| `has_target` | scalare | Bool: presenza del campo target |
+
+I valori numerici sono float32 salvo le eccezioni indicate. `collate_greenearthnet` costruisce i batch con padding a destra, a zero. `history_lengths` e `future_lengths` sono vettori int64 di lunghezza B; `history_valid_mask` e `future_valid_mask` sono booleane e identificano i giorni reali (True), mentre le maschere osservate sono False sul padding. Gli altri tensori sono impilati lungo il batch. L'adattatore delle reti daily usa i primi 21/18 canali e le maschere individuali; la maschera di padding dell'adattatore è la negazione della valid mask.
+
+L'output comune ha shape `(B,3,3,3)`: batch, acquisizione futura, indice vegetativo, quantile (0.1, 0.5, 0.9). Le reti producono valori nella scala target normalizzata; le baseline producono valori nella scala originale. L'evaluator verifica forma, finitezza e ordine dei quantili e applica l'inversa quando necessario.
+
+`model_inputs` in [`src/Eval/contracts.py`](../src/Eval/contracts.py) separa gli input ammessi da target, maschere di supervisione, identificativi e appartenenza alla validation. Questi ultimi non entrano nel forward. `IndexedDataset` aggiunge `sample_ids` per mantenere l'allineamento delle predizioni con area, clima, target e date. Il preprocessing è lazy, i dati grezzi sono in RAM, la cache trasformata è opzionale; si consiglia inizialmente `num_workers=0`.
+
+## 5. Provenienza e inferenza senza etichette
+
+Gli identificativi posizionali sono univoci nello snapshot. La chiave semantica combina area, CSV, timeline storica e date target. Le collisioni semantiche degli split ufficiali non vengono deduplicate automaticamente. Gli hash degli ID attestano le assegnazioni, non l'integrità byte per byte di tutti i valori NPZ.
+
+Il formato `custom` ammette future con 18 colonne e finestre senza target, se timeline e posizioni rispettano il contratto. Una maschera presente ha precedenza sui valori; in assenza di metadati si assume l'ordine ufficiale, senza poterlo certificare. Quando le etichette mancano, `has_target=False` e `target_valid=0`: i target segnaposto non possono essere valutati. Il formato effettivo dell'Hidden Test deve ancora essere confermato.
+
+La separazione fra partizioni è logica: il Dataset può caricare in memoria gli array completi di un file di area, ma durante la selezione non usa le etichette riservate per loss, metriche o fit. Le protezioni del runner non sono una sandbox contro accessi manuali al dataset.
+
+Codice di riferimento: [`src/Prep/`](../src/Prep/), [`src/config.py`](../src/config.py), [`src/Eval/contracts.py`](../src/Eval/contracts.py). Per risultati esplorativi e verifiche: [EDA](eda.md) e [esperimenti](experiments.md).
