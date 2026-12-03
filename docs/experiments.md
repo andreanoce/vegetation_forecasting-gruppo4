@@ -101,11 +101,11 @@ Solo dopo accordo del gruppo sul piano, da root con l'ambiente attivo. L'esempio
 
 ```bash
 CAM="runs/campaign_$(date +%Y%m%d_%H%M%S)"
-python -m scripts.run_campaign plan
-python -m scripts.run_campaign init --run-dir "$CAM" \
+python run_campaign.py plan
+python run_campaign.py init --run-dir "$CAM" \
     --scaler-path runs/scaler_fit_only.json --device mps --batch 256
-python -m scripts.run_campaign run --run-dir "$CAM" --stage M0
-python -m scripts.run_campaign verify --run-dir "$CAM"
+python run_campaign.py run --run-dir "$CAM" --stage M0
+python run_campaign.py verify --run-dir "$CAM"
 ```
 
 Il pilot misura throughput e stabilità, non accuratezza conclusiva. In caso di memoria insufficiente, inizializzare una nuova campagna con batch 128 e ripetere il pilot prima di M1; conservare i log. Non stimare il costo full-scale dai micro-smoke. Il picco di memoria non è rilevato in modo portabile (N/A).
@@ -113,11 +113,11 @@ Il pilot misura throughput e stabilità, non accuratezza conclusiva. In caso di 
 Eseguire gli stage seguenti **uno alla volta**, esaminando il risultato del precedente prima di procedere:
 
 ```bash
-python -m scripts.run_campaign run --run-dir "$CAM" --stage M1 --execute-scientific
-python -m scripts.run_campaign run --run-dir "$CAM" --stage M2 --execute-scientific
-python -m scripts.run_campaign run --run-dir "$CAM" --stage M3 --execute-scientific
-python -m scripts.run_campaign run --run-dir "$CAM" --stage M4 --execute-scientific
-python -m scripts.run_campaign verify --run-dir "$CAM"
+python run_campaign.py run --run-dir "$CAM" --stage M1 --execute-scientific
+python run_campaign.py run --run-dir "$CAM" --stage M2 --execute-scientific
+python run_campaign.py run --run-dir "$CAM" --stage M3 --execute-scientific
+python run_campaign.py run --run-dir "$CAM" --stage M4 --execute-scientific
+python run_campaign.py verify --run-dir "$CAM"
 ```
 
 Per la specializzazione opzionale ammissibile:
@@ -134,7 +134,7 @@ Ogni tentativo è conservato in `M*/<id>/attempt_NNN/run`, con `attempt.json` ed
 Solo dopo M4 verificato (e M5, se approvato):
 
 ```bash
-python -m scripts.run_campaign approval-template --run-dir "$CAM" \
+python run_campaign.py approval-template --run-dir "$CAM" \
     --out "${CAM}_approval.json"
 ```
 
@@ -187,7 +187,7 @@ I vecchi ingressi di calibrazione/evaluation non sono autorizzati per il protoco
 | `campaign_summary.json` | Summary non-debug completo, prodotto dopo M4 verificato |
 | `selection.json`, `final.json` | Manifest dei due freeze |
 
-I tempi, il learning rate, gli optimizer step, i parametri e la provenienza sono registrati e verificati. Il replay del verificatore ricostruisce ricette, popolazioni e score dagli artefatti, non riaddestra i modelli. Per output e sintassi aggiuntiva consultare `python -m scripts.run_campaign --help` e `python -m scripts.final_protocol --help`.
+I tempi, il learning rate, gli optimizer step, i parametri e la provenienza sono registrati e verificati. Il replay del verificatore ricostruisce ricette, popolazioni e score dagli artefatti, non riaddestra i modelli. Per output e sintassi aggiuntiva consultare `python run_campaign.py --help` e `python -m scripts.final_protocol --help`.
 
 ## 6. Validazione e riproducibilità
 
@@ -211,8 +211,8 @@ Per ripetere i controlli correnti (test senza dati reali; check con dataset e sc
 ```bash
 python -m pip check
 python -m unittest discover -s tests -v
-python -m scripts.run_campaign plan
-python orchestrator.py --mode check --scaler-path runs/scaler_fit_only.json --batch-size 8
+python run_campaign.py plan
+python -m scripts.orchestrator --mode check --scaler-path runs/scaler_fit_only.json --batch-size 8
 ```
 
 Rimangono da eseguire il pilot non-smoke, la campagna scientifica, la calibrazione definitiva e la valutazione ufficiale. Le prove sintetiche non sostituiscono il training full-scale. Il fine-tuning opzionale è verificato nelle regole di ammissibilità, non nell'intera campagna reale. Le decisioni storiche e i riferimenti ai commit sono conservati nel [Decision Log](../decision_log.md).

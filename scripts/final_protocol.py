@@ -77,7 +77,7 @@ def freeze(approval, out):
     # P.5.7 produce un summary solo dopo la verifica della campagna intera.
     # Il suo verificatore deve confermare il risultato prima di autorizzare il freeze.
     try:
-        from scripts.run_campaign import verify_completed_campaign
+        from run_campaign import verify_completed_campaign
     except ImportError as exc:
         raise ValueError('P.5.7: verificatore della campagna non ancora disponibile; freeze bloccato.') from exc
     require(verify_completed_campaign(cpath)==c,'Verificatore campagna non conferma il summary.')

@@ -15,7 +15,7 @@ from Modelli.campaign_design import passes, score
 from Modelli.pipeline import require, read_json, write_json, sha256, output_path, load_fixed_checkpoint
 from src.config import DATA_DIR
 from src.Eval.ridge import hash_ids
-from scripts.run_campaign import verify_completed_campaign, open_campaign, Evidence, root_path, exclusive, run_attempt, SUMMARY
+from run_campaign import verify_completed_campaign, open_campaign, Evidence, root_path, exclusive, run_attempt, SUMMARY
 from scripts.run_advanced_evaluation import verify_record, INTERNAL
 
 VARIANTS=('fine_tuned','general_matched','from_scratch')

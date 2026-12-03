@@ -17,7 +17,7 @@ from src.Prep.preprocessing import preprocess_window, apply_weather_sensor_dropo
 from src.Prep.raw_data import RawArea, find_npz_files
 from src.Prep.scaler import ArcsinhScaler
 from src.Prep.splitting import SplitPolicy, classify_train_window
-from orchestrator import verify_batch
+from scripts.orchestrator import verify_batch
 
 
 def example(n_history=5, n_future=4, value=2.0):

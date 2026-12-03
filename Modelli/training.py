@@ -35,7 +35,7 @@ def code_identity():
     """Hash del codice effettivo, anche se il worktree non e' ancora committato."""
     h = hashlib.sha256()
     paths = sorted([*PROJECT_ROOT.glob("src/**/*.py"), *PROJECT_ROOT.glob("Modelli/**/*.py"),
-                    PROJECT_ROOT / "orchestrator.py", PROJECT_ROOT / "scripts/build_experiment_manifest.py",
+                    PROJECT_ROOT / "scripts/orchestrator.py", PROJECT_ROOT / "scripts/build_experiment_manifest.py",
                     PROJECT_ROOT / "configs/split_manifest.json"])
     for path in paths:
         h.update(str(path.relative_to(PROJECT_ROOT)).encode() + b"\0")

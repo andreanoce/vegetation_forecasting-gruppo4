@@ -11,7 +11,7 @@ from pathlib import Path
 
 import torch
 
-from orchestrator import set_seed
+from scripts.orchestrator import set_seed
 from src.config import FEATURE_NAMES
 from src.Eval.contracts import make_loader, dataset_provenance
 from Modelli.training import (load_checkpoint, load_model_module, observed_vi_mean,

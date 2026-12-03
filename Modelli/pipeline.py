@@ -138,7 +138,7 @@ def prepare_scaler(path):
 
 
 def check_batches(args, data_root):
-    from orchestrator import verify_batch
+    from scripts.orchestrator import verify_batch
     from src.Prep.dataset import GreenEarthNetDataset
     from src.Eval.contracts import make_loader
     from Modelli.experiment_manifest import check_partition, split_fixed_validation, SUBSET_SEED

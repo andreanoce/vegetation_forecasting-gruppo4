@@ -90,7 +90,7 @@ python -m unittest discover -s tests -v
 Con i dati disponibili, stimare e salvare lo scaler sulle finestre di addestramento e verificare il preprocessing:
 
 ```bash
-python orchestrator.py --mode check --save-scaler runs/scaler_fit_only.json --batch-size 8
+python -m scripts.orchestrator --mode check --save-scaler runs/scaler_fit_only.json --batch-size 8
 ```
 
 Se lo scaler esiste già, utilizzare `--scaler-path` al posto di `--save-scaler`.
@@ -100,10 +100,10 @@ Se lo scaler esiste già, utilizzare `--scaler-path` al posto di `--save-scaler`
 Per verificare il flusso completo su un piccolo sottoinsieme, senza avviare gli esperimenti scientifici:
 
 ```bash
-python -m scripts.run_campaign init --run-dir runs/smoke \
+python run_campaign.py init --run-dir runs/smoke \
     --scaler-path runs/scaler_fit_only.json --device mps --batch 8 --smoke
-python -m scripts.run_campaign run --run-dir runs/smoke --stage M0
-python -m scripts.run_campaign verify --run-dir runs/smoke
+python run_campaign.py run --run-dir runs/smoke --stage M0
+python run_campaign.py verify --run-dir runs/smoke
 ```
 
 L'esempio usa Apple Silicon; su altri dispositivi scegliere un backend supportato (CPU o CUDA). Utilizzare una nuova directory per ogni sessione. Il test esegue le tre architetture neurali e Ridge e salva predizioni, checkpoint e report in `runs/`.
@@ -119,10 +119,10 @@ Per gli esperimenti completi, la calibrazione e la valutazione finale consultare
 │   ├── Prep/       # Preprocessing e DataLoader
 │   └── Eval/       # Baseline, loss e metriche
 ├── configs/         # Partizioni e piano sperimentale
-├── scripts/         # Runner, diagnostiche e analisi esplorative
+├── scripts/         # Orchestrator, runner, diagnostiche e analisi esplorative
 ├── tests/           # Test automatici
 ├── docs/            # Documentazione tecnica e scientifica
-├── orchestrator.py  # Punto di ingresso della pipeline
+├── run_campaign.py  # Punto di ingresso unico della pipeline
 └── requirements.txt
 ```
 

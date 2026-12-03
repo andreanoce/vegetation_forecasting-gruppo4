@@ -14,7 +14,7 @@ import numpy as np
 import torch
 from torch.utils.data import Subset
 
-from orchestrator import get_device, set_seed
+from scripts.orchestrator import get_device, set_seed
 from src.config import DATA_DIR
 from src.Prep.dataset import GreenEarthNetDataset
 from src.Prep.scaler import ArcsinhScaler

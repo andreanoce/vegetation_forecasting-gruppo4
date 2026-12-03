@@ -13,7 +13,7 @@ import numpy as np
 import torch
 from torch.utils.data import RandomSampler, SequentialSampler
 
-from orchestrator import get_device, set_seed, verify_batch
+from scripts.orchestrator import get_device, set_seed, verify_batch
 from src.Prep.dataset import create_dataloader
 from src.Prep.scaler import ArcsinhScaler
 

@@ -14,7 +14,7 @@ import torch
 from Modelli import campaign_design as d
 from Modelli import final_protocol as f
 from Modelli.pipeline import write_json, read_json, sha256
-from scripts import run_campaign as runner
+import run_campaign as runner
 from scripts import run_m5
 
 
