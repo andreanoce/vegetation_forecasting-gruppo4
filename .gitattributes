@@ -1,0 +1,3 @@
+# I file di configurazione sono verificati tramite SHA256:
+# nessuna conversione dei fine riga (LF/CRLF) su Windows.
+configs/*.json -text

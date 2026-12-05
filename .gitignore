@@ -153,3 +153,5 @@ mlruns/
 *.ckpt
 *.pkl
 *.model
+# Risultati del launcher interattivo
+risultati_addestramento/
