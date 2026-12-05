@@ -1,0 +1,280 @@
+{
+  "baselines": {
+    "B0": "persistence",
+    "B1": "persistence_empirical_fit",
+    "B2": "ridge_history_point",
+    "B3": "ridge_history_oof_quantile_bank_then_reserved_cal_bank",
+    "B4": "ridge_weather_future_diagnostic",
+    "oof_fit_only_spatial_folds": 3,
+    "ridge_alpha_per_training_row": 0.001
+  },
+  "budget": {
+    "general_epochs_max": 256,
+    "general_runs_max": 17,
+    "general_steps_max": {
+      "128": 163072,
+      "256": 81664
+    },
+    "optional_ft_runs_max": 18,
+    "optional_ft_steps_max": {
+      "128": 8937,
+      "256": 4482
+    }
+  },
+  "calibration": {
+    "after_model_freeze": true,
+    "conditional_lead": false,
+    "fit_only_baseline_bank_before_freeze": true,
+    "median_unchanged_neural": true,
+    "nominal": 0.8,
+    "parent_immutable": true,
+    "pool_s_t": true,
+    "raw_interval_scale": "empirical_order_statistic_per_index",
+    "ridge_reserved_residual_bank_after_freeze": true
+  },
+  "common": {
+    "augmentation": false,
+    "batch_fallback_all_runs": 128,
+    "batch_preferred": 256,
+    "debug_pilot_subset_seed": 2026,
+    "deployment_seed": 42,
+    "device_preference": "mps",
+    "drop_last": false,
+    "dropout": 0.1,
+    "dtype": "float32",
+    "gradient_clip_norm": 1.0,
+    "lr": 0.001,
+    "mps_fallback": false,
+    "optimizer": "AdamW",
+    "scaler": "fit_only",
+    "scaler_fit_id_sha256": "a42b45ceea9f9b8f584f59926e42d0cdd6e50f8c3eb67b2d22d99c99b636c320",
+    "seeds": [
+      42,
+      43,
+      44
+    ],
+    "train_windows": 81476,
+    "val_batch": 128,
+    "weight_decay": 0.0001,
+    "workers": 0
+  },
+  "manifest_file": "split_manifest.json",
+  "manifest_sha256": "335468d026872812d60d5e30150b0d6f5215d0f892afb30cbc9630bca1fc66f5",
+  "official_evaluation": {
+    "area_bootstrap_replicates": 2000,
+    "bootstrap_seed": 2026,
+    "default_finetune_endpoints": false,
+    "hidden_mode": "predict",
+    "lead_bins": [
+      "1-5",
+      "6-10",
+      "11-15",
+      "16-20",
+      "21-25",
+      "26-30",
+      "31+"
+    ],
+    "neural_endpoints": [
+      "uncalibrated",
+      "calibrated"
+    ],
+    "no_fit": true,
+    "no_tuning": true,
+    "requires_freeze": true,
+    "splits": [
+      "val_id",
+      "ood_s",
+      "ood_t"
+    ]
+  },
+  "open_questions": [
+    "MASE definition",
+    "CRPS definition",
+    "dataset snapshot count mismatch",
+    "hidden export format",
+    "group approval and measured hardware budget"
+  ],
+  "reference_models": {
+    "C": {
+      "channels": 64,
+      "hidden": 128,
+      "kernel": 5,
+      "name": "cnn_grud"
+    },
+    "G": {
+      "future_input": 35,
+      "hidden": 64,
+      "history_input": 30,
+      "name": "gru_compact"
+    },
+    "T": {
+      "heads": 1,
+      "hidden": 64,
+      "name": "tft"
+    }
+  },
+  "schema": "greenearthnet.experimental_design.v1",
+  "selection": {
+    "checkpoint_metric": "mean(split_normalized_pinball_s,split_normalized_pinball_t)",
+    "max_relative_ablation_split_wis_degradation": 0.02,
+    "min_relative_ablation_gain": 0.01,
+    "ranking_before_calibration": true,
+    "ranking_metric": "mean(split_raw_wis_s,split_raw_wis_t)",
+    "relative_tie_band": 0.01,
+    "replicate_seed_mean": true,
+    "tie_guard_max_relative_split_wis_degradation": 0.02,
+    "tie_order": [
+      "fewer_trainable_parameters",
+      "comparable_training_seconds",
+      "lexicographic_id"
+    ],
+    "within_split": "pooled_valid_targets"
+  },
+  "stages": [
+    {
+      "debug": true,
+      "epochs": 1,
+      "fit_limit": 2048,
+      "id": "M0",
+      "model_ids": [
+        "C",
+        "T",
+        "G"
+      ],
+      "ranking_allowed": false,
+      "selection_limit_each": 512
+    },
+    {
+      "early_stopping": false,
+      "epochs": 8,
+      "id": "M1",
+      "lr_schedule": "constant",
+      "max_runs": 3,
+      "models": [
+        "C",
+        "T",
+        "G"
+      ],
+      "seeds": [
+        42
+      ]
+    },
+    {
+      "early_stopping": false,
+      "epochs": 8,
+      "id": "M2",
+      "lr_schedule": "constant",
+      "max_runs": 4,
+      "seeds": [
+        42
+      ],
+      "variants": [
+        {
+          "flags": {
+            "hidden_decay": false,
+            "input_decay": false
+          },
+          "id": "A1",
+          "parent": "C"
+        },
+        {
+          "flags": {
+            "attention": false
+          },
+          "id": "A2",
+          "parent": "T"
+        },
+        {
+          "flags": {
+            "calendar": false
+          },
+          "id": "A3",
+          "parent": "best_M1_reference"
+        },
+        {
+          "flags": {
+            "future_weather_values_masks_aggregates": false
+          },
+          "id": "A4",
+          "parent": "best_M1_reference"
+        }
+      ]
+    },
+    {
+      "configs": [
+        "reference",
+        "lr_0.0005",
+        "reduced_capacity"
+      ],
+      "early_stopping_patience": 5,
+      "epochs": 20,
+      "families_max": 2,
+      "id": "M3",
+      "max_runs": 6,
+      "reduced_capacity": {
+        "C": {
+          "channels": 48,
+          "hidden": 96
+        },
+        "G": {
+          "hidden": 32
+        },
+        "T": {
+          "hidden": 48
+        }
+      },
+      "scheduler": {
+        "factor": 0.5,
+        "patience": 2,
+        "type": "ReduceLROnPlateau"
+      },
+      "seeds": [
+        42
+      ]
+    },
+    {
+      "configs": "best_M3_per_family",
+      "early_stopping_patience": 5,
+      "epochs": 20,
+      "id": "M4",
+      "max_runs": 4,
+      "scheduler": "same_as_M3",
+      "seeds": [
+        43,
+        44
+      ]
+    },
+    {
+      "budget_match": "equal_additional_optimizer_updates",
+      "climates": [
+        "Csa",
+        "Dfb"
+      ],
+      "confirmation_seeds": [
+        43,
+        44
+      ],
+      "default_official_routing": false,
+      "epochs": 3,
+      "freeze_encoder": false,
+      "id": "M5",
+      "lr": 0.0001,
+      "max_runs": 18,
+      "min_fit_areas": 3,
+      "min_fit_csv_groups": 100,
+      "min_fit_windows": 500,
+      "optional": true,
+      "pilot_seed": 42,
+      "reference": "general",
+      "required_selection_presence_both_splits": true,
+      "requires_finalist_family": "C",
+      "trained_variants": [
+        "fine_tuned",
+        "general_matched",
+        "from_scratch"
+      ],
+      "weight_decay": 0.0001
+    }
+  ],
+  "status": "proposal_pending_group_review_and_implementation"
+}

@@ -1,0 +1,388 @@
+"""Freeze -> calibrazione riservata -> evaluation ufficiale. Nessun training.
+
+La vecchia CLI Modelli.main resta bloccata sugli split ufficiali. Qui l'accesso
+avviene solo dopo verifica dei due manifest e consenso esplicito alla fase V.
+"""
+from __future__ import annotations
+
+import argparse
+import os
+from pathlib import Path
+import time
+
+if __name__ == "__main__":
+    os.environ["PYTORCH_ENABLE_MPS_FALLBACK"] = "0"
+
+import numpy as np
+import pandas as pd
+import torch
+
+from Modelli import final_protocol as f
+from Modelli.pipeline import require, read_json, write_json, sha256, output_path
+from Modelli.experiment_manifest import MANIFEST_PATH, MANIFEST_SHA256, load_manifest, verify_metadata_snapshot
+from src.config import DATA_DIR, TARGET_NAMES, QUANTILES, CLIMATE_TO_IDX
+from src.Eval.advanced_metrics import summarize, paired_area_bootstrap
+from src.Eval.ridge import H, window_features, predict_quantiles, predict_point
+
+
+def start_dir(path, protected=()):
+    out=output_path(path,DATA_DIR)
+    for p in protected:
+        p=Path(p).resolve()
+        require(not (out.is_relative_to(p) or p.is_relative_to(out)), 'Output sovrapposto a una sorgente congelata.')
+    out.mkdir(parents=True,exist_ok=False)
+    return out
+
+
+def population(dataset, allowed):
+    """Stesso calcolo raw di P.5.4, anche per la fase V autorizzata."""
+    from src.Eval.contracts import dataset_indices, dataset_provenance
+    root,idx=dataset_indices(dataset)
+    require(root.split in allowed, 'Split non autorizzato nel contesto corrente.')
+    ys, masks, last, days, areas, climates, names = [], [], [], [], [], [], []
+    for i in idx:
+        w=root._windows[i]; require(w.has_target,'Evaluation senza etichette.')
+        mask=~w.target_mask; masks.append(mask); ys.append(np.where(mask,w.target,0).astype(np.float32))
+        vi=w.history[:,18:21]; obs=~w.history_mask[:,18:21]&np.isfinite(vi)
+        last.append([vi[obs[:,j],j][-1] if obs[:,j].any() else np.nan for j in range(3)])
+        lead=(w.target_dates-w.history_dates[-1]).astype('timedelta64[D]').astype(np.int64)
+        require(np.array_equal(lead,w.positions+1),'Timeline target non coerente.')
+        days.append(lead);areas.append(str(root.area[i]));climates.append(str(root.climate[i]));names.append(root.sample_ids[i])
+    return dict(ids=np.asarray(names),y=np.asarray(ys),valid=np.asarray(masks),last=np.asarray(last,dtype=np.float32),
+                days=np.asarray(days),area=np.asarray(areas),climate=np.asarray(climates),
+                climate_idx=np.asarray([CLIMATE_TO_IDX.get(c,0) for c in climates]),provenance=dataset_provenance(dataset))
+
+
+def ridge_inputs(dataset):
+    """Nessuna etichetta entra nel forward Ridge, anche nel custom hidden."""
+    from src.Eval.contracts import dataset_indices
+    root,idx=dataset_indices(dataset)
+    xs,last=[],[]
+    for i in idx:
+        w=root._windows[i]
+        a,b=window_features(w.history,w.future,w.history_mask,w.future_mask,w.positions)
+        xs.append(a);last.append(b)
+    return np.asarray(xs),np.asarray(last)
+
+
+def freeze(approval, out):
+    """Verifica tutti gli artefatti di selezione e congela i due seed42."""
+    from Modelli.pipeline import prepare_scaler
+    from scripts.run_advanced_evaluation import load_populations, verify_record
+    from scripts.verify_ridge import verify as verify_ridge
+    from src.Eval.baselines import ProbabilisticPersistenceBaseline
+    current=f.protocol_identity(); a,c,cpath=f.read_approval(approval,current)
+    approval=f.external_file(approval)
+    manifest=load_manifest();verify_metadata_snapshot(manifest)
+    # P.5.7 produce un summary solo dopo la verifica della campagna intera.
+    # Il suo verificatore deve confermare il risultato prima di autorizzare il freeze.
+    try:
+        from run_campaign import verify_completed_campaign
+    except ImportError as exc:
+        raise ValueError('P.5.7: verificatore della campagna non ancora disponibile; freeze bloccato.') from exc
+    require(verify_completed_campaign(cpath)==c,'Verificatore campagna non conferma il summary.')
+    scaler_path=f.external_file(c['scaler_path'])
+    scaler,_=prepare_scaler(scaler_path); stats,pops=load_populations(scaler_path,0)
+    require(stats==scaler.to_dict(),'Scaler non appaiato.')
+    pins=f.pin_external([approval,cpath,scaler_path,f.PLAN,MANIFEST_PATH]);pins.update(c['inputs'])
+    copies={'approval.json':approval,'campaign_summary.json':cpath,'scaler.json':scaler_path,
+            'split_manifest.json':MANIFEST_PATH,'experiment_plan.json':f.PLAN}
+    finalists={}
+    for model,runs in sorted(c['finalists'].items()):
+        recipe=None; finalists[model]={}
+        for seed in f.SEEDS:
+            folder=Path(runs[seed]).resolve()
+            ck,r,ev=f.verify_finalist_run(folder,manifest,current,stats,pops,model,seed,c['batch'],c['device'])
+            require(recipe is None or recipe==r,'Repliche con iperparametri differenti.')
+            recipe=r;pins.update(ev)
+            finalists[model][seed]=dict(checkpoint_sha256=ev[str(folder/'best.pt')],recipe=r,run=str(folder))
+            if seed=='42': copies[model+'.pt']=folder/'best.pt'
+    ridge=Path(c['ridge_run']).resolve();rs,rc,_=verify_ridge(ridge)
+    require(rs['scope']=='internal_only' and rs['debug'] is False and rc['debug'] is False and rc['limit']==0 and
+            rc['fit']==f.expected_provenance(manifest,'fit') and rc['scaler']==stats and
+            rc['code_sha256']==current['code_sha256'] and rc['runner_sha256']==sha256(f.PROJECT_ROOT/'scripts/run_ridge.py'),
+            'Ridge non conforme al fit definitivo.')
+    ridge_path=ridge/'ridge.json'; pins.update(f.pin_external(ridge/p for p in ('ridge.json','session.json','scaler.json','split_manifest.json','comparison.csv','comparison_macro.csv')))
+    for split,pop in pops.items():
+        for name in ('ridge_history_point','ridge_history_oof','ridge_weather_future_point'):
+            _,_,ev=verify_record(ridge,name,split,pop,stats,current['code_sha256'],sha256(ridge_path),rc['fit'],ridge=True);pins.update(ev)
+    copies['ridge.json']=ridge_path
+    # B1 e' stimata sul fit del primo seed42 finalista; deve essere gia' esportata.
+    first=sorted(finalists)[0]; pp=Path(c['finalists'][first]['42']).resolve()/'persistence_prob.json'
+    pm=ProbabilisticPersistenceBaseline.load(pp)
+    require(pm.fit_provenance==rc['fit'] and pm.n_fit_samples==rc['fit']['n_windows'] and pm.is_fitted,
+            'Persistenza probabilistica diversa dal fit.')
+    require(np.array_equal(pm.fallback_values.detach().cpu().numpy(),np.asarray(stats['target_mean'],dtype=np.float32)), 'Fallback baseline non conforme.')
+    pins.update(f.pin_external([pp]));copies['persistence_prob.json']=pp
+    f.check_external(pins)
+    out=start_dir(out,[Path(p).parent for p in pins if Path(p).parent != f.PROJECT_ROOT and not Path(p).is_relative_to(f.PROJECT_ROOT/'configs')])
+    for name,p in copies.items():f.copy_verified(p,out/name,pins[str(Path(p).resolve())])
+    f.check_external(pins)
+    s=dict(schema=f.SELECTION_SCHEMA,scope='internal_only',debug=False,identity=current,
+           manifest_sha256=MANIFEST_SHA256,finalists=finalists,device=c['device'],batch=c['batch'],val_batch=c['val_batch'],
+           designated_endpoint=a['designated_endpoint'],endpoints=f.expected_endpoints(list(finalists)),
+           conventions=a['conventions'],source_evidence=pins,artifacts=f.pin_local(out,copies))
+    write_json(out/'selection.json',s)
+    digest=sha256(out/'selection.json'); (out/'selection.sha256').write_text(digest+'\n',encoding='utf-8')
+    print('FREEZE SELEZIONE:',out/'selection.json',digest,flush=True)
+    return out/'selection.json',digest
+
+
+def evaluate_neural(model,dataset,scaler,device,batch,pop):
+    from src.Eval import evaluate_model
+    from src.Eval.contracts import make_loader
+    r=evaluate_model(model,make_loader(dataset,batch),scaler=scaler,device=device,return_predictions=True)
+    b=r['predictions']
+    require(np.array_equal(b['sample_ids'],pop['ids']) and np.array_equal(b['y_true'],pop['y'],equal_nan=True)
+            and np.array_equal(b['target_valid'],pop['valid']) and np.array_equal(b['last_clear_target_raw'],pop['last'],equal_nan=True)
+            and np.array_equal(b['climate_idx'],pop['climate_idx']), 'Predizioni non appaiate alla popolazione.')
+    return b['y_pred']
+
+
+def internal_datasets(scaler, manifest):
+    from src.Prep.dataset import GreenEarthNetDataset
+    from Modelli.experiment_manifest import split_fixed_validation
+    out={}
+    for s in ('s','t'):
+        ds=GreenEarthNetDataset('train_val_'+s,scaler=scaler,climate_dropout_prob=0,weather_dropout_prob=0)
+        sel,cal=split_fixed_validation(ds,manifest)
+        for role,sub in (('selection_',sel),('calibration_',cal)):
+            out[role+s]=sub
+    return out
+
+
+def metric_rows(pop,pred,name,role,kind='probabilistic'):
+    rows,areas=summarize(pop['y'],pred,pop['valid'],pop['last'],pop['area'],pop['climate'],pop['days'],kind)
+    common=dict(model=name,split=role,kind=kind,debug=False)
+    return [dict(common,**r) for r in rows],[dict(common,**r) for r in areas]
+
+
+def calibrate(selection, digest, out):
+    """Dopo il freeze: pool calibration_s+t; nessuna selezione da questi risultati."""
+    from src.Prep.scaler import ArcsinhScaler
+    from Modelli.training import load_checkpoint
+    from Modelli.calibration import fit_interval_scale, scale_intervals, SCHEME, NOMINAL
+    from Modelli.main import select_device
+    sp,s=f.read_selection(selection,digest); manifest=load_manifest();verify_metadata_snapshot(manifest)
+    device=select_device(s['device']); scaler=ArcsinhScaler.from_json(sp.parent/'scaler.json')
+    require(scaler.source=='fit_only' and scaler.provenance['fit_id_sha256']==manifest['scaler_fit_id_sha256'],'Scaler diverso.')
+    # Un solo tentativo autorizzato per selection; un fallimento resta documentato.
+    require(not (sp.parent/'calibration_started.json').exists(),'Tentativo di calibration gia registrato: non ripetere senza revisione tecnica.')
+    out=start_dir(out,[sp.parent]);state=dict(schema='greenearthnet.calibration_session.v1',status='running',selection_sha256=digest)
+    with (sp.parent/'calibration_started.json').open('x',encoding='utf-8') as lock:
+        import json
+        json.dump({'selection_sha256':digest,'calibration_dir':str(out)},lock,indent=2)
+    write_json(out/'session.json',state)
+    try:
+        datasets=internal_datasets(scaler,manifest)
+        pops={r:population(ds,('train_val_s','train_val_t')) for r,ds in datasets.items()}
+        for role,p in pops.items():
+            exp=f.expected_provenance(manifest,role);exp.pop('areas',None)
+            require(p['provenance']==exp,'Popolazione non conforme al freeze.')
+        calroles=('calibration_s','calibration_t')
+        join=lambda key:np.concatenate([pops[r][key] for r in calroles])
+        y,valid,last=join('y'),join('valid'),join('last')
+        require(len(set(join('ids')))==len(y),'Calibration non disgiunte.')
+        rows=[]; exported={}
+        for r,p in pops.items():
+            for k in ('ids','y','valid','last','area','climate','days'):exported[r+'__'+k]=p[k]
+        for model in sorted(s['finalists']):
+            parent=sp.parent/(model+'.pt');m,ms,ck=load_checkpoint(parent,device)
+            require(ms.to_dict()==scaler.to_dict(),'Scaler checkpoint diverso.')
+            f.validate_full_checkpoint(ck,manifest,s['identity'],scaler.to_dict(),model,42,s['batch'],s['device'])
+            raw={r:evaluate_neural(m,ds,scaler,device,s['val_batch'],pops[r]) for r,ds in datasets.items()}
+            pred=np.concatenate([raw[r] for r in calroles]); factors,counts=fit_interval_scale(dict(y_pred=pred,y_true=y,target_valid=valid))
+            record=dict(scheme=SCHEME,scale='raw',nominal=NOMINAL,target_names=list(TARGET_NAMES),quantiles=list(QUANTILES),
+                        factors=factors,n_valid=counts,fit=ck['provenance']['calibration_reserved'],
+                        parent_sha256=sha256(parent),selection_freeze_sha256=digest,
+                        assessment_note='Calibration in-sample; selection diagnostica gia usata. Nessun nuovo ranking.')
+            derived=dict(ck,calibration=record);target=out/(model+'_calibrated.pt')
+            f.validate_calibration_record(derived,ck,sha256(parent),digest);torch.save(derived,target)
+            calibrated,_,_=load_checkpoint(target,device)
+            for role,ds in datasets.items():
+                p=pops[role]; adj=evaluate_neural(calibrated,ds,scaler,device,s['val_batch'],p)
+                require(np.array_equal(raw[role][...,1],adj[...,1]),'Mediana neurale cambiata.')
+                expected=scale_intervals(torch.as_tensor(raw[role],device=device),factors).cpu().numpy()
+                require(np.array_equal(adj,expected),'Reload del calibratore non identico.')
+                for name,forecast in ((model,raw[role]),(model+'_calibrated',adj)):
+                    exported[role+'__'+name]=forecast; rr,_=metric_rows(p,forecast,name,role);rows.extend(rr)
+            del m,calibrated
+        ridge=read_json(sp.parent/'ridge.json'); xx={r:ridge_inputs(ds) for r,ds in datasets.items()}
+        for r,(x,l) in xx.items():require(np.array_equal(l,pops[r]['last'],equal_nan=True),'Anchor Ridge non appaiata.')
+        points={r:predict_point(ridge['history'],x[...,:len(H)],l) for r,(x,l) in xx.items()}
+        bank=f.ridge_calibration_bank(dict(y=y,valid=valid,last=last),np.concatenate([points[r] for r in calroles]),
+                    fit={r.replace('calibration_','train_val_'):f.expected_provenance(manifest,r) for r in calroles},
+                    parent_digest=sha256(sp.parent/'ridge.json'),selection_digest=digest)
+        write_json(out/'ridge_calibration.json',bank)
+        for role,(x,l) in xx.items():
+            for name,b in (('ridge_history_point',None),('ridge_history_oof',ridge['oof']),('ridge_history_calibrated',bank)):
+                pred=predict_quantiles(ridge['history'],x[...,:len(H)],l,b)
+                exported[role+'__'+name]=pred;rr,_=metric_rows(pops[role],pred,name,role,'point_only' if b is None else 'probabilistic');rows.extend(rr)
+        pd.DataFrame(rows).to_csv(out/'calibration_metrics.csv',index=False)
+        np.savez_compressed(out/'calibration_predictions.npz',**exported)
+        # Verifica immutabilita dei parent PRIMA di autorizzare V.
+        f.read_selection(sp,digest)
+        files=['ridge_calibration.json','calibration_metrics.csv','calibration_predictions.npz',*[m+'_calibrated.pt' for m in s['finalists']]]
+        final=dict(schema=f.FINAL_SCHEMA,scope='official_frozen',debug=False,identity=s['identity'],manifest_sha256=MANIFEST_SHA256,
+                   selection_path=str(sp),selection_sha256=digest,endpoints=s['endpoints'],designated_endpoint=s['designated_endpoint'],
+                   splits=list(f.OFFICIAL),device=s['device'],val_batch=s['val_batch'],artifacts=f.pin_local(out,files))
+        write_json(out/'final.json',final); fd=sha256(out/'final.json')
+        f.read_final(out/'final.json',fd,require_complete=False)
+        (out/'final.sha256').write_text(fd+'\n',encoding='utf-8');state.update(status='completed',final_sha256=fd)
+    except BaseException as exc:
+        state.update(status='failed',error=f'{type(exc).__name__}: {exc}');raise
+    finally:write_json(out/'session.json',state)
+    print('FREEZE FINALE:',out/'final.json',fd,flush=True)
+    return out/'final.json',fd
+
+
+def load_endpoints(fp,final,sp,selection):
+    from Modelli.main import select_device
+    from Modelli.training import load_checkpoint
+    from src.Prep.scaler import ArcsinhScaler
+    from src.Eval.baselines import DeterministicPersistenceBaseline, ProbabilisticPersistenceBaseline
+    scaler=ArcsinhScaler.from_json(sp.parent/'scaler.json');device=select_device(final['device'])
+    neural={}
+    for m in selection['finalists']:
+        for name,path in ((m,sp.parent/(m+'.pt')),(m+'_calibrated',fp.parent/(m+'_calibrated.pt'))):
+            model,sc,ck=load_checkpoint(path,device)
+            require(sc.to_dict()==scaler.to_dict(),'Scaler endpoint diverso.')
+            neural[name]=model
+    neural['persistence']=DeterministicPersistenceBaseline(fallback_values=scaler.target_mean.tolist())
+    neural['persistence_prob']=ProbabilisticPersistenceBaseline.load(sp.parent/'persistence_prob.json')
+    ridge=read_json(sp.parent/'ridge.json'); bank=read_json(fp.parent/'ridge_calibration.json')
+    return scaler,device,neural,ridge,bank
+
+
+def final_predictions(dataset,pop,scaler,device,neural,ridge,bank,batch,endpoints):
+    x,l=ridge_inputs(dataset);require(np.array_equal(l,pop['last'],equal_nan=True),'Anchor non appaiata.')
+    recipes={'ridge_history_point':(ridge['history'],x[...,:len(H)],None),
+             'ridge_history_oof':(ridge['history'],x[...,:len(H)],ridge['oof']),
+             'ridge_history_calibrated':(ridge['history'],x[...,:len(H)],bank),
+             'ridge_weather_future_point':(ridge['weather'],x,None)}
+    return {name:(evaluate_neural(neural[name],dataset,scaler,device,batch,pop) if name in neural
+                  else predict_quantiles(recipes[name][0],recipes[name][1],l,recipes[name][2])) for name in endpoints}
+
+
+def official_dir(root, digest, retry_reason):
+    """Un'unica campagna completa; retry documentato solo dopo fallimento tecnico."""
+    root=Path(root); attempts=sorted(root.glob('official_attempt_*'))
+    if attempts:
+        require(bool(retry_reason and retry_reason.strip()),'Tentativo gia presente: retry tecnico esplicito richiesto.')
+        for i,p in enumerate(attempts,1):
+            require(p.name==f'official_attempt_{i:03d}','Registro tentativi non consecutivo.')
+            r=read_json(p/'session.json')
+            require(r.get('status')=='failed' and r.get('final_sha256')==digest,'Campagna completata, in corso o freeze diverso: retry bloccato.')
+    else:require(not retry_reason,'Nessun tentativo precedente da ripetere.')
+    out=root/f'official_attempt_{len(attempts)+1:03d}'
+    out.mkdir(exist_ok=False)
+    return out
+
+
+def evaluate_official(final_path,digest,*,execute=False,retry_reason=None):
+    require(execute is True,'Accesso ufficiale richiede --execute-official dopo freeze.')
+    fp,final,sp,s=f.read_final(final_path,digest)
+    # Tutti i gate precedono l'istanziazione dei Dataset ufficiali.
+    verify_metadata_snapshot(load_manifest())
+    scaler,device,models,ridge,bank=load_endpoints(fp,final,sp,s)
+    out=official_dir(fp.parent,digest,retry_reason)
+    state=dict(schema='greenearthnet.official_evaluation.v1',status='running',final_sha256=digest,
+               endpoints=final['endpoints'],designated_endpoint=final['designated_endpoint'],retry_reason=retry_reason)
+    write_json(out/'session.json',state);t0=time.perf_counter()
+    try:
+        from src.Prep.dataset import GreenEarthNetDataset
+        rows,areas,boots=[],[],[];counts={}
+        for split in final['splits']:
+            ds=GreenEarthNetDataset(split,scaler=scaler,climate_dropout_prob=0,weather_dropout_prob=0)
+            require(len(ds)==f.OFFICIAL_COUNTS[split],'Snapshot ufficiale con conteggio diverso: interrompere.')
+            pop=population(ds,f.OFFICIAL);counts[split]=pop['provenance']
+            preds=final_predictions(ds,pop,scaler,device,models,ridge,bank,final['val_batch'],final['endpoints'])
+            stats={}
+            for name,pred in preds.items():
+                kind='point_only' if name in f.POINT_ONLY else 'probabilistic'
+                rr,aa=metric_rows(pop,pred,name,split,kind);rows.extend(rr);areas.extend(aa);stats[name]=aa
+                np.savez_compressed(out/f'{name}_{split}_predictions.npz',sample_ids=pop['ids'],y_true=pop['y'],target_valid=pop['valid'],
+                       last_clear_raw=pop['last'],area=pop['area'],climate_idx=pop['climate_idx'],lead_days=pop['days'],y_pred=pred)
+            for name in final['endpoints']:
+                for ref,metric in [('persistence','mae'),('persistence_prob','wis'),('ridge_history_oof','wis')]:
+                    if name==ref or (metric=='wis' and name in f.POINT_ONLY):continue
+                    b=paired_area_bootstrap(stats[ref],stats[name],metric)
+                    boots.append(dict(split=split,reference=ref,model=name,**b))
+            del ds,pop,preds
+        table=pd.DataFrame(rows);table.to_csv(out/'metrics.csv',index=False)
+        table[table.level=='overall'].to_csv(out/'comparison.csv',index=False)
+        pd.DataFrame(areas).to_csv(out/'area_stats.csv',index=False)
+        pd.DataFrame(boots).to_csv(out/'paired_area_bootstrap.csv',index=False)
+        f.read_final(fp,digest)
+        state.update(status='completed',data=counts,elapsed_sec=time.perf_counter()-t0,
+                     artifacts=f.pin_local(out,[p.name for p in out.iterdir() if p.name!='session.json']))
+    except BaseException as exc:
+        state.update(status='failed',error=f'{type(exc).__name__}: {exc}');raise
+    finally:write_json(out/'session.json',state)
+    print('V completata: endpoint e split congelati; nessun fit o ranking retroattivo.',flush=True)
+    return out
+
+
+def predict_hidden(final_path,digest,data_dir,out,*,execute=False):
+    require(execute is True,'Predict hidden richiede consenso esplicito dopo freeze.')
+    fp,final,sp,s=f.read_final(final_path,digest)
+    root=Path(data_dir).expanduser().resolve(); official=Path(DATA_DIR).resolve()
+    require(root.exists() and not (root.is_relative_to(official) or official.is_relative_to(root)), 'Hidden custom sovrapposto a DATA.')
+    dest=output_path(out,DATA_DIR,root)
+    require(not any(dest.is_relative_to(p.parent) or p.parent.is_relative_to(dest) for p in (fp,sp)),
+            'Output hidden sovrapposto a un freeze.')
+    from src.Prep.dataset import GreenEarthNetDataset
+    from src.Eval.contracts import dataset_indices,make_loader
+    from src.Eval import evaluate_model
+    scaler,device,models,ridge,bank=load_endpoints(fp,final,sp,s)
+    ds=GreenEarthNetDataset('custom',data_dir=root,scaler=scaler,climate_dropout_prob=0,weather_dropout_prob=0)
+    base,idx=dataset_indices(ds);name=final['designated_endpoint'];ids=np.asarray([base.sample_ids[i] for i in idx])
+    # Non accedere a y_true/target_valid ne' calcolare metriche.
+    if name in models:
+        b=evaluate_model(models[name],make_loader(ds,final['val_batch']),scaler=scaler,device=device,inference_only=True)['predictions']
+        require(np.array_equal(ids,b['sample_ids']),'ID hidden non coerenti.');pred=b['y_pred']
+    else:
+        require(name=='ridge_history_calibrated','Endpoint hidden non previsto.')
+        x,l=ridge_inputs(ds);pred=predict_quantiles(ridge['history'],x[...,:len(H)],l,bank)
+    require(np.isfinite(pred).all() and (np.diff(pred,axis=-1)>=0).all() and pred.shape==(len(ids),3,3,3),'Output hidden non valido.')
+    dest.mkdir(parents=True,exist_ok=False);np.savez_compressed(dest/'predictions.npz',sample_ids=ids,y_pred=pred)
+    write_json(dest/'session.json',dict(schema='greenearthnet.hidden_predict.v1',status='completed',final_sha256=digest,
+               endpoint=name,n_windows=len(ids),artifact_sha256=sha256(dest/'predictions.npz'),format='internal_raw_quantiles_with_sample_ids'))
+    print('Hidden predict completato; formato consegna docente da confermare.')
+
+
+def parse_args(argv=None):
+    p=argparse.ArgumentParser(description=__doc__,allow_abbrev=False);sub=p.add_subparsers(dest='mode',required=True)
+    d=sub.add_parser('check-debug',allow_abbrev=False);d.add_argument('--ckpt',type=Path,required=True)
+    a=sub.add_parser('freeze',allow_abbrev=False);a.add_argument('--approval',type=Path,required=True);a.add_argument('--run-dir',type=Path,required=True)
+    for mode in ('check-selection','calibrate','check-final','evaluate','predict-hidden'):
+        a=sub.add_parser(mode,allow_abbrev=False);a.add_argument('--manifest',type=Path,required=True);a.add_argument('--sha256',required=True)
+        if mode in ('calibrate','predict-hidden'):a.add_argument('--run-dir',type=Path,required=True)
+        if mode=='evaluate':a.add_argument('--execute-official',action='store_true');a.add_argument('--retry-reason')
+        if mode=='predict-hidden':a.add_argument('--execute-hidden',action='store_true');a.add_argument('--data-dir',type=Path,required=True)
+    return p.parse_args(argv)
+
+
+def main(argv=None):
+    os.environ['PYTORCH_ENABLE_MPS_FALLBACK']='0'
+    a=parse_args(argv)
+    if a.mode=='check-debug':
+        from types import SimpleNamespace
+        from Modelli.experiment_manifest import guard_stage,guard_calibration_stage
+        ck=f.load_fixed_checkpoint(a.ckpt)
+        require(ck['debug'] is True and ck['args']['limit']>0,'Serve un checkpoint debug P.5.5.')
+        for name,call in (('freeze',lambda:f.validate_full_checkpoint(ck,load_manifest(),f.protocol_identity(clean=False),ck['scaler'],ck['name'],42,256,'mps')),
+                          ('calibration legacy',lambda:guard_calibration_stage(ck)),
+                          ('evaluation legacy',lambda:guard_stage(SimpleNamespace(official_final=True,split='val_id')))):
+            try:call()
+            except ValueError as exc:print(f'OK: {name} bloccato ({exc}).')
+            else:raise RuntimeError(f'Gate {name} non attivo.')
+        print('VALIDAZIONE P.5.6: checkpoint debug rifiutato, nessun accesso a calibration/test.')
+    elif a.mode=='freeze':freeze(a.approval,a.run_dir)
+    elif a.mode=='check-selection':f.read_selection(a.manifest,a.sha256);print('Freeze selezione verificato; nessun accesso ufficiale.')
+    elif a.mode=='calibrate':calibrate(a.manifest,a.sha256,a.run_dir)
+    elif a.mode=='check-final':f.read_final(a.manifest,a.sha256);print('Freeze finale verificato; nessun accesso ufficiale.')
+    elif a.mode=='evaluate':evaluate_official(a.manifest,a.sha256,execute=a.execute_official,retry_reason=a.retry_reason)
+    else:predict_hidden(a.manifest,a.sha256,a.data_dir,a.run_dir,execute=a.execute_hidden)
+
+if __name__=='__main__':main()
