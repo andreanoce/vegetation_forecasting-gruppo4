@@ -31,6 +31,7 @@ Sorgenti: [`src/Eval/baselines.py`](../src/Eval/baselines.py), [`src/Eval/ridge.
 | CNN-GRU-D | Giornaliera | CNN causali, GRU con decadimento, GRU decoder | 182.898 |
 | TFT | Giornaliera | Selezione delle variabili, LSTM, attention causale | 366.996 |
 | GRU Compact | Per acquisizione | GRU encoder e decoder | 39.660 |
+| TCN-Delay | Giornaliera | Convoluzioni causali con ritardi apprendibili (DCLS) | 59.202 |
 
 I conteggi sono stati verificati con le configurazioni base. Tutte le reti restituiscono i quantili delle tre variabili per i tre orizzonti. Le teste predicono un delta rispetto all'ultimo valore vegetativo nella scala target, con due semilarghezze ottenute mediante softplus, così che i quantili siano ordinati per costruzione. La loss comune è la pinball loss sui target validi e sui tre quantili. L'inversa della normalizzazione è applicata dall'evaluator, non due volte.
 
@@ -54,6 +55,16 @@ Il modello riduce sensibilmente il numero di parametri e la lunghezza delle sequ
 
 Codice: [`Modelli/gru_compact.py`](../Modelli/gru_compact.py).
 
+### TCN-Delay (ritardi apprendibili)
+
+La risposta della vegetazione al meteo è ritardata (la pioggia agisce sugli indici dopo giorni o settimane). In una TCN classica le posizioni dei tap sono fisse; qui ogni filtro ha 5 tap con posizione continua e apprendibile in [0, 30] giorni, resa differenziabile da un'interpolazione gaussiana sulla griglia giornaliera (Dilated Convolution with Learnable Spacings, Khalfaoui-Hassani et al., ICLR 2023). Le posizioni sono parametrizzate come frazione del ritardo massimo, così che si spostino a una velocità utile con lo stesso ottimizzatore degli altri modelli.
+
+History e future sono concatenate in un'unica timeline giornaliera (33 canali: 18 covariate, 8 flag meteo mancante, 3 VI storici, flag di acquisizione, giorni dall'ultima acquisizione, flag target, flag future). Nel future i VI sono zero. La convoluzione è causale: il giorno t vede solo i giorni ≤ t, e il padding del batch finisce in coda. Il primo strato è depthwise (2 filtri per variabile): i suoi ritardi sono leggibili per variabile. Seguono 3 blocchi residuali (LayerNorm, convoluzione a ritardi depthwise, MLP pointwise 64→128→64), con campo ricettivo massimo di 120 giorni. Le teste leggono i tre giorni target come negli altri modelli.
+
+`learned_delays()` esporta per ogni variabile il ritardo di picco del kernel e i tap; il main interattivo lo salva in `learned_delays.json`. Questi ritardi descrivono ciò che la rete usa, non una relazione causale, e non possono superare la lunghezza reale della history (mediana 11 giorni).
+
+Codice: [`Modelli/tcn_delay.py`](../Modelli/tcn_delay.py).
+
 ## 3. Ablation study
 
 Si rimuove una sola componente alla volta, mantenendo partizioni, scaler, seed, loss e budget di training comuni. Le prime due ablation riguardano le rispettive architetture; le altre due si applicano allo stesso migliore riferimento del confronto iniziale, non al vincitore di uno smoke test.
@@ -64,6 +75,7 @@ Si rimuove una sola componente alla volta, mantenendo partizioni, scaler, seed, 
 | `no_attention` | TFT | Rimozione del blocco attention e del gate relativo, con bypass della query LSTM; VSN, LSTM, feed-forward e teste invariati (341.908 parametri). |
 | `no_calendar` | Migliore riferimento | Giorno dell'anno e sei armoniche azzerati in tutte le viste, con relative maschere costanti. |
 | `no_future_weather` | Stesso riferimento | Otto valori meteo futuri, maschere e aggregati meteo compact azzerati. Il meteo storico rimane. |
+| `fixed_delays` | TCN-Delay | Posizioni dei tap congelate alla griglia uniforme iniziale (0, 7.5, 15, 22.5, 30 giorni); pesi invariati (57.912 addestrabili). Fuori dal piano M0-M4. |
 
 Il masking avviene dopo il preprocessing, su copie dei tensori interessati. Rimuovere il calendario non elimina ogni possibile indizio stagionale; rimuovere il meteo futuro mantiene nubi, calendario e posizioni dei target. Non vengono combinate più ablation nella stessa ricetta. `--ablation none` mantiene le architetture di riferimento. Le ricette sono registrate nel checkpoint e non possono essere cambiate al reload.
 

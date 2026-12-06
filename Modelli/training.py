@@ -25,6 +25,7 @@ MODELS = {
     "tft": "Modelli.tft",
     "gru_compact": "Modelli.gru_compact",
     "tsmixer": "Modelli.tsmixer",
+    "tcn_delay": "Modelli.tcn_delay",
 }
 CHECKPOINT_SCHEMA = "greenearthnet.integration.v1"
 

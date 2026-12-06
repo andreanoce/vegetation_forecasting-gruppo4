@@ -1,14 +1,15 @@
 """Ablation P.5.5: un solo intervento per ricetta, senza modificare il Dataset."""
 from __future__ import annotations
 
-ABLATIONS = ('none', 'no_decay', 'no_attention', 'no_calendar', 'no_future_weather')
-FAMILIES = ('cnn_grud', 'tft', 'gru_compact', 'tsmixer')
+ABLATIONS = ('none', 'no_decay', 'no_attention', 'no_calendar', 'no_future_weather', 'fixed_delays')
+FAMILIES = ('cnn_grud', 'tft', 'gru_compact', 'tsmixer', 'tcn_delay')
 
 
 def validate_ablation(family, value):
     if family not in FAMILIES or value not in ABLATIONS:
         raise ValueError(f'Famiglia o ablation sconosciuta: {family}/{value}')
-    if (value == 'no_decay' and family != 'cnn_grud') or (value == 'no_attention' and family != 'tft'):
+    if ((value == 'no_decay' and family != 'cnn_grud') or (value == 'no_attention' and family != 'tft')
+            or (value == 'fixed_delays' and family != 'tcn_delay')):
         raise ValueError(f'Ablation {value} incompatibile con {family}.')
     return value
 
@@ -57,4 +58,8 @@ def configure_model(model, family, hp):
         # dei blocchi condivisi a parita' di seed; non restano parametri inattivi.
         model.attention = None
         model.attn_gate = None
+    if value == 'fixed_delays':
+        # Posizioni dei tap congelate alla griglia uniforme iniziale: stessi parametri, ritardi fissi.
+        for delay in model.delay_parameters():
+            delay.requires_grad_(False)
     return model

@@ -64,6 +64,7 @@ DESCRIZIONI_MODELLI = {
     "tft": "Temporal Fusion Transformer (attention sulle sequenze)",
     "gru_compact": "GRU compatta sui soli passi clear-sky (il modello piu' leggero)",
     "tsmixer": "TSMixer (All-MLP Time & Feature Mixer causale sui passi compatti)",
+    "tcn_delay": "TCN causale con ritardi apprendibili (DCLS) sul giornaliero: impara dopo quanti giorni meteo -> indici",
 }
 
 
@@ -300,6 +301,10 @@ def configura_iperparametri(nome, dati, device, run_dir):
     args.batch = chiedi("  Batch size", args.batch, int, minimo=1)
     args.lr = chiedi("  Learning rate", args.lr, float, minimo=0)
     args.seed = chiedi("  Seed", args.seed, int, minimo=0)
+    if nome == "tcn_delay":
+        args.max_delay = chiedi("  Ritardo massimo per strato (giorni)", args.max_delay, int, minimo=1)
+        if not si_no("  Ritardi apprendibili? (No = ablation fixed_delays, griglia fissa)", True):
+            args.ablation = "fixed_delays"
     args.plots = si_no("  Generare anche i grafici?", True)
     return args
 
@@ -325,15 +330,30 @@ def addestra(nome, dati, device, sessione, baseline_reports, chiedi_hp=True):
                                   calibration_reserved=dati["reserved"])
     secondi = time.perf_counter() - t0
     info = checkpoint_info(run_dir / "best.pt", ck)
-    reports = [evaluate_and_save(model, loader, scaler, device, s, run_dir, name=nome,
+    etichetta = nome if args.ablation == "none" else f"{nome}_{args.ablation}"
+    reports = [evaluate_and_save(model, loader, scaler, device, s, run_dir, name=etichetta,
                                  plots=args.plots, checkpoint=info) for s, loader in va.items()]
     build_comparison_table(reports + baseline_reports, metrics=METRICHE, save_csv_path=run_dir / "comparison.csv")
     build_comparison_table(reports + baseline_reports, section="macro_overall", metrics=METRICHE,
                            save_csv_path=run_dir / "comparison_macro.csv")
+    if hasattr(model, "learned_delays"):
+        salva_ritardi(model, run_dir)
     print(f"\n  {nome}: best epoch {ck['epoch']}, training {secondi:.0f}s. File in {run_dir}")
-    return reports, dict(modello=nome, cartella=str(run_dir), best_epoch=ck["epoch"],
+    return reports, dict(modello=etichetta, cartella=str(run_dir), best_epoch=ck["epoch"],
                          secondi_training=round(secondi, 1), epoche=args.epochs, batch=args.batch,
                          lr=args.lr, seed=args.seed)
+
+
+def salva_ritardi(model, run_dir):
+    """TCN-Delay: ritardi appresi nel primo strato, per variabile (descrittivi, non causali)."""
+    ritardi = model.learned_delays()
+    (run_dir / "learned_delays.json").write_text(json.dumps(ritardi, indent=2), encoding="utf-8")
+    print("\n  Ritardi appresi (picco del kernel del primo strato, giorni):")
+    for var in FEATURE_NAMES[:8]:
+        r = ritardi[var]
+        print(f"    {var:18s} picco {r['peak_delay_days']:3d}  tap principali: "
+              + ", ".join(f"{d:.1f}" for d, _ in r["taps"][:3]))
+    print(f"  Dettaglio completo in {run_dir / 'learned_delays.json'}")
 
 
 def addestra_ridge(dati, sessione):

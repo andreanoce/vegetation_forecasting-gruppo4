@@ -12,7 +12,7 @@ import sys
 import time
 
 MODELS = ('cnn_grud', 'tft')  # sessione storica P.5.2/P.5.4
-MODEL_CHOICES = (*MODELS, 'gru_compact', 'tsmixer')
+MODEL_CHOICES = (*MODELS, 'gru_compact', 'tsmixer', 'tcn_delay')
 INTERNAL = ('train_val',)
 BASELINES = ('persistence', 'persistence_prob')
 
