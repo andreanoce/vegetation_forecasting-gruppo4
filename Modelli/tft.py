@@ -26,9 +26,7 @@ SEED = 42
 N_VI = 3
 
 
-# --------------------------------------------------------------------------- #
-# Blocchi del TFT
-# --------------------------------------------------------------------------- #
+
 class GateAddNorm(nn.Module):
     """dropout -> GLU -> somma con lo skip -> LayerNorm. Il GLU puo' "spegnere" il blocco."""
 
@@ -128,9 +126,7 @@ def days_since_observed(m: torch.Tensor) -> torch.Tensor:
     return torch.where(last >= 0, t - last, t + 1)
 
 
-# --------------------------------------------------------------------------- #
-# Modello completo
-# --------------------------------------------------------------------------- #
+
 class TFT(nn.Module):
     name = NAME
     output_is_normalized = True      # contratto di src.Eval.evaluate_model
@@ -231,9 +227,7 @@ class TFT(nn.Module):
         return q                                             # (B, 3, 3, 3)
 
 
-# ===========================================================================
-# TRAINING (stesso ciclo di cnn_grud)
-# ===========================================================================
+
 def build_parser(ap: argparse.ArgumentParser | None = None) -> argparse.ArgumentParser:
     ap = ap or argparse.ArgumentParser()
     ap.add_argument("--epochs", type=int, default=20)

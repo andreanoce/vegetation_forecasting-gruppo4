@@ -32,9 +32,7 @@ def meteo_columns(feature_names: list[str]) -> list[int]:
     return [i for i, name in enumerate(feature_names) if name not in VEGETATION_INDEX_COLUMNS]
 
 
-# --------------------------------------------------------------------------- #
-# 1. CNN sul meteo
-# --------------------------------------------------------------------------- #
+
 class MeteoCNN(nn.Module):
     """Due Conv1d CAUSALI (padding solo a sinistra): il giorno t vede t-k+1..t.
     Cosi' il padding a destra dei batch non contamina gli ultimi giorni reali."""
@@ -53,9 +51,7 @@ class MeteoCNN(nn.Module):
         return x.transpose(1, 2)
 
 
-# --------------------------------------------------------------------------- #
-# 2. Encoder GRU-D (Che et al., 2018)
-# --------------------------------------------------------------------------- #
+#
 class GRUDEncoder(nn.Module):
     def __init__(self, n_emb: int, n_vi: int = N_VI, hidden: int = 128):
         super().__init__()
@@ -99,9 +95,7 @@ class GRUDEncoder(nn.Module):
         return h, x_last
 
 
-# --------------------------------------------------------------------------- #
-# Modello completo
-# --------------------------------------------------------------------------- #
+
 class CNNGRUD(nn.Module):
     name = NAME
     output_is_normalized = True      # contratto di src.Eval.evaluate_model
@@ -159,9 +153,7 @@ class CNNGRUD(nn.Module):
         return torch.stack([q10, med, q90], dim=-1)                  # (B, 3, 3, 3)
 
 
-# ===========================================================================
-# TRAINING
-# ===========================================================================
+
 def build_parser(ap: argparse.ArgumentParser | None = None) -> argparse.ArgumentParser:
     """Iperparametri di questo modello. main.py li aggiunge al proprio parser."""
     ap = ap or argparse.ArgumentParser()
