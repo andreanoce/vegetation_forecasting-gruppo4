@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 ABLATIONS = ('none', 'no_decay', 'no_attention', 'no_calendar', 'no_future_weather')
-FAMILIES = ('cnn_grud', 'tft', 'gru_compact')
+FAMILIES = ('cnn_grud', 'tft', 'gru_compact', 'tsmixer')
 
 
 def validate_ablation(family, value):

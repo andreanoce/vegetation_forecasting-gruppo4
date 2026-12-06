@@ -20,8 +20,12 @@ from src.Eval.contracts import (dataset_indices, dataset_provenance, model_input
                                 require_fit_loader, supervised_mask, validate_output)
 from src.Eval.losses import MaskedPinballLoss
 
-MODELS = {"cnn_grud": "Modelli.cnn_grud", "tft": "Modelli.tft",
-          "gru_compact": "Modelli.gru_compact"}
+MODELS = {
+    "cnn_grud": "Modelli.cnn_grud",
+    "tft": "Modelli.tft",
+    "gru_compact": "Modelli.gru_compact",
+    "tsmixer": "Modelli.tsmixer",
+}
 CHECKPOINT_SCHEMA = "greenearthnet.integration.v1"
 
 

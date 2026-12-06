@@ -62,6 +62,7 @@ DESCRIZIONI_MODELLI = {
     "cnn_grud": "CNN sul meteo + GRU-D sugli indici (gestisce i dati mancanti con decadimento)",
     "tft": "Temporal Fusion Transformer (attention sulle sequenze)",
     "gru_compact": "GRU compatta sui soli passi clear-sky (il modello piu' leggero)",
+    "tsmixer": "TSMixer (All-MLP Time & Feature Mixer sui passi compatti)",
 }
 
 
