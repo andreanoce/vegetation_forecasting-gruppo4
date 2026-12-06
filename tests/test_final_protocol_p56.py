@@ -78,20 +78,22 @@ class TestFinalProtocolP56(unittest.TestCase):
 
     def approval(self):
         evidence=self.root/'evidence.json';write_json(evidence,{'ok':True})
-        c=dict(schema=f.CAMPAIGN_SCHEMA,status='completed_internal',scope='internal_only',debug=False,
+        c=dict(schema=f.CAMPAIGN_SCHEMA,metric_schema=f.METRIC_SCHEMA,status='completed_internal',scope='internal_only',debug=False,
                manifest_sha256=f.MANIFEST_SHA256,identity=IDENTITY,device='cpu',batch=256,val_batch=128,
                completed_stages=['M0','M1','M2','M3','M4'],scientific_runs=17,scientific_epochs=200,scientific_steps=63800,
                finalists={m:{s:'/not-used/'+m+s for s in f.SEEDS} for m in ('cnn_grud','gru_compact')},
                inputs=f.pin_external([evidence]))
         cp=self.root/'summary.json';write_json(cp,c)
         a=dict(schema=f.APPROVAL_SCHEMA,decision='approve_selection_freeze',approved_by=['A','B','C'],approved_on='fixture',
-               selection_reason='fixture',conventions=f.CONVENTIONS,conventions_confirmed=True,
+               selection_reason='fixture',conventions_confirmed=True,**f.frozen_metric_identity(),
                campaign_summary=str(cp),campaign_summary_sha256=sha256(cp),designated_endpoint='cnn_grud_calibrated')
         ap=self.root/'approval.json';write_json(ap,a);return ap,a,cp,c
 
     def test_approval_and_summary_gates(self):
         ap,a,cp,c=self.approval();f.read_approval(ap,IDENTITY)
-        for key,val in [('approved_by',['A']),('conventions_confirmed',False),('designated_endpoint','tft_calibrated')]:
+        for key,val in [('approved_by',['A']),('conventions_confirmed',False),('designated_endpoint','tft_calibrated'),
+                        ('wis_support_ratified',False),('metric_schema','legacy'),
+                        ('conventions',f.LEGACY_CONVENTIONS),('schema',f.LEGACY_APPROVAL_SCHEMA)]:
             write_json(ap,dict(a,**{key:val}))
             with self.assertRaises(ValueError):f.read_approval(ap,IDENTITY)
         write_json(ap,a);c['debug']=True;write_json(cp,c);a['campaign_summary_sha256']=sha256(cp);write_json(ap,a)
@@ -115,24 +117,63 @@ class TestFinalProtocolP56(unittest.TestCase):
         f.validate_calibration_record(d,ck,'p','s');d['model']['weight'][0]=99
         with self.assertRaises(ValueError):f.validate_calibration_record(d,ck,'p','s')
 
-    def fixture_final(self):
-        """Manifest di popolazione ridotto solo nella fixture; SHA del file reale resta verificato."""
-        sp=self.root/'selection';sp.mkdir();fp=self.root/'final';fp.mkdir()
-        m=deepcopy(self.manifest);families=['cnn_grud','gru_compact'];roles=('calibration_s','calibration_t');arrays={}
+    def fixture_selection(self, legacy=False):
+        """Freeze ridotto in tempfile: nessun accesso ai dataset."""
+        sp=self.root/'selection';sp.mkdir()
+        m=deepcopy(self.manifest);families=['cnn_grud','gru_compact']
+        roles=('selection_s','calibration_s','selection_t','calibration_t');arrays={}
         for i,r in enumerate(roles):
-            ids=np.array([r+'1',r+'2']);y=np.full((2,3,3),.4+i*.1,dtype=np.float32)
+            ids=np.array([r+'1',r+'2'])
+            y=np.full((2,3,3),.4+i*.1,dtype=np.float32)
             valid=np.ones(y.shape,bool);last=np.full((2,3),.3,dtype=np.float32)
-            m['partitions'][r].update(n_windows=2,ids_sha256=hash_ids(ids))
-            for k,v in dict(ids=ids,y=y,valid=valid,last=last).items():arrays[r+'__'+k]=v
-        for name in ('approval.json','campaign_summary.json','scaler.json','ridge.json','persistence_prob.json'):
+            if r=='calibration_s':
+                y[0,0,0]=1.25
+            if r=='calibration_t':
+                valid[0,0,1]=False;y[0,0,1]=0.
+            area=np.array([r+'-a',r+'-b'])
+            m['partitions'][r].update(n_windows=2,ids_sha256=hash_ids(ids),areas=sorted(area.tolist()))
+            for k,v in dict(ids=ids,y=y,valid=valid,last=last,area=area,
+                            climate=np.array(['Csa','Csa']),days=np.array([[5,10,20],[5,11,25]])).items():
+                arrays[r+'__'+k]=v
+        ap,a,cp,c=self.approval()
+        if legacy:
+            a=dict(a,schema=f.LEGACY_APPROVAL_SCHEMA,conventions=f.LEGACY_CONVENTIONS)
+            a.pop('metric_schema');a.pop('wis_support_ratified')
+            c=dict(c,schema=f.LEGACY_CAMPAIGN_SCHEMA);c.pop('metric_schema')
+            write_json(cp,c);a['campaign_summary_sha256']=sha256(cp);write_json(ap,a)
+        shutil.copyfile(ap,sp/'approval.json');shutil.copyfile(cp,sp/'campaign_summary.json')
+        for name in ('scaler.json','persistence_prob.json'):
             write_json(sp/name,{'fixture':True})
+        write_json(sp/'ridge.json',dict(history={},oof=dict(offsets=np.broadcast_to([-.1,0.,.1],(3,3,3)).tolist())))
         shutil.copyfile(MANIFEST_PATH,sp/'split_manifest.json');shutil.copyfile(f.PLAN,sp/'experiment_plan.json')
-        for model in families:torch.save(checkpoint(m,model),sp/(model+'.pt'))
-        s=dict(schema=f.SELECTION_SCHEMA,scope='internal_only',debug=False,identity=IDENTITY,manifest_sha256=f.MANIFEST_SHA256,
-               finalists={model:{} for model in families},device='cpu',val_batch=128,designated_endpoint='cnn_grud_calibrated',
-               endpoints=f.expected_endpoints(families),conventions=f.CONVENTIONS,source_evidence=f.pin_external([sp/'approval.json']),artifacts=f.pin_local(sp,[p.name for p in sp.iterdir()]))
+        finalists={}
+        for model in families:
+            torch.save(checkpoint(m,model),sp/(model+'.pt'))
+            finalists[model]={seed:dict(run=c['finalists'][model][seed],
+                                       checkpoint_sha256=sha256(sp/(model+'.pt')),recipe={}) for seed in f.SEEDS}
+        identity=dict(conventions=f.LEGACY_CONVENTIONS) if legacy else dict(approval_path=str(ap),**f.frozen_metric_identity())
+        s=dict(schema=f.LEGACY_SELECTION_SCHEMA if legacy else f.SELECTION_SCHEMA,
+               scope='internal_only',debug=False,identity=IDENTITY,manifest_sha256=f.MANIFEST_SHA256,
+               finalists=finalists,device='cpu',batch=256,val_batch=128,designated_endpoint='cnn_grud_calibrated',
+               endpoints=f.expected_endpoints(families),source_evidence={**f.pin_external([ap,cp]),**c['inputs']},
+               artifacts=f.pin_local(sp,[p.name for p in sp.iterdir()]),**identity)
         write_json(sp/'selection.json',s);sd=sha256(sp/'selection.json')
-        join=lambda k:np.concatenate([arrays[r+'__'+k] for r in roles])
+        return sp,sd,m,s,arrays
+
+    def write_calibration_session(self,fp,sd,fd,status='completed',legacy=False):
+        state=dict(schema=f.LEGACY_CALIBRATION_SESSION_SCHEMA if legacy else f.CALIBRATION_SESSION_SCHEMA,
+                   status=status,final_sha256=fd,selection_sha256=sd)
+        if not legacy:state.update(f.frozen_metric_identity())
+        write_json(fp/'session.json',state)
+
+    def fixture_final(self, legacy=False):
+        """Artefatti realistici di entrambi i freeze; fit solo su calibration sintetica."""
+        import pandas as pd
+        sp,sd,m,s,arrays=self.fixture_selection(legacy=legacy)
+        fp=self.root/'final';fp.mkdir()
+        families=sorted(s['finalists']);roles=('selection_s','calibration_s','selection_t','calibration_t')
+        calroles=('calibration_s','calibration_t')
+        join=lambda k:np.concatenate([arrays[r+'__'+k] for r in calroles])
         for model in families:
             for r in roles:
                 y=arrays[r+'__y'];pred=np.stack([y-.2,y+.05,y+.2],axis=-1).astype(np.float32);arrays[r+'__'+model]=pred
@@ -142,16 +183,37 @@ class TestFinalProtocolP56(unittest.TestCase):
                         scheme=SCHEME,nominal=NOMINAL,scale='raw',target_names=list(TARGET_NAMES),quantiles=list(QUANTILES))
             torch.save(ck,fp/(model+'_calibrated.pt'))
             for r in roles:arrays[r+'__'+model+'_calibrated']=scale_intervals(torch.as_tensor(arrays[r+'__'+model]),factors).numpy()
-        for r in roles:arrays[r+'__ridge_history_point']=np.repeat(np.full((*arrays[r+'__y'].shape,1),.3,dtype=np.float64),3,axis=-1)
+        for r in roles:
+            arrays[r+'__ridge_history_point']=np.repeat(np.full((*arrays[r+'__y'].shape,1),.3,dtype=np.float64),3,axis=-1)
         bank=f.ridge_calibration_bank(dict(y=join('y'),valid=join('valid'),last=join('last')),join('ridge_history_point')[...,1],
-                fit={f'train_val_{r[-1]}':f.expected_provenance(m,r) for r in roles},parent_digest=sha256(sp/'ridge.json'),selection_digest=sd)
+                fit={f'train_val_{r[-1]}':f.expected_provenance(m,r) for r in calroles},parent_digest=sha256(sp/'ridge.json'),selection_digest=sd)
+        for r in roles:
+            point=arrays[r+'__ridge_history_point']
+            arrays[r+'__ridge_history_oof']=point+np.array([-.1,0.,.1])
+            arrays[r+'__ridge_history_calibrated']=point+np.asarray(bank['offsets'])
         write_json(fp/'ridge_calibration.json',bank);np.savez_compressed(fp/'calibration_predictions.npz',**arrays)
-        (fp/'calibration_metrics.csv').write_text('fixture\n',encoding='utf-8')
+        if legacy:
+            # La tabella storica non viene ricalcolata con la semantica nuova.
+            (fp/'calibration_metrics.csv').write_text('crps,mase\\n0.1,1.0\\n',encoding='utf-8')
+        else:
+            rows=[]
+            names=[n for model in families for n in (model,model+'_calibrated')]
+            names+=['ridge_history_point','ridge_history_oof','ridge_history_calibrated']
+            for r in roles:
+                pop={k:arrays[r+'__'+k] for k in ('ids','y','valid','last','area','climate','days')}
+                for name in names:
+                    rr,_=cli.metric_rows(pop,arrays[r+'__'+name],name,r,
+                                         'point_only' if name in f.POINT_ONLY else 'probabilistic')
+                    rows.extend(rr)
+            pd.DataFrame(rows).to_csv(fp/'calibration_metrics.csv',index=False)
         write_json(sp/'calibration_started.json',dict(selection_sha256=sd,calibration_dir=str(fp)))
-        final=dict(schema=f.FINAL_SCHEMA,scope='official_frozen',debug=False,identity=IDENTITY,manifest_sha256=f.MANIFEST_SHA256,
+        identity={} if legacy else f.frozen_metric_identity()
+        final=dict(schema=f.LEGACY_FINAL_SCHEMA if legacy else f.FINAL_SCHEMA,
+                   scope='official_frozen',debug=False,identity=IDENTITY,manifest_sha256=f.MANIFEST_SHA256,
                    selection_path=str(sp/'selection.json'),selection_sha256=sd,endpoints=s['endpoints'],designated_endpoint=s['designated_endpoint'],
-                   splits=list(f.OFFICIAL),device='cpu',val_batch=128,artifacts=f.pin_local(fp,[p.name for p in fp.iterdir()]))
-        write_json(fp/'final.json',final);fd=sha256(fp/'final.json');write_json(fp/'session.json',dict(status='completed',final_sha256=fd,selection_sha256=sd))
+                   splits=list(f.OFFICIAL),device='cpu',val_batch=128,artifacts=f.pin_local(fp,[p.name for p in fp.iterdir()]),**identity)
+        write_json(fp/'final.json',final);fd=sha256(fp/'final.json')
+        self.write_calibration_session(fp,sd,fd,legacy=legacy)
         return fp/'final.json',fd,m,final
 
     def test_synthetic_double_freeze_and_recompute(self):
@@ -161,16 +223,16 @@ class TestFinalProtocolP56(unittest.TestCase):
         # Changing a calibrated factor and updating its file SHA still fails the independent recomputation.
         ckpath=path.parent/'cnn_grud_calibrated.pt';ck=torch.load(ckpath,weights_only=True);ck['calibration']['factors'][0]+=1.;torch.save(ck,ckpath)
         final['artifacts'][ckpath.name]=sha256(ckpath);write_json(path,final);new=sha256(path)
-        write_json(path.parent/'session.json',dict(status='completed',final_sha256=new,selection_sha256=final['selection_sha256']))
+        self.write_calibration_session(path.parent,final['selection_sha256'],new)
         with patch.object(f,'load_manifest',return_value=m):
             with self.assertRaisesRegex(ValueError,'Fattori non riproducibili'):f.read_final(path,new,current=IDENTITY)
 
     def test_failed_calibration_and_endpoint_changes_rejected(self):
         path,digest,m,final=self.fixture_final()
-        write_json(path.parent/'session.json',dict(status='failed',final_sha256=digest,selection_sha256=final['selection_sha256']))
+        self.write_calibration_session(path.parent,final['selection_sha256'],digest,status='failed')
         with self.assertRaises(ValueError):f.read_final(path,digest,current=IDENTITY)
         final['endpoints'].append('other');write_json(path,final);new=sha256(path)
-        write_json(path.parent/'session.json',dict(status='completed',final_sha256=new,selection_sha256=final['selection_sha256']))
+        self.write_calibration_session(path.parent,final['selection_sha256'],new)
         with self.assertRaises(ValueError):f.read_final(path,new,current=IDENTITY)
 
     def test_official_gate_before_access(self):
@@ -187,6 +249,7 @@ class TestFinalProtocolP56(unittest.TestCase):
         families=final['endpoints']
         def make_pop(split):
             y=np.full((2,3,3),.4,dtype=np.float32)
+            y[0,0,0]=1.25
             return dict(ids=np.array([split+'1',split+'2']),y=y,valid=np.ones(y.shape,bool),
                         last=np.full((2,3),.3,dtype=np.float32),area=np.array(['a','b']),climate=np.array(['Csa','Csa']),
                         climate_idx=np.array([1,1]),days=np.array([[5,10,20],[5,10,25]]),provenance={'split':split,'n_windows':2})
@@ -208,17 +271,199 @@ class TestFinalProtocolP56(unittest.TestCase):
             out=cli.evaluate_official(path,digest,execute=True)
             rows=pd.read_csv(out/'comparison.csv')
             self.assertEqual(len(rows),30)
-            self.assertTrue(rows[rows.kind=='point_only'].wis.isna().all())
+            point=rows[rows.kind=='point_only']
+            prob=rows[rows.kind=='probabilistic']
+            self.assertTrue(point[['wis','crps','coverage','crossing_rate']].isna().all().all())
+            self.assertTrue((rows.n_valid==17).all())
+            self.assertTrue((rows.n_items==17).all())
+            self.assertTrue((rows.metric_schema==f.METRIC_SCHEMA).all())
+            self.assertTrue((prob.wis!=prob.crps).all())
+            np.testing.assert_allclose(rows.mae,.03,rtol=1e-5)
+            for name in ('metrics.csv','area_stats.csv','paired_area_bootstrap.csv'):
+                table=pd.read_csv(out/name)
+                self.assertTrue((table.metric_schema==f.METRIC_SCHEMA).all())
             self.assertEqual(len(list(out.glob('*_predictions.npz'))),30)
-            self.assertEqual(json.loads((out/'session.json').read_text())['status'],'completed')
+            session=json.loads((out/'session.json').read_text())
+            self.assertEqual(session['status'],'completed')
+            self.assertEqual(session['schema'],f.OFFICIAL_SESSION_SCHEMA)
+            self.assertEqual(session['metric_schema'],f.METRIC_SCHEMA)
             with self.assertRaises(ValueError):cli.evaluate_official(path,digest,execute=True,retry_reason='retry')
 
     def test_retry_technical_only(self):
-        p=cli.official_dir(self.root,'hash',None);write_json(p/'session.json',dict(status='failed',final_sha256='hash'))
+        p=cli.official_dir(self.root,'hash',None);write_json(p/'session.json',dict(schema=f.OFFICIAL_SESSION_SCHEMA,status='failed',final_sha256='hash',**f.frozen_metric_identity()))
         with self.assertRaises(ValueError):cli.official_dir(self.root,'hash',None)
         with self.assertRaises(ValueError):cli.official_dir(self.root,'other','technical')
-        q=cli.official_dir(self.root,'hash','technical');write_json(q/'session.json',dict(status='completed',final_sha256='hash'))
+        q=cli.official_dir(self.root,'hash','technical');write_json(q/'session.json',dict(schema=f.OFFICIAL_SESSION_SCHEMA,status='completed',final_sha256='hash',**f.frozen_metric_identity()))
         with self.assertRaises(ValueError):cli.official_dir(self.root,'hash','technical')
+
+    def test_freeze_rejects_pending_wis_before_dataset(self):
+        ap,a,cp,c=self.approval()
+        a['wis_support_ratified']=False;write_json(ap,a)
+        with (patch.object(f,'protocol_identity',return_value=IDENTITY),
+              patch.object(cli,'verify_metadata_snapshot') as metadata,
+              patch('scripts.run_advanced_evaluation.load_populations') as data):
+            with self.assertRaisesRegex(ValueError,'Ratifica'):
+                cli.freeze(ap,self.root/'unused')
+            metadata.assert_not_called();data.assert_not_called()
+        self.assertFalse((self.root/'unused').exists())
+
+    def test_calibration_producer_synthetic_double_freeze(self):
+        from types import SimpleNamespace
+        sp,sd,m,s,arrays=self.fixture_selection()
+        roles=('selection_s','calibration_s','selection_t','calibration_t')
+        pops={}
+        for role in roles:
+            pop={k:arrays[role+'__'+k] for k in ('ids','y','valid','last','area','climate','days')}
+            p=f.expected_provenance(m,role);p.pop('areas',None);pop['provenance']=p
+            pops[role]=pop
+        scaler=SimpleNamespace(source='fit_only',provenance={'fit_id_sha256':m['scaler_fit_id_sha256']},
+                               to_dict=lambda:{'example':'stats'})
+
+        def load(path,device):
+            ck=torch.load(path,map_location='cpu',weights_only=True)
+            return ck,scaler,ck
+
+        def forecast(ck,ds,sc,device,batch,pop):
+            y=pop['y'];raw=np.stack([y-.2,y+.05,y+.2],axis=-1).astype(np.float32)
+            c=ck['calibration']
+            return raw if c is None else scale_intervals(torch.as_tensor(raw),c['factors']).numpy()
+
+        def ridge_inputs(ds):
+            return np.zeros((len(pops[ds]['y']),3,len(cli.H))),pops[ds]['last']
+
+        def point(model,x,last):
+            return np.full((len(x),3,3),.3,dtype=np.float64)
+
+        def quantiles(model,x,last,bank):
+            offsets=np.zeros((3,3,3)) if bank is None else np.asarray(bank['offsets'])
+            return point(model,x,last)[...,None]+offsets
+
+        with (patch.object(f,'protocol_identity',return_value=IDENTITY),
+              patch.object(f,'load_manifest',return_value=m),
+              patch.object(cli,'load_manifest',return_value=m),
+              patch.object(cli,'verify_metadata_snapshot'),
+              patch('Modelli.main.select_device',return_value='cpu'),
+              patch('src.Prep.scaler.ArcsinhScaler.from_json',return_value=scaler),
+              patch('Modelli.training.load_checkpoint',side_effect=load),
+              patch.object(cli,'internal_datasets',return_value={r:r for r in roles}),
+              patch.object(cli,'population',side_effect=lambda ds,_:pops[ds]),
+              patch.object(cli,'evaluate_neural',side_effect=forecast),
+              patch.object(cli,'ridge_inputs',side_effect=ridge_inputs),
+              patch.object(cli,'predict_point',side_effect=point),
+              patch.object(cli,'predict_quantiles',side_effect=quantiles)):
+            path,digest=cli.calibrate(sp/'selection.json',sd,self.root/'generated')
+            _,final,_,_=f.read_final(path,digest,current=IDENTITY)
+            self.assertEqual(final['schema'],f.FINAL_SCHEMA)
+            self.assertEqual(final['metric_schema'],f.METRIC_SCHEMA)
+            self.assertEqual(json.loads((path.parent/'session.json').read_text())['status'],'completed')
+            with self.assertRaisesRegex(ValueError,'Tentativo'):
+                cli.calibrate(sp/'selection.json',sd,self.root/'second')
+        self.assertFalse((self.root/'second').exists())
+
+    def test_campaign_legacy_and_schema_mismatch_rejected(self):
+        ap,a,cp,c=self.approval()
+        for update in (dict(schema=f.LEGACY_CAMPAIGN_SCHEMA),dict(metric_schema='legacy')):
+            write_json(cp,dict(c,**update))
+            write_json(ap,dict(a,campaign_summary_sha256=sha256(cp)))
+            with self.assertRaisesRegex(ValueError,'Campagna'):
+                f.read_approval(ap,IDENTITY)
+
+    def test_copied_approval_must_still_be_ratified(self):
+        sp,sd,m,s,arrays=self.fixture_selection()
+        f.read_selection(sp/'selection.json',sd,current=IDENTITY)
+        a=json.loads((sp/'approval.json').read_text())
+        a['wis_support_ratified']=False
+        write_json(sp/'approval.json',a)
+        s['artifacts']['approval.json']=sha256(sp/'approval.json')
+        write_json(sp/'selection.json',s)
+        with self.assertRaisesRegex(ValueError,'Ratifica'):
+            f.read_selection(sp/'selection.json',sha256(sp/'selection.json'),current=IDENTITY)
+
+    def test_copied_approval_source_identity(self):
+        sp,sd,m,s,arrays=self.fixture_selection()
+        a=json.loads((sp/'approval.json').read_text())
+        a['selection_reason']='modified but nonempty'
+        write_json(sp/'approval.json',a)
+        s['artifacts']['approval.json']=sha256(sp/'approval.json')
+        write_json(sp/'selection.json',s)
+        with self.assertRaisesRegex(ValueError,'Approvazione congelata'):
+            f.read_selection(sp/'selection.json',sha256(sp/'selection.json'),current=IDENTITY)
+
+    def test_final_metric_identity_cannot_change(self):
+        path,digest,m,final=self.fixture_final()
+        final['metric_schema']='legacy'
+        write_json(path,final);new=sha256(path)
+        self.write_calibration_session(path.parent,final['selection_sha256'],new)
+        with self.assertRaisesRegex(ValueError,'Schema o convenzioni'):
+            f.read_final(path,new,current=IDENTITY)
+
+    def test_calibration_csv_tamper_even_if_rehashed(self):
+        import pandas as pd
+        path,digest,m,final=self.fixture_final()
+        table_path=path.parent/'calibration_metrics.csv'
+        table=pd.read_csv(table_path)
+        row=table.index[(table.level=='overall') & (table.kind=='probabilistic')][0]
+        table.loc[row,'wis']+=.5
+        table.to_csv(table_path,index=False)
+        final['artifacts'][table_path.name]=sha256(table_path);write_json(path,final);new=sha256(path)
+        self.write_calibration_session(path.parent,final['selection_sha256'],new)
+        with patch.object(f,'load_manifest',return_value=m):
+            with self.assertRaisesRegex(ValueError,'Metriche calibration non riproducibili'):
+                f.read_final(path,new,current=IDENTITY)
+
+    def test_calibration_npz_selection_ids_tamper(self):
+        path,digest,m,final=self.fixture_final()
+        npz=path.parent/'calibration_predictions.npz'
+        with np.load(npz,allow_pickle=False) as z:
+            arrays={k:z[k] for k in z.files}
+        arrays['selection_s__ids']=np.array(['wrong1','wrong2'])
+        np.savez_compressed(npz,**arrays)
+        final['artifacts'][npz.name]=sha256(npz);write_json(path,final);new=sha256(path)
+        self.write_calibration_session(path.parent,final['selection_sha256'],new)
+        with patch.object(f,'load_manifest',return_value=m):
+            with self.assertRaisesRegex(ValueError,'ID selection/calibration'):
+                f.read_final(path,new,current=IDENTITY)
+
+    def test_fit_support_unchanged_vs_metric_support(self):
+        import pandas as pd
+        path,digest,m,final=self.fixture_final()
+        with patch.object(f,'load_manifest',return_value=m):
+            f.read_final(path,digest,current=IDENTITY)
+        table=pd.read_csv(path.parent/'calibration_metrics.csv')
+        r=table[(table.split=='calibration_s') & (table.model=='cnn_grud') & (table.level=='overall')].iloc[0]
+        self.assertEqual(int(r.n_valid),17) # 18 dichiarati, 1 fuori soglia
+        ck=torch.load(path.parent/'cnn_grud_calibrated.pt',weights_only=True)
+        self.assertEqual(ck['calibration']['n_valid'],[12,11,12]) # fit originale, non filtro E.3.2
+        bank=json.loads((path.parent/'ridge_calibration.json').read_text())
+        self.assertEqual(bank['counts'][0][0],4)
+        self.assertEqual(bank['counts'][0][1],3)
+        self.assertEqual(bank['counts'][1][1],4)
+
+    def test_legacy_freezes_readonly_never_operational(self):
+        path,digest,m,final=self.fixture_final(legacy=True)
+        sp=Path(final['selection_path']);sd=final['selection_sha256']
+        before={str(p):sha256(p) for p in self.root.rglob('*') if p.is_file()}
+        with patch.object(f,'load_manifest',return_value=m):
+            f.inspect_legacy_selection(sp,sd)
+            f.inspect_legacy_final(path,digest)
+        with self.assertRaises(ValueError):f.read_selection(sp,sd,current=IDENTITY)
+        with self.assertRaises(ValueError):f.read_final(path,digest,current=IDENTITY)
+        with patch.object(cli,'internal_datasets') as data,patch.object(cli,'load_endpoints') as loader:
+            with self.assertRaises(ValueError):cli.calibrate(sp,sd,self.root/'unused')
+            with self.assertRaises(ValueError):cli.evaluate_official(path,digest,execute=True)
+            with self.assertRaises(ValueError):cli.predict_hidden(path,digest,self.root/'unused-data',self.root/'unused',execute=True)
+            data.assert_not_called();loader.assert_not_called()
+        after={str(p):sha256(p) for p in self.root.rglob('*') if p.is_file()}
+        self.assertEqual(before,after)
+        self.assertFalse((self.root/'unused').exists())
+
+    def test_legacy_flag_only_on_inspection(self):
+        args=cli.parse_args(['check-selection','--manifest','x','--sha256','y','--legacy-readonly'])
+        self.assertTrue(args.legacy_readonly)
+        for command,extra in (('calibrate',['--run-dir','x']),('evaluate',['--execute-official']),
+                              ('predict-hidden',['--data-dir','x','--run-dir','y','--execute-hidden'])):
+            with self.assertRaises(SystemExit):
+                cli.parse_args([command,'--manifest','x','--sha256','y','--legacy-readonly',*extra])
 
     def test_legacy_gates_remain_closed(self):
         from types import SimpleNamespace

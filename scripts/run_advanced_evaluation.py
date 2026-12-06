@@ -12,9 +12,11 @@ from Modelli.pipeline import (MODELS, INTERNAL, BASELINES, read_json, write_json
                               require, sha256, check_prediction, output_path)
 from src.Eval.advanced_metrics import summarize, paired_area_bootstrap, BOOT_SEED, BOOT_REPS
 
-POINT_ONLY = {'persistence', 'ridge_history_point', 'ridge_weather_future_point'}
+from src.Eval.report_schema import METRIC_SCHEMA, POINT_ONLY_NAMES, effective_mask
+
+POINT_ONLY = POINT_ONLY_NAMES
 RIDGE_NAMES = ('ridge_history_point', 'ridge_history_oof', 'ridge_weather_future_point')
-SCHEMA = 'greenearthnet.advanced_evaluation.v1'
+SCHEMA = 'greenearthnet.advanced_evaluation.v2'
 TABLES = ('metrics.csv', 'area_stats.csv', 'paired_area_bootstrap.csv', 'comparison_equal_split.csv', 'population.csv')
 
 
@@ -60,7 +62,7 @@ def same_array(a, b, message, *, equal_nan=False):
     require(np.array_equal(a, b, equal_nan=equal_nan), message)
 
 
-def verify_record(folder, name, split, population, scaler, source_code, checkpoint_sha, fit, *, ridge=False):
+def verify_record(folder, name, split, population, scaler, source_code, checkpoint_sha, fit, *, ridge=False, allow_legacy=True):
     """Verifica il report storico, non richiede il code hash del postprocessore corrente."""
     prefix = folder/f'{name}_{split}'
     report_path = Path(str(prefix)+'_metrics.json'); npz_path = Path(str(prefix)+'_predictions.npz')
@@ -76,7 +78,12 @@ def verify_record(folder, name, split, population, scaler, source_code, checkpoi
         require(meta['baseline_fit'] == fit, 'Baseline stimata su fit diverso.')
     if ridge:
         require(meta['distribution'] == ('point_only' if name in POINT_ONLY else 'oof'), 'Distribuzione Ridge non coerente.')
-    ids, y, mask, pred = check_prediction(npz_path, population['provenance'], report)
+    ids, y, mask, pred = check_prediction(npz_path, population['provenance'], report, allow_legacy=allow_legacy)
+    if meta.get('metric_schema') is not None:
+        require(meta.get('forecast_kind') == ('point_only' if name in POINT_ONLY else 'probabilistic'),
+                'Tipo forecast non coerente.')
+    if name in POINT_ONLY:
+        require(np.array_equal(pred[...,0], pred[...,-1]), 'Point-only non degenere.')
     same_array(ids, population['ids'], 'ID diversi dalla selection canonica.')
     same_array(mask, population['valid'], 'Maschere diverse dalla selection canonica.')
     same_array(y, population['y'], 'Target diversi dalla selection canonica.', equal_nan=True)
@@ -155,10 +162,11 @@ def build_tables(records, populations, debug):
     stats = {}
     for split in INTERNAL:
         p = populations[split]
+        effective = effective_mask(p['y'], p['valid'])
         for i, sid in enumerate(p['ids']):
             pop_rows.append(dict(split=split, sample_id=sid, area=p['area'][i], climate=p['climate'][i],
                                  lead_1=int(p['days'][i,0]), lead_2=int(p['days'][i,1]), lead_3=int(p['days'][i,2]),
-                                 n_valid=int(p['valid'][i].sum())))
+                                 n_valid=int(effective[i].sum()), n_declared_valid=int(p['valid'][i].sum())))
         for name in sorted(n for (s,n) in records if s == split):
             kind = 'point_only' if name in POINT_ONLY else 'probabilistic'
             pred = records[(split,name)]
@@ -174,7 +182,9 @@ def build_tables(records, populations, debug):
         for ref, name, metric in pairs:
             b = paired_area_bootstrap(stats[(split,ref)], stats[(split,name)], metric)
             bootstrap.append(dict(split=split, reference=ref, model=name, debug=debug, **b))
-    return dict(zip(TABLES, (rows, area_rows, bootstrap, equal_split_rows(rows), pop_rows)))
+    tables = dict(zip(TABLES, (rows, area_rows, bootstrap, equal_split_rows(rows), pop_rows)))
+    return {name: [dict(row, metric_schema=METRIC_SCHEMA) for row in values]
+            for name, values in tables.items()}
 
 
 def execute(neural, ridge, out):
@@ -186,7 +196,7 @@ def execute(neural, ridge, out):
     for src in (neural,ridge):
         require(not (out.is_relative_to(src) or src.is_relative_to(out)), 'Output sovrapposto a una sessione sorgente.')
     out.mkdir(parents=True, exist_ok=False)
-    state = dict(schema=SCHEMA, status='running', scope='internal_only', code=code_identity(),
+    state = dict(schema=SCHEMA, metric_schema=METRIC_SCHEMA, status='running', scope='internal_only', code=code_identity(),
                  runner_sha256=sha256(Path(__file__)), manifest_sha256=MANIFEST_SHA256,
                  subset_seed=SUBSET_SEED, bootstrap_seed=BOOT_SEED, bootstrap_reps=BOOT_REPS)
     write_json(out/'session.json', state)

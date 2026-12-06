@@ -428,3 +428,124 @@ I riferimenti alle vecchie milestone e ai precedenti percorsi nei paragrafi stor
 La [documentazione precedente](https://github.com/andreanoce/vegetation_forecasting-gruppo4/tree/4eee02b5d14167d80380a1e583eb8f7f45923b75/docs)
 resta recuperabile dalla storia Git, incluse tutte le evidenze di validazione e il registro delle 44 analisi.
 Questa modifica è esclusivamente editoriale: non cambia codice, dati, manifest, configurazioni, budget, criteri di selezione o risultati numerici.
+
+## 6 dicembre 2026 — E.3.2: conformità del nucleo di evaluation
+
+**Base:** PR #1, branch `gianluca`, commit `686380e9090a15f626151e10fa1b1efbe93197db`.
+
+**Stato:** implementazione candidata autorizzata dalla chat madre 01; nessuna integrazione nella PR. Il nucleo è verificato su fixture sintetiche CPU; la ratifica collegiale del supporto WIS resta pendente. Nessuna autorizzazione alla campagna.
+
+**Conformità a `metrics.py` dei docenti (D1, D4):** valutazione in unità VI raw per coppia finestra-step, per VI e split. `target_valid=True` corrisponde a `target_mask=False`; escludere target non finiti e `abs(target)>1`, includere entrambi gli estremi, senza clipping delle predizioni. Riprodurre MSE, RMSE, MAE, WMAPE, MASE, Pinball, CRPS trapezoidale senza extrapolazione, coverage, interval width, crossing e deviazioni standard come nello script docente. MASE: MAE del modello su tutti gli item validi, divisa per MAE della persistenza sul supporto finito disponibile; denominatori nulli danno NaN. Q=1 restituisce solo metriche puntuali; una previsione puntuale non diventa probabilistica duplicandone artificialmente i quantili. La verifica del recupero reale della persistenza e degli adattatori point-only resta a E.3.3.
+
+**Scelte metodologiche interne (D1–D3):** mantenere `relmae_persistence` sul supporto comune con tolleranza storica `METRIC_EPS`; `wis` separata da `crps` e definita per la griglia del piano (0.1, 0.5, 0.9), senza introdurre nuove griglie. Applicare alla WIS candidata la stessa soglia raw dei docenti: approvazione della madre per implementare, ratifica collegiale obbligatoria prima della campagna perché può cambiare il ranking. Non cambiare la funzione di scoring né la loss di training. Mantenere i controlli strutturali del Data Contract (maschera binaria obbligatoria, shape, target dichiarati validi finiti, tutte le predizioni finite in `compute_all_metrics`), più restrittivi dell'oracolo sui dati malformati. Le diagnostiche esistenti di coverage e crossing restano; `mpiw` mantiene NaN se un estremo superiore è inferiore a quello inferiore, mentre `interval_width` riproduce il valore con segno dei docenti. `n_items` e `n_valid` contano gli stessi item, `n_mase_valid` il supporto della persistenza; `n_windows` non si somma tra VI. Macro e breakdown restano diagnostiche interne, non sostituiscono le metriche ufficiali pooled per VI.
+
+**Migrazione e riproducibilità (D5):** rimuovere l'alias ambiguo `crps_quantile_approx` dal candidato; le chiavi `crps`, `mase` cambiano semantica. Conservare artefatti storici immutati. I consumer, i verificatori, lo schema/versione degli artefatti e le nuove convenzioni di freeze richiedono E.3.3; vietata la ripresa di campagne incompatibili. Non usare il nucleo candidato come pipeline integrata prima della verifica successiva.
+
+**Evidenza:** 36 fixture sintetiche CPU, seed 42/43/44 per i test randomizzati, confronto di tutte le chiavi applicabili con lo script dei docenti originale (SHA-256 `c22102d45fff2e384181b17fc8e943b216e120d2193acd3b41f52dee5bc8f9ad`). Fixture MASE 1.25 e RelMAE 0.50; soglie, maschere, predizioni non finite, persistenza mancante, denominatori nulli/piccoli, gruppi vuoti, point-only, breakdown e CRPS/WIS verificati. L'esecuzione è su una copia parziale isolata del file metrics del commit, con blob Git verificato `fad61b7b4029da607384a44754d42f272d16b460`; non è una validazione del checkout completo. L'append al registro è fornito come patch contestuale, da applicare alla copia Git integrale. Nessun launcher, splitting, training, M0, test ufficiale, push o merge.
+
+**Validazione locale integrativa (6 dicembre 2026):** patch applicata personalmente da Gianluca nel checkout Git completo del branch `gianluca`, con HEAD `686380e9090a15f626151e10fa1b1efbe93197db`. Integrità SHA-256 della patch e dello script docente confermata. Applicabilità, reverse check e git diff --check superati.
+
+- Ambiente: macOS, CPU, Python 3.13.7, NumPy 2.5.5, Pytest 9.0.2.
+- Risultato: 36/36 fixture superate in 6,74 secondi, senza fallimenti o skip.
+- Dipendenze: installati pytest e relative dipendenze tramite uv; successivamente installato pip 25.2 tramite ensurepip. Nessuna modifica a requirements.txt.
+- Impronta Git del nucleo validato: `29fa0349348b91038b8e9f1087c09f5bd63548b3`.
+- Impronta Git delle fixture validate: `c4d36470e1c20f8a5f94d56df2c76ed87ec575ee`.
+- Variazione operativa: utilizzo del branch locale gianluca anziché di un ulteriore worktree isolato, su indicazione di Gianluca, da formalizzare presso la chat madre.
+- Nessun commit, push, merge della PR, training, M0 o valutazione ufficiale. Consumer e Final Protocol non ancora migrati. Ratifica collegiale della popolazione WIS pendente.
+
+## 6 dicembre 2026 — E.3.3: migrazione dei consumer (candidato consolidato)
+
+**Autorizzazione e base:** la chat madre 01 ha accettato E.3.2 e ratificato il branch locale `gianluca`. Base Git `686380e9090a15f626151e10fa1b1efbe93197db`; candidato E.3.2 intatto. Integrita' locale e HEAD remoto `gianluca` verificati prima del blocco A. Blocco A (`advanced_metrics.py` e fixture pertinenti): 14/14 regressioni sintetiche CPU superate sul Mac in 5,35 s, 5 deselezionate; la popolazione WIS resta candidata.
+
+**Consumer e schema (candidato):** `greenearthnet.metrics.e32.v1` identifica il significato distinto di MASE docente, RelMAE, CRPS trapezoidale e WIS. JSON e CSV nuovi riportano la versione e, nei report, tipo di forecast e griglia di trasporto; i confronti non mescolano report legacy/non versionati con quelli nuovi. I verificatori conservano un percorso legacy in sola lettura, con la precedente formula WIS e popolazione dichiarata, senza promuovere gli originali a report E.3.2. La campagna nuova rifiuta i report legacy; sessioni advanced/campagna/M5 passano a schema v2, senza ripresa di campagne incompatibili.
+
+**Point-only e persistenza (candidato):** gli slot Q=3 degeneri restano solo un formato di trasporto; evaluator, Ridge, grafici e verificatori usano Q=1 per le metriche e non attribuiscono WIS, CRPS, coverage, width o crossing probabilistici a un forecast puntuale. L'anchor raw resta l'ultima osservazione valida per VI, senza sostituire i valori mancanti con il fallback della previsione nella denominazione MASE. Nuova fixture confronta oracolo docente, preprocessor/collate, Ridge e popolazione avanzata, esclusivamente su dati sintetici.
+
+**Verifica e vincoli:** le nuove fixture verificano separazione WIS/CRPS, supporto raw, adattatori, report/CSV, oracolo indipendente dei verificatori (overall, per VI, step e macro) e rifiuto degli schemi incompatibili. Il codice candidato e' stato predisposto dalla copia sorgente di 69 file; test e applicazione sul checkout reale ancora da eseguire personalmente da Gianluca. Nessun launcher, Final Protocol, loss, fit, splitting, scaler, budget, piano o artefatto storico modificato. `main_interattivo.py` resta dipendenza non migrata di competenza Gabriele; le convenzioni di `Modelli/final_protocol.py` e `scripts/final_protocol.py` restano legacy e fuori perimetro. Il summary v2 non autorizza il freeze v1 e `approval-template` resta sospeso fino ad approvazione esplicita. Ratifica collegiale WIS, M0, training, accesso a calibration/test ufficiali, commit, push e merge non autorizzati. E.3.3 ancora in validazione.
+
+**Validazione locale E.3.3 (6 dicembre 2026):** patch SHA-256 `cbcbab20750b9edead68ac970448769e3d5a2d4f928a874f890468276b412f42`, applicata personalmente da Gianluca. Verificatore AFTER: 71 file, branch e HEAD conformi; 96/96 test e 7 subtest superati in 12,93 s, CPU/macOS/Python 3.13.7, NumPy 2.5.5, pytest 9.0.2. E.3.3 accettata dalla madre; versionamento ratificato. WIS ancora candidata.
+
+## 6 dicembre 2026 — E.3.4: Final Protocol e validazione integrata (candidato)
+
+**Autorizzazione e perimetro:** la madre 01 ha autorizzato esclusivamente l'adeguamento del Final Protocol alle convenzioni metriche e la validazione sintetica integrata. Base Git `686380e9090a15f626151e10fa1b1efbe93197db`, candidato E.3.3 ricostruito e confrontato con tutte le 71 impronte del manifest precedente. Prima dell'applicazione sul checkout reale, verifica locale e dei branch remoti obbligatoria. Nessuna autorizzazione di esecuzione scientifica.
+
+**Doppio freeze e versioni (candidato):** summary campagna v2 con `greenearthnet.metrics.e32.v1`; approval, selection freeze, final freeze, calibration session ed evaluation session v2. Il template torna generabile soltanto su summary v2 verificato, con decisione pendente, approvanti vuoti, `conventions_confirmed=False` e `wis_support_ratified=False`; nessuna ratifica automatica. Il gate richiede esplicita ratifica nominale oltre alle convenzioni e alle evidenze precedenti. Copie di approval/summary, checkpoint seed42, run, sorgenti e hash coerenti tra selezione e campagna; conservati controlli su identita', budget, endpoint, lock, tentativi e immutabilita'. I report legacy non sono ammessi nel nuovo freeze. La ratifica collegiale prima della campagna resta un prerequisito esterno: non e' stata acquisita e la campagna non e' autorizzata.
+
+**Calibration ed evaluation (candidato):** metodo, fit support e scheme dei calibratori invariati: target dichiarati validi e finiti; Ridge richiede anche anchor finita. La soglia raw E.3.2 si applica al supporto delle metriche esportate, non alla stima di fattori e banca; scelta conservativa per non cambiare un metodo non autorizzato. Il verificatore ricalcola diagnostiche del CSV da predizioni NPZ congelate con il consumer canonico gia' verificato, controlla ID/aree e la relazione fra raw e calibrato; la stima dei fattori/offset rimane circoscritta alle reservation. Tabelle metriche, area stats e bootstrap della fase V riportano lo schema; point-only resta privo di metriche probabilistiche. Nessuna modifica al formato degli NPZ esistenti o al metodo di bootstrap.
+
+**Legacy (candidato):** i freeze v1 sono ispezionabili soltanto in lettura mediante check-selection/check-final con `--legacy-readonly`: hash, sorgenti, convenzioni storiche e legami del doppio freeze; per il finale anche ricalcolo dei calibratori storici. Non si attesta equivalenza con il codice corrente e non si ricalcolano tabelle legacy come E.3.2. Nessun legacy puo' autorizzare calibration, V, hidden o retry della nuova versione. I verificatori dei report legacy E.3.3 restano intatti.
+
+**Fixture e limiti:** aggiornate le regressioni P.5.6 e la sola aspettativa E.3.3 relativa al gate v1/v2. Incluse fixture di approval non ratificata, versioni incompatibili, copia approval alterata, sessioni e doppio freeze, ricalcolo calibration, tamper CSV e ID con hash aggiornati, supporto fit vs metriche, simulazione producer calibration e fase V, isolamento legacy read-only e gate retry. Attese 122 fixture selezionate (96 precedenti incluse, P.5.6 26), da eseguire personalmente da Gianluca. Nessun test E.3.4 dichiarato superato prima dell'esecuzione locale. Preservati E.3.2, blocco A, consumer E.3.3 eccetto interfaccia approval e regressione di gate, launcher Gabriele, splitting, modelli, loss, fit, budget, piano e criteri di selezione. Nessun M0, training, accesso a dati reali di calibration/ID/OOD, push, commit o merge. E.3.5 non autorizzata.
+
+
+**Validazione locale conclusiva E.3.4 (6 dicembre 2026):**
+applicazione e test eseguiti personalmente da Gianluca sul
+branch `gianluca`, base `686380e9090a15f626151e10fa1b1efbe93197db`.
+La prima esecuzione ha superato 121/122 test; l'unico errore
+riguardava la serializzazione JSON del template di approvazione.
+Corretta una sola riga di `run_campaign.py`, verificando
+che l'inversione della correzione ricostruisse il file
+originale. Nessuna fixture eliminata o indebolita.
+Patch definitiva SHA-256
+`0ab8b1157849795a29c73f4ee8dbe17353d6eefd8945a6e2f4d8823f244f257a`.
+Validazione finale: 122/122 test e 7 subtest superati in
+14,24 s; 71 file conformi, reverse check e git diff --check
+superati. E.3.4 accettata dalla madre. Nessun freeze operativo,
+accesso ai dati ufficiali o campagna reale.
+
+## 6 dicembre 2026 — E.3.5: consolidamento finale
+
+**Autorizzazione e risultato:** E.3.5 e l'intero intervento E.3
+accettati dalla madre come tecnicamente validati nel
+perimetro autorizzato.
+
+**Audit cumulativo:** 122/122 test e 7 subtest superati in
+14,01 s, macOS/CPU, Python 3.13.7, NumPy 2.5.5,
+PyTorch 2.15.0, pandas 3.1.1, scikit-learn 1.9.1,
+matplotlib 3.11.2, pytest 9.0.2.
+Sintassi: 23/23 file Python conformi. Pip check senza
+conflitti rilevati. Integrità dello script docente,
+branch, HEAD, remoti, 71 file del manifest E.3.4,
+staging vuoto e perimetro delle modifiche confermati.
+
+**Candidato precedente all'allineamento documentale:**
+20 file tracciati modificati, 4 nuovi, 2219 inserimenti
+e 335 rimozioni. Patch cumulativa verificata mediante
+applicabilità alla base e reverse check.
+SHA-256 pre-allineamento:
+`ff6f8e3479bbdda184b66413ae82594f6786c293317ea58b66f15f73aeefea80`.
+Evidenze conservate in `~/Downloads/E35_audit.GGEKZd/`.
+
+**Dipendenze residue:** il launcher `main_interattivo.py`
+resta di competenza Gabriele. Occorre migrare i riferimenti
+a `crps_quantile_approx`, distinguere WIS/CRPS e MASE/RelMAE,
+gestire point-only Q=1 e verificare il nuovo schema dei report.
+Nessuna modifica al launcher in E.3.
+
+### Allineamento documentale conclusivo
+
+Autorizzato esclusivamente l'aggiornamento delle convenzioni
+metriche in `docs/experiments.md` e il presente append.
+La documentazione EDA storica viene preservata.
+Le voci `MASE definition` e `CRPS definition` in
+`configs/experiment_plan.json` sono open questions,
+non definizioni operative. Il JSON resta invariato
+byte per byte; SHA-256:
+`87ecf9757038e0551b623567c12b75984eed8752341cbf3bd792e35f0e647ae8`.
+Il controllo PLAN_SHA256 del runner resta invariato.
+
+Nessun sorgente applicativo, modello, loss, fit,
+splitting, scaler, budget, piano, criterio di selezione
+o artefatto storico modificato. La popolazione WIS
+rimane candidata, in attesa di ratifica collegiale.
+
+La validazione cumulativa di riferimento rimane quella
+E.3.5: nessuna nuova esecuzione scientifica.
+Patch, manifest e proposta di commit vengono rigenerati
+includendo l'allineamento documentale. Le nuove impronte
+sono conservate negli artefatti esterni alla repository
+per evitare riferimenti hash circolari.
+
+Nessun commit, staging, push o merge autorizzato.
+Nessun M0, training, run a pagamento, freeze operativo,
+calibration ufficiale, valutazione ID/OOD o hidden prediction.

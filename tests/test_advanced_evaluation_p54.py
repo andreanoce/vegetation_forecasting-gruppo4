@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import numpy as np
 import pandas as pd
 from src.Eval.advanced_metrics import (summarize, lead_bins, paired_area_bootstrap, PROB_KEYS)
+from src.Eval.report_schema import METRIC_SCHEMA
 from scripts.run_advanced_evaluation import (build_tables, verify_record, equal_split_rows, execute, source_sessions, population_from_dataset, TABLES, SCHEMA,
                                             RIDGE_NAMES, POINT_ONLY)
 from scripts.verify_advanced_evaluation import verify
@@ -94,7 +95,11 @@ class TestAdvancedEvaluationP54(unittest.TestCase):
         p=population();r,_=summary(p,preds(p,'persistence'),'point_only')
         for key in PROB_KEYS:
             self.assertTrue(np.isnan(r['overall','all',''][key]))
-        self.assertEqual(r['overall','all','']['quantile_crossing_rate'],0.)
+        self.assertTrue(
+            np.isnan(
+                r['overall', 'all', '']['quantile_crossing_rate']
+            )
+        )
 
     def test_wis_identity(self):
         p=population();pred=preds(p,'cnn_grud');r,_=summary(p,pred)
@@ -146,15 +151,23 @@ class TestAdvancedEvaluationP54(unittest.TestCase):
             with self.assertRaises(ValueError):verify_record(*args[:5], 'wrong-code', *args[6:],ridge=True)
 
     def test_tables_and_output_verifier(self):
-        pops={s:population(s) for s in INTERNAL};records={(s,n):preds(p,n) for s,p in pops.items() for n in (*MODELS,*BASELINES,*RIDGE_NAMES)}
+        pops={s:population(s) for s in INTERNAL}
+        for pop in pops.values():
+            pop['y'][0,0,0]=1.25  # valido nel Data Contract, escluso dalle metriche E.3.2
+        records={(s,n):preds(p,n) for s,p in pops.items() for n in (*MODELS,*BASELINES,*RIDGE_NAMES)}
         tables=build_tables(records,pops,True)
         self.assertEqual(set(tables),set(TABLES));self.assertEqual(len(tables['comparison_equal_split.csv']),7)
         self.assertEqual(len(tables['paired_area_bootstrap.csv']),22)
+        self.assertTrue(all(r['metric_schema']==METRIC_SCHEMA for rows in tables.values() for r in rows))
+        for split,pop in pops.items():
+            rows=[r for r in tables['population.csv'] if r['split']==split]
+            self.assertEqual(sum(r['n_valid'] for r in rows), int(pop['valid'].sum())-1)
+            self.assertEqual(sum(r['n_declared_valid'] for r in rows), int(pop['valid'].sum()))
         with tempfile.TemporaryDirectory() as d:
             root=Path(d);out={}
             for file,rows in tables.items():
                 pd.DataFrame(rows).to_csv(root/file,index=False);out[file]=dict(sha256=sha256(root/file),rows=len(rows))
-            write_json(root/'session.json',dict(schema=SCHEMA,status='completed',scope='internal_only',outputs=out,inputs={},selection={s:p['provenance'] for s,p in pops.items()},bootstrap_seed=2026,bootstrap_reps=2000))
+            write_json(root/'session.json',dict(schema=SCHEMA,metric_schema=METRIC_SCHEMA,status='completed',scope='internal_only',outputs=out,inputs={},selection={s:p['provenance'] for s,p in pops.items()},bootstrap_seed=2026,bootstrap_reps=2000))
             verify(root)
             with (root/'metrics.csv').open('a') as f:f.write('tamper\n')
             with self.assertRaises(ValueError):verify(root)

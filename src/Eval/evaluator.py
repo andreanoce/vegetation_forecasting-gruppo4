@@ -24,13 +24,20 @@ from src.Eval.metrics import (
     compute_all_metrics,
 )
 
+from src.Eval.report_schema import (METRIC_SCHEMA, LEGACY_METRIC_SCHEMA,
+    metric_inputs, metric_metadata, report_schema)
+
 DEFAULT_SUMMARY_METRICS = (
     "rmse",
     "mae",
     "wmape",
     "mase",
+    "relmae_persistence",
     "pinball_loss",
     "crps",
+    "wis",
+    "coverage",
+    "interval_width",
     "picp",
     "mpiw",
     "quantile_crossing_rate",
@@ -100,17 +107,23 @@ def evaluate_model(
     return_predictions: bool = False,
     show_progress: bool = False,
     max_batches: int | None = None,
-    *, inference_only: bool = False,
+    *, inference_only: bool = False, forecast_kind: str | None = None,
 ) -> dict[str, Any]:
     """Inferenza comune; evaluation supervisionata oppure predict senza etichette.
 
     Gli ID seguono l'ordine reale dei batch, non l'ordine presunto del Dataset.
     Nessuna metrica supervisionata viene prodotta in modalita' inference_only.
     """
-    if tuple(quantiles) != tuple(QUANTILES) or tuple(target_names) != tuple(TARGET_NAMES):
+    if tuple(quantiles) not in (tuple(QUANTILES), (0.5,)) or tuple(target_names) != tuple(TARGET_NAMES):
         raise ValueError("L'evaluator comune usa l'ordine di quantili e target della consegna.")
     device = torch.device(device)
     name = model_name or getattr(model, "name", None) or model.__class__.__name__
+    declared_kind = getattr(model, "forecast_kind", None)
+    if declared_kind is not None and forecast_kind is not None and declared_kind != forecast_kind:
+        raise ValueError("Tipo di forecast incoerente con il modello.")
+    kind = forecast_kind or declared_kind or ("point_only" if tuple(quantiles) == (0.5,) else "probabilistic")
+    if kind not in ("point_only", "probabilistic") or (kind == "probabilistic" and tuple(quantiles) != tuple(QUANTILES)):
+        raise ValueError("Tipo di forecast o griglia non valido.")
     normalized = output_is_normalized
     if normalized is None:
         if not hasattr(model, "output_is_normalized"):
@@ -171,29 +184,33 @@ def evaluate_model(
     yp = np.concatenate(pred_list, axis=0)
     if has_ids and len(set(sample_ids)) != len(sample_ids):
         raise ValueError("ID ripetuti durante l'evaluation.")
+    metric_pred, metric_q = metric_inputs(yp, kind, quantiles)
+    # Conserva il formato del trasporto, esplicitato nei metadati.
     bundle = {"y_pred": yp}
     if has_ids:
         bundle["sample_ids"] = np.asarray(sample_ids, dtype=str)
     if inference_only:
-        report = {"n_samples": len(yp), "quantiles": list(quantiles)}
+        report = {"n_samples": len(yp), "quantiles": list(metric_q)}
     else:
         yt, valid = np.concatenate(true_list), np.concatenate(valid_list)
         if not valid.any():
             raise ValueError("Nessun target valido: nessuna evaluation supervisionata possibile.")
         last, climate, spatial = np.concatenate(last_list), np.concatenate(climate_list), np.concatenate(spatial_list)
-        report = compute_all_metrics(yt, yp, target_valid=valid, last_clear_raw=last,
+        report = compute_all_metrics(yt, metric_pred, target_valid=valid, last_clear_raw=last,
                                      climate_idx=climate, is_spatial_val=spatial,
-                                     quantiles=quantiles, target_names=target_names,
+                                     quantiles=metric_q, target_names=target_names,
                                      climate_classes=climate_classes)
         bundle.update(y_true=yt, target_valid=valid, last_clear_target_raw=last,
                       climate_idx=climate, is_spatial_val=spatial)
-    report["prediction_diagnostics"] = prediction_diagnostics(yp)
+    report["prediction_diagnostics"] = prediction_diagnostics(metric_pred)
+    if kind == "point_only":
+        for key in ("quantile_crossing_rate", "mpiw"):
+            report["prediction_diagnostics"][key] = None
     report["metadata"] = {"model_name": name, "split": split_name, "device": str(device),
                           "output_is_normalized": bool(normalized), "n_samples": len(yp),
                           "elapsed_sec": round(elapsed, 4), "samples_per_sec": round(len(yp) / max(elapsed, 1e-9), 2),
                           "inference_only": bool(inference_only), "sample_ids_present": bool(has_ids),
-                          "metric_conventions": {"mase": "legacy alias of relmae_persistence (not classical MASE)",
-                                                 "crps": "legacy alias of crps_quantile_approx = 2 * pinball_loss (3 quantiles; WIS)"}}
+                          **metric_metadata(kind, quantiles)}
     if return_predictions or inference_only:
         report["predictions"] = bundle
     return report
@@ -216,6 +233,8 @@ def flatten_metrics_report(report: Mapping[str, Any]) -> pd.DataFrame:
             "level": level,
             "group": group,
             "sub_group": sub_group,
+            "metric_schema": report_schema(report),
+            "forecast_kind": meta.get("forecast_kind"),
         }
         row.update(metrics_dict)
         rows.append(row)
@@ -252,6 +271,8 @@ def print_metrics_summary(
     show_climate: bool = False,
 ) -> None:
     """Stampa a terminale un riepilogo ordinato delle metriche principali."""
+    if report_schema(report) != METRIC_SCHEMA:
+        raise ValueError("Riepilogo non versionato/legacy: non usare le etichette delle metriche E.3.2.")
     meta = report.get("metadata", {})
     model_name = meta.get("model_name", "Model")
     split_name = meta.get("split", "split")
@@ -263,8 +284,8 @@ def print_metrics_summary(
     line = "=" * max(len(header), 92)
     print(f"\n{line}\n{header}\n{line}")
 
-    cols = ("rmse", "mae", "wmape", "mase", "pinball_loss", "crps", "picp", "mpiw", "quantile_crossing_rate")
-    col_labels = ("RMSE", "MAE", "WMAPE", "RelMAE", "Pinball", "CRPS~", "PICP", "MPIW", "Cross")
+    cols = ("rmse", "mae", "wmape", "mase", "relmae_persistence", "pinball_loss", "crps", "wis", "coverage", "interval_width", "quantile_crossing_rate")
+    col_labels = ("RMSE", "MAE", "WMAPE", "MASE", "RelMAE", "Pinball", "CRPS", "WIS*", "Coverage", "Width", "Cross")
     col_header = f"{'Slice':<14}" + "".join(f"{lbl:>9}" for lbl in col_labels)
 
     def _print_block(title: str, mapping: Mapping[str, Mapping[str, Any]]) -> None:
@@ -292,6 +313,7 @@ def print_metrics_summary(
     if show_climate and "by_climate" in report:
         _print_block("By Climate (Köppen)", report["by_climate"])
 
+    print("WIS*: candidate raw support; group ratification pending.")
     print(f"{line}\n")
 
 
@@ -302,6 +324,8 @@ def save_evaluation_results(
     save_predictions: bool = False,
 ) -> dict[str, Path]:
 
+    if report_schema(report) != METRIC_SCHEMA:
+        raise ValueError("Export richiede metadati E.3.2; non riscrivere report storici.")
     out_dir = Path(output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -361,10 +385,19 @@ def build_comparison_table(
       - `section="by_step", group="step_3"` -> confronta solo il 3° orizzonte
     """
     rows: list[dict[str, Any]] = []
+    schemas = set()
 
     for item in reports:
         rep = load_evaluation_report(item) if isinstance(item, (str, Path)) else item
         meta = rep.get("metadata", {})
+        schema = report_schema(rep)
+        if schema == LEGACY_METRIC_SCHEMA or (schema is None and rep.get("overall")):
+            raise ValueError("Confronto legacy/non versionato: ricalcolare in una nuova sessione, senza riscrivere gli originali.")
+        schemas.add(schema)
+        if len(schemas) > 1:
+            raise ValueError("Non mescolare report versionati e non versionati.")
+        if "crps_quantile_approx" in metrics:
+            raise ValueError("Alias storico rimosso; scegliere wis oppure crps.")
 
         if section in ("overall", "macro_overall"):
             slice_dict = rep.get(section, {})
@@ -384,6 +417,8 @@ def build_comparison_table(
             "n_valid": slice_dict.get("n_valid"),
             "n_mase_valid": slice_dict.get("n_mase_valid"),
             "run_id": meta.get("run_id"),
+            "metric_schema": schema,
+            "forecast_kind": meta.get("forecast_kind"),
         }
         for m_name in metrics:
             val = slice_dict.get(m_name, np.nan)

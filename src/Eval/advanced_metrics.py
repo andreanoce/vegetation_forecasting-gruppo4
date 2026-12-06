@@ -10,12 +10,35 @@ LEAD_LABELS = ('01-05', '06-10', '11-15', '16-20', '21-25', '26-30', '31+')
 Q = np.array([.1, .5, .9])
 BOOT_SEED = 2026
 BOOT_REPS = 2000
-PROB_KEYS = frozenset(('pinball_loss', 'pinball_q10', 'pinball_q50', 'pinball_q90',
-                      'crps', 'crps_quantile_approx', 'wis', 'picp', 'mpiw',
-                      'calibration_error', 'quantile_calibration_error',
-                      'empirical_coverage_q10', 'empirical_coverage_q50',
-                      'empirical_coverage_q90', 'below_q10', 'above_q90'))
-
+PROB_KEYS = frozenset((
+    'above_q90',
+    'below_q10',
+    'calibration_error',
+    'coverage',
+    'crossing_rate',
+    'crps',
+    'crps_std',
+    'empirical_coverage_q10',
+    'empirical_coverage_q50',
+    'empirical_coverage_q90',
+    'interval_width',
+    'mpiw',
+    'picp',
+    'pinball_loss',
+    'pinball_loss_std',
+    'pinball_q0.10',
+    'pinball_q0.10_std',
+    'pinball_q0.50',
+    'pinball_q0.50_std',
+    'pinball_q0.90',
+    'pinball_q0.90_std',
+    'pinball_q10',
+    'pinball_q50',
+    'pinball_q90',
+    'quantile_calibration_error',
+    'quantile_crossing_rate',
+    'wis',
+))
 
 def require(ok, message):
     if not ok:
@@ -27,49 +50,152 @@ def lead_bins(days):
     require(np.issubdtype(days.dtype, np.integer) and (days > 0).all(), 'Lead interi positivi richiesti.')
     return np.searchsorted(BOUNDS, days, side='left')
 
-
 def checked_population(y, pred, valid, last, areas, climate, days, kind):
-    y, pred, last = (np.asarray(v, dtype=np.float64) for v in (y, pred, last))
-    valid, areas, climate, days = map(np.asarray, (valid, areas, climate, days))
-    n = len(y)
-    require(n > 0 and y.shape == valid.shape == (n, 3, 3) and pred.shape == (n, 3, 3, 3)
-            and last.shape == (n, 3) and areas.shape == climate.shape == (n,)
-            and days.shape == (n, 3), 'Shape non conformi.')
-    require(((valid == 0) | (valid == 1)).all() and valid.any(), 'Maschera non valida.')
-    valid = valid.astype(bool)
-    require(np.isfinite(y[valid]).all() and not np.isinf(last).any(), 'Target valido o anchor non finito.')
-    require(np.isfinite(pred).all() and (np.diff(pred, axis=-1) >= 0).all(), 'Quantili non finiti o crossing.')
-    require(kind in ('point_only', 'probabilistic'), 'Tipo di forecast non valido.')
-    if kind == 'point_only':
-        require(np.array_equal(pred[..., 0], pred[..., 1]) and np.array_equal(pred[..., 1], pred[..., 2]),
-                'Output point-only non degenere.')
-    bins = lead_bins(days)
-    require((np.diff(days, axis=1) > 0).all(), 'Lead non crescenti.')
-    require(all(str(v).strip() for v in areas) and all(str(v).strip() for v in climate), 'Metadati mancanti.')
-    return y, pred, valid, np.broadcast_to(last[:, None, :], y.shape), areas, climate, bins
+    y, pred, last = (
+        np.asarray(v, dtype=np.float64)
+        for v in (y, pred, last)
+    )
+    valid, areas, climate, days = map(
+        np.asarray, (valid, areas, climate, days)
+    )
 
+    require(
+        kind in ('point_only', 'probabilistic'),
+        'Tipo di forecast non valido.'
+    )
+
+    n = len(y)
+    allowed_q = (1, 3) if kind == 'point_only' else (3,)
+
+    require(
+        n > 0
+        and y.shape == valid.shape == (n, 3, 3)
+        and pred.ndim == 4
+        and pred.shape[:3] == y.shape
+        and pred.shape[-1] in allowed_q
+        and last.shape == (n, 3)
+        and areas.shape == climate.shape == (n,)
+        and days.shape == (n, 3),
+        'Shape non conformi.'
+    )
+
+    require(
+        ((valid == 0) | (valid == 1)).all() and valid.any(),
+        'Maschera non valida.'
+    )
+
+    valid = valid.astype(bool)
+
+    require(
+        np.isfinite(y[valid]).all()
+        and not np.isinf(last).any(),
+        'Target valido o anchor non finito.'
+    )
+
+    require(
+        np.isfinite(pred).all()
+        and (np.diff(pred, axis=-1) >= 0).all(),
+        'Quantili non finiti o crossing.'
+    )
+
+    # Compatibilita' con il formato point-only storico.
+    # I tre slot identici non rappresentano una distribuzione.
+    if kind == 'point_only' and pred.shape[-1] == 3:
+        require(
+            np.array_equal(pred[..., 0], pred[..., 1])
+            and np.array_equal(pred[..., 1], pred[..., 2]),
+            'Output point-only non degenere.'
+        )
+        pred = pred[..., 1:2]
+
+    bins = lead_bins(days)
+
+    require(
+        (np.diff(days, axis=1) > 0).all(),
+        'Lead non crescenti.'
+    )
+
+    require(
+        all(str(v).strip() for v in areas)
+        and all(str(v).strip() for v in climate),
+        'Metadati mancanti.'
+    )
+
+    # Supporto canonico E.3.2, in unita' VI raw.
+    # Per WIS la soglia resta candidata fino alla ratifica.
+    valid = valid & np.isfinite(y) & (np.abs(y) <= 1.0)
+
+    return (
+        y,
+        pred,
+        valid,
+        np.broadcast_to(last[:, None, :], y.shape),
+        areas,
+        climate,
+        bins,
+    )
 
 def slice_metrics(y, pred, valid, last, select, kind):
-    """Riusa le metriche canoniche; aggiunge code, bias e conteggi di supporto."""
+    """Metriche canoniche e diagnostiche sul medesimo supporto raw."""
+
     m = valid & select
-    result = compute_metrics_slice(y, pred, m, last_clear_bcast=last)
     n = int(m.sum())
-    result.update(wis=result['crps_quantile_approx'],
-                  bias_y_minus_pred=float((y[m]-pred[..., 1][m]).mean()) if n else np.nan,
-                  below_q10=float((y[m] < pred[..., 0][m]).mean()) if n else np.nan,
-                  above_q90=float((y[m] > pred[..., 2][m]).mean()) if n else np.nan,
-                  n_windows=int(m.any(axis=(1, 2)).sum()))
-    # Gli slot ripetuti sono una convenzione di formato, non una distribuzione.
+
     if kind == 'point_only':
-        for key in PROB_KEYS:
-            if key in result:
-                result[key] = np.nan
+        result = compute_metrics_slice(
+            y,
+            pred,
+            m,
+            last_clear_bcast=last,
+            quantiles=(0.5,),
+        )
+        median = pred[..., 0]
+
+    else:
+        result = compute_metrics_slice(
+            y,
+            pred,
+            m,
+            last_clear_bcast=last,
+        )
+        median = pred[..., 1]
+
+    result.update(
+        bias_y_minus_pred=(
+            float((y[m] - median[m]).mean())
+            if n else np.nan
+        ),
+        n_windows=int(m.any(axis=(1, 2)).sum()),
+    )
+
+    if kind == 'point_only':
+        # NaN mantiene lo schema tabellare senza attribuire
+        # significato probabilistico alla previsione puntuale.
+        result.update({key: np.nan for key in PROB_KEYS})
+
+    else:
+        result.update(
+            below_q10=(
+                float((y[m] < pred[..., 0][m]).mean())
+                if n else np.nan
+            ),
+            above_q90=(
+                float((y[m] > pred[..., 2][m]).mean())
+                if n else np.nan
+            ),
+        )
+
     return result
 
 
 def macro_average(rows, expected_groups):
     """Media equa delle metriche definite dei gruppi; supporto distinto per metrica."""
-    count_keys = {'n_valid', 'n_mase_valid', 'n_windows'}
+    count_keys = {
+        'n_items',
+        'n_valid',
+        'n_mase_valid',
+        'n_windows',
+    }
     out = {'n_groups': len(rows), 'n_groups_expected': expected_groups,
            'n_groups_nonempty': sum(row['n_valid'] > 0 for row in rows)}
     for key in rows[0]:
@@ -117,13 +243,31 @@ def summarize(y, pred, valid, last, areas, climate, days, kind):
         m = (areas == a)[:, None, None]
         r = add('by_area', a, m)
         arows.append(r)
-        # Statistiche sufficienti per la MAE/WIS pooled di repliche appaiate.
+        # Statistiche sufficienti sullo stesso supporto
+        # delle metriche canoniche E.3.2.
         sel = valid & m
+
         yt, pp = y[sel], pred[sel]
         err = yt[:, None] - pp
-        area_stats.append({'area': str(a), 'n_valid': int(sel.sum()),
-                           'n_windows': r['n_windows'], 'sum_abs': float(np.abs(err[:, 1]).sum()),
-                           'sum_wis': float((2/3)*np.maximum(Q*err, (Q-1)*err).sum()) if kind == 'probabilistic' else np.nan})
+
+        median_idx = 0 if kind == 'point_only' else 1
+
+        area_stats.append({
+            'area': str(a),
+            'n_valid': int(sel.sum()),
+            'n_windows': r['n_windows'],
+            'sum_abs': float(
+                np.abs(err[:, median_idx]).sum()
+            ),
+            'sum_wis': (
+                float(
+                    (2 / 3)
+                    * np.maximum(Q * err, (Q - 1) * err).sum()
+                )
+                if kind == 'probabilistic'
+                else np.nan
+            ),
+        })
     for level, group_rows in (('macro_index', index_rows), ('macro_area', arows)):
         macro = macro_average(group_rows, len(group_rows))
         macro['n_windows'] = int(valid.any(axis=(1, 2)).sum())

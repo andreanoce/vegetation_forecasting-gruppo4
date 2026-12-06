@@ -179,17 +179,18 @@ class TestA51(unittest.TestCase):
         with self.assertRaises(ValueError):
             criterion.from_batch(p, {"target_norm": y})
 
-    def test_metrics_and_aliases(self):
+    def test_metrics_and_distinct_scores(self):
         yt = np.full((2, 3, 3), .5)
         yp = np.full((2, 3, 3, 3), .6)
         last = np.full((2, 3), .4)
         report = compute_all_metrics(yt, yp, target_valid=np.ones_like(yt), last_clear_raw=last)
         m = report["overall"]
         for key, value in (("mae", .1), ("rmse", .1), ("wmape", .2), ("relmae_persistence", 1.),
-                           ("crps_quantile_approx", .1), ("pinball_loss", .05)):
+                           ("wis", .1), ("crps", .08), ("pinball_loss", .05)):
             self.assertAlmostEqual(m[key], value, places=8)
         self.assertEqual(m["mase"], m["relmae_persistence"])
-        self.assertEqual(m["crps"], m["crps_quantile_approx"])
+        self.assertNotEqual(m["crps"], m["wis"])
+        self.assertNotIn("crps_quantile_approx", m)
         with self.assertRaises(ValueError):
             compute_all_metrics(yt, yp)
 
@@ -203,7 +204,10 @@ class TestA51(unittest.TestCase):
         self.assertNotIn("overall", report)
         self.assertNotIn("y_true", report["predictions"])
         self.assertEqual(report["prediction_diagnostics"]["n_predictions"], 9)
-        self.assertEqual(report["prediction_diagnostics"]["quantile_crossing_rate"], 0.)
+        self.assertIsNone(report["prediction_diagnostics"]["quantile_crossing_rate"])
+        self.assertIsNone(report["prediction_diagnostics"]["mpiw"])
+        self.assertEqual(report["quantiles"], [0.5])
+        self.assertEqual(report["metadata"]["prediction_quantiles"], [0.1, 0.5, 0.9])
         with tempfile.TemporaryDirectory() as tmp:
             paths = save_evaluation_results(report, tmp, save_predictions=True)
             with np.load(paths["predictions"], allow_pickle=False) as data:
@@ -222,6 +226,13 @@ class TestA51(unittest.TestCase):
         self.assertEqual(report["overall"]["n_valid"], int(b["target_valid"].sum()))
         self.assertEqual(report["prediction_diagnostics"]["n_predictions"], 18)
         self.assertEqual(report["predictions"]["sample_ids"].tolist(), b["sample_ids"])
+        self.assertNotIn("wis", report["overall"])
+        self.assertNotIn("crps", report["overall"])
+        self.assertNotIn("quantile_crossing_rate", report["overall"])
+        np.testing.assert_allclose(
+            report["predictions"]["last_clear_target_raw"],
+            [[.5, .5, .35], [.5, .5, np.nan]], equal_nan=True,
+        )
         with self.assertRaises(ValueError):
             evaluate_model(model, [b, self.batch(labeled=False)], device=self.device)
 

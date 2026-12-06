@@ -46,7 +46,7 @@ def verify_case(folder, model, ablation, a, scaler, code):
         report=read_json(str(pre)+'_metrics.json');meta=report['metadata']
         require(meta['data']==prov['validation'][split] and meta['scaler']==scaler and meta['checkpoint']['sha256']==sha256(ckpath)
                 and meta['code']['code_sha256']==code and meta['device'].split(':')[0]==a.device,'Report non coerente.')
-        records[split]=check_prediction(str(pre)+'_predictions.npz',prov['validation'][split],report)
+        records[split]=check_prediction(str(pre)+'_predictions.npz',prov['validation'][split],report,allow_legacy=False)
     return ck,records,row
 
 
@@ -82,7 +82,7 @@ def main(argv=None):
                 # Tutte le ricette vengono ricostruite realmente dal checkpoint.
                 reload=root/(i+'_reload');run_child([sys.executable,'-m','Modelli.main','--mode','eval','--split','train_val_s','--ckpt',str(root/i/'best.pt'),'--device',a.device,'--val-batch',str(a.val_batch),'--run-dir',str(reload)],PROJECT_ROOT)
                 prefix=reload/f'{m}_train_val_s';report=read_json(str(prefix)+'_metrics.json')
-                same_record(records['train_val_s'],check_prediction(str(prefix)+'_predictions.npz',ck['provenance']['validation']['train_val_s'],report),pred=True)
+                same_record(records['train_val_s'],check_prediction(str(prefix)+'_predictions.npz',ck['provenance']['validation']['train_val_s'],report,allow_legacy=False),pred=True)
                 require(report['metadata']['checkpoint']['sha256']==sha256(root/i/'best.pt'),'Reload da checkpoint diverso.')
                 rec.update(status='verified',checkpoint_sha256=sha256(root/i/'best.pt'),n_parameters=row['n_parameters'],n_trainable_parameters=row['n_trainable_parameters'],optimizer_steps=row['train']['optimizer_steps'],reload_exact=True,elapsed_sec=time.perf_counter()-t0)
                 print(f'OK {i}: {m}/{ab}, {rec["n_trainable_parameters"]}/{rec["n_parameters"]} parametri attivi/totali, {rec["optimizer_steps"]} step; reload esatto.',flush=True)

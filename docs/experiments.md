@@ -55,7 +55,9 @@ Tutte le metriche di valutazione utilizzano target validi e predizioni in scala 
 | WMAPE | Somma degli errori assoluti divisa per somma dei valori assoluti dei target |
 | RelMAE | Rapporto tra MAE del modello e MAE della persistenza sugli stessi elementi con riferimento storico finito |
 | Pinball | Media delle loss sui quantili 0.1, 0.5, 0.9 |
-| WIS | Due volte la pinball media dei tre quantili; weighted interval score con un intervallo centrale all'80% |
+| WIS | Due volte la pinball media dei tre quantili 0.1, 0.5 e 0.9; criterio interno di ranking. Supporto raw candidato, soggetto a ratifica collegiale. |
+| MASE (docenti) | MAE del modello sul supporto valido divisa per MAE della persistenza sul supporto finito disponibile. |
+| CRPS (docenti) | Due volte l'integrale trapezoidale della pinball loss sui quantili disponibili, senza extrapolazione alle code. |
 | PICP | Frazione dei target compresi fra q10 e q90, estremi inclusi |
 | MPIW | Ampiezza media dell'intervallo q90 − q10 |
 | Lower/upper miss | Frequenza dei target sotto q10 o sopra q90 |
@@ -63,7 +65,54 @@ Tutte le metriche di valutazione utilizzano target validi e predizioni in scala 
 | Bias | Media di y − q50, positiva in caso di sottostima |
 | Crossing rate | Quota di elementi con almeno una violazione dell'ordine dei quantili |
 
-Le metriche con denominatore nullo o supporto assente sono N/A. I campi legacy `mase` e `crps` corrispondono rispettivamente a RelMAE rispetto alla persistenza (non MASE classico con denominatore in-sample) e all'approssimazione discreta CRPS a tre quantili (WIS, non CRPS integrale). Queste convenzioni devono essere confermate con i docenti prima della valutazione finale. I modelli point-only sono confrontati soltanto sulle metriche puntuali, non sulla WIS o sulla copertura degenere.
+Le metriche con denominatore nullo o supporto assente sono N/A.
+Le convenzioni correnti sono implementate nello schema
+`greenearthnet.metrics.e32.v1`, sulla base dello script
+`metrics.py` dei docenti e dell'intervento E.3.
+
+La valutazione avviene in unità VI raw per coppia
+finestra-step, per VI e split. Il supporto esclude target
+mascherati, non finiti o con valore assoluto superiore a 1.
+Gli estremi -1 e +1 sono inclusi; le predizioni non vengono
+clippate. I controlli strutturali del Data Contract restano
+obbligatori, inclusa la finitezza dei target dichiarati validi.
+
+- `mase`: definizione dello script docente. Il numeratore
+  usa tutti i target validi; il denominatore usa gli errori
+  della persistenza per cui l'anchor è disponibile.
+- `relmae_persistence`: errore relativo rispetto alla
+  persistenza calcolato sul supporto comune, distinto da MASE.
+- `crps`: approssimazione trapezoidale del CRPS secondo
+  lo script docente, distinta dalla WIS.
+- `wis`: metrica interna di ranking a tre quantili.
+  L'applicazione della soglia raw anche alla WIS è candidata
+  e richiede ratifica collegiale prima della campagna.
+- `coverage` e `interval_width`: convenzioni dei docenti;
+  `picp`, `mpiw` e le altre diagnostiche interne mantengono
+  le rispettive definizioni implementate.
+- `n_items` e `n_valid`: conteggi del supporto effettivamente
+  valutato; `n_mase_valid`: supporto della persistenza.
+
+Le aggregazioni macro e i breakdown sono diagnostiche interne
+e non sostituiscono le metriche pooled per VI e split.
+I modelli point-only sono valutati internamente con Q=1,
+senza attribuire loro WIS, CRPS, coverage, interval width
+o crossing probabilistici.
+
+Gli artefatti legacy conservano le precedenti convenzioni:
+in particolare, i vecchi campi `mase`, `crps` e
+`crps_quantile_approx` non hanno necessariamente la stessa
+semantica dei campi correnti. Rimangono verificabili
+esclusivamente in lettura e non possono alimentare una
+nuova campagna incompatibile o autorizzare un nuovo freeze.
+
+Le voci `MASE definition` e `CRPS definition` in
+`configs/experiment_plan.json` appartengono alle
+`open_questions` del piano storico. Il JSON è preservato
+byte per byte, incluso il suo hash vincolante.
+La risposta tecnica a tali questioni è documentata qui
+e nel Decision Log; non si modifica il piano scientifico,
+né si anticipa l'approvazione collegiale.
 
 ### Aggregazione e generalizzazione
 
@@ -87,7 +136,7 @@ Il **freeze finale** registra checkpoint derivati, fattori, banche residuali, ar
 | Due finaliste neurali, raw e calibrate | 4 |
 | **Totale** | **10** |
 
-Sono 30 combinazioni endpoint/split. Nessun tuning o cambio di endpoint dopo aver letto ID/OOD. L'eventuale inferenza Hidden usa solo l'endpoint designato; esporta `sample_ids` e `y_pred` raw `(B,3,3,3)` senza metriche. Il formato di consegna effettivo, i conteggi dello snapshot e le convenzioni MASE/CRPS devono essere confermati con i docenti. Eventuali modifiche al protocollo richiedono un aggiornamento versionato prima dell'accesso ai test.
+Sono 30 combinazioni endpoint/split. Nessun tuning o cambio di endpoint dopo aver letto ID/OOD. L'eventuale inferenza Hidden usa solo l'endpoint designato; esporta `sample_ids` e `y_pred` raw `(B,3,3,3)` senza metriche. Il formato di consegna effettivo e i conteggi dello snapshot restano da confermare con i docenti. MASE e CRPS seguono le convenzioni implementate in E.3 sulla base dello script docente. La popolazione WIS candidata richiede ratifica collegiale prima della campagna; rimangono obbligatorie le approvazioni esplicite del doppio freeze. Eventuali modifiche al protocollo richiedono un aggiornamento versionato prima dell'accesso ai test.
 
 Le verifiche di integrità e le approvazioni nominali sono controlli di processo, non firme crittografiche né una sandbox. Gli hash rilevano modifiche accidentali, non impediscono la riscrittura deliberata di file, codice e digest.
 

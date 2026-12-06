@@ -105,7 +105,7 @@ def freeze(approval, out):
     ridge_path=ridge/'ridge.json'; pins.update(f.pin_external(ridge/p for p in ('ridge.json','session.json','scaler.json','split_manifest.json','comparison.csv','comparison_macro.csv')))
     for split,pop in pops.items():
         for name in ('ridge_history_point','ridge_history_oof','ridge_weather_future_point'):
-            _,_,ev=verify_record(ridge,name,split,pop,stats,current['code_sha256'],sha256(ridge_path),rc['fit'],ridge=True);pins.update(ev)
+            _,_,ev=verify_record(ridge,name,split,pop,stats,current['code_sha256'],sha256(ridge_path),rc['fit'],ridge=True,allow_legacy=False);pins.update(ev)
     copies['ridge.json']=ridge_path
     # B1 e' stimata sul fit del primo seed42 finalista; deve essere gia' esportata.
     first=sorted(finalists)[0]; pp=Path(c['finalists'][first]['42']).resolve()/'persistence_prob.json'
@@ -121,7 +121,7 @@ def freeze(approval, out):
     s=dict(schema=f.SELECTION_SCHEMA,scope='internal_only',debug=False,identity=current,
            manifest_sha256=MANIFEST_SHA256,finalists=finalists,device=c['device'],batch=c['batch'],val_batch=c['val_batch'],
            designated_endpoint=a['designated_endpoint'],endpoints=f.expected_endpoints(list(finalists)),
-           conventions=a['conventions'],source_evidence=pins,artifacts=f.pin_local(out,copies))
+           approval_path=str(approval),source_evidence=pins,artifacts=f.pin_local(out,copies),**f.frozen_metric_identity())
     write_json(out/'selection.json',s)
     digest=sha256(out/'selection.json'); (out/'selection.sha256').write_text(digest+'\n',encoding='utf-8')
     print('FREEZE SELEZIONE:',out/'selection.json',digest,flush=True)
@@ -132,6 +132,8 @@ def evaluate_neural(model,dataset,scaler,device,batch,pop):
     from src.Eval import evaluate_model
     from src.Eval.contracts import make_loader
     r=evaluate_model(model,make_loader(dataset,batch),scaler=scaler,device=device,return_predictions=True)
+    from src.Eval.report_schema import require_current_report
+    require_current_report(r)
     b=r['predictions']
     require(np.array_equal(b['sample_ids'],pop['ids']) and np.array_equal(b['y_true'],pop['y'],equal_nan=True)
             and np.array_equal(b['target_valid'],pop['valid']) and np.array_equal(b['last_clear_target_raw'],pop['last'],equal_nan=True)
@@ -153,7 +155,7 @@ def internal_datasets(scaler, manifest):
 
 def metric_rows(pop,pred,name,role,kind='probabilistic'):
     rows,areas=summarize(pop['y'],pred,pop['valid'],pop['last'],pop['area'],pop['climate'],pop['days'],kind)
-    common=dict(model=name,split=role,kind=kind,debug=False)
+    common=dict(model=name,split=role,kind=kind,debug=False,metric_schema=f.METRIC_SCHEMA)
     return [dict(common,**r) for r in rows],[dict(common,**r) for r in areas]
 
 
@@ -168,7 +170,8 @@ def calibrate(selection, digest, out):
     require(scaler.source=='fit_only' and scaler.provenance['fit_id_sha256']==manifest['scaler_fit_id_sha256'],'Scaler diverso.')
     # Un solo tentativo autorizzato per selection; un fallimento resta documentato.
     require(not (sp.parent/'calibration_started.json').exists(),'Tentativo di calibration gia registrato: non ripetere senza revisione tecnica.')
-    out=start_dir(out,[sp.parent]);state=dict(schema='greenearthnet.calibration_session.v1',status='running',selection_sha256=digest)
+    out=start_dir(out,[sp.parent]);state=dict(schema=f.CALIBRATION_SESSION_SCHEMA,status='running',selection_sha256=digest,
+                                             **f.frozen_metric_identity())
     with (sp.parent/'calibration_started.json').open('x',encoding='utf-8') as lock:
         import json
         json.dump({'selection_sha256':digest,'calibration_dir':str(out)},lock,indent=2)
@@ -225,7 +228,8 @@ def calibrate(selection, digest, out):
         files=['ridge_calibration.json','calibration_metrics.csv','calibration_predictions.npz',*[m+'_calibrated.pt' for m in s['finalists']]]
         final=dict(schema=f.FINAL_SCHEMA,scope='official_frozen',debug=False,identity=s['identity'],manifest_sha256=MANIFEST_SHA256,
                    selection_path=str(sp),selection_sha256=digest,endpoints=s['endpoints'],designated_endpoint=s['designated_endpoint'],
-                   splits=list(f.OFFICIAL),device=s['device'],val_batch=s['val_batch'],artifacts=f.pin_local(out,files))
+                   splits=list(f.OFFICIAL),device=s['device'],val_batch=s['val_batch'],artifacts=f.pin_local(out,files),
+                   **f.frozen_metric_identity())
         write_json(out/'final.json',final); fd=sha256(out/'final.json')
         f.read_final(out/'final.json',fd,require_complete=False)
         (out/'final.sha256').write_text(fd+'\n',encoding='utf-8');state.update(status='completed',final_sha256=fd)
@@ -272,7 +276,10 @@ def official_dir(root, digest, retry_reason):
         for i,p in enumerate(attempts,1):
             require(p.name==f'official_attempt_{i:03d}','Registro tentativi non consecutivo.')
             r=read_json(p/'session.json')
-            require(r.get('status')=='failed' and r.get('final_sha256')==digest,'Campagna completata, in corso o freeze diverso: retry bloccato.')
+            require(r.get('schema')==f.OFFICIAL_SESSION_SCHEMA
+                    and r.get('status')=='failed' and r.get('final_sha256')==digest,
+                    'Campagna completata, in corso, legacy o freeze diverso: retry bloccato.')
+            f.check_frozen_metric_identity(r)
     else:require(not retry_reason,'Nessun tentativo precedente da ripetere.')
     out=root/f'official_attempt_{len(attempts)+1:03d}'
     out.mkdir(exist_ok=False)
@@ -286,8 +293,9 @@ def evaluate_official(final_path,digest,*,execute=False,retry_reason=None):
     verify_metadata_snapshot(load_manifest())
     scaler,device,models,ridge,bank=load_endpoints(fp,final,sp,s)
     out=official_dir(fp.parent,digest,retry_reason)
-    state=dict(schema='greenearthnet.official_evaluation.v1',status='running',final_sha256=digest,
-               endpoints=final['endpoints'],designated_endpoint=final['designated_endpoint'],retry_reason=retry_reason)
+    state=dict(schema=f.OFFICIAL_SESSION_SCHEMA,status='running',final_sha256=digest,
+               endpoints=final['endpoints'],designated_endpoint=final['designated_endpoint'],retry_reason=retry_reason,
+               **f.frozen_metric_identity())
     write_json(out/'session.json',state);t0=time.perf_counter()
     try:
         from src.Prep.dataset import GreenEarthNetDataset
@@ -307,7 +315,7 @@ def evaluate_official(final_path,digest,*,execute=False,retry_reason=None):
                 for ref,metric in [('persistence','mae'),('persistence_prob','wis'),('ridge_history_oof','wis')]:
                     if name==ref or (metric=='wis' and name in f.POINT_ONLY):continue
                     b=paired_area_bootstrap(stats[ref],stats[name],metric)
-                    boots.append(dict(split=split,reference=ref,model=name,**b))
+                    boots.append(dict(split=split,reference=ref,model=name,metric_schema=f.METRIC_SCHEMA,**b))
             del ds,pop,preds
         table=pd.DataFrame(rows);table.to_csv(out/'metrics.csv',index=False)
         table[table.level=='overall'].to_csv(out/'comparison.csv',index=False)
@@ -346,8 +354,9 @@ def predict_hidden(final_path,digest,data_dir,out,*,execute=False):
         x,l=ridge_inputs(ds);pred=predict_quantiles(ridge['history'],x[...,:len(H)],l,bank)
     require(np.isfinite(pred).all() and (np.diff(pred,axis=-1)>=0).all() and pred.shape==(len(ids),3,3,3),'Output hidden non valido.')
     dest.mkdir(parents=True,exist_ok=False);np.savez_compressed(dest/'predictions.npz',sample_ids=ids,y_pred=pred)
-    write_json(dest/'session.json',dict(schema='greenearthnet.hidden_predict.v1',status='completed',final_sha256=digest,
-               endpoint=name,n_windows=len(ids),artifact_sha256=sha256(dest/'predictions.npz'),format='internal_raw_quantiles_with_sample_ids'))
+    write_json(dest/'session.json',dict(schema=f.HIDDEN_SESSION_SCHEMA,status='completed',final_sha256=digest,
+               endpoint=name,n_windows=len(ids),artifact_sha256=sha256(dest/'predictions.npz'),format='internal_raw_quantiles_with_sample_ids',
+               **f.frozen_metric_identity()))
     print('Hidden predict completato; formato consegna docente da confermare.')
 
 
@@ -357,6 +366,8 @@ def parse_args(argv=None):
     a=sub.add_parser('freeze',allow_abbrev=False);a.add_argument('--approval',type=Path,required=True);a.add_argument('--run-dir',type=Path,required=True)
     for mode in ('check-selection','calibrate','check-final','evaluate','predict-hidden'):
         a=sub.add_parser(mode,allow_abbrev=False);a.add_argument('--manifest',type=Path,required=True);a.add_argument('--sha256',required=True)
+        if mode in ('check-selection','check-final'):
+            a.add_argument('--legacy-readonly',action='store_true',help='Verifica storica v1; non autorizza alcuna esecuzione.')
         if mode in ('calibrate','predict-hidden'):a.add_argument('--run-dir',type=Path,required=True)
         if mode=='evaluate':a.add_argument('--execute-official',action='store_true');a.add_argument('--retry-reason')
         if mode=='predict-hidden':a.add_argument('--execute-hidden',action='store_true');a.add_argument('--data-dir',type=Path,required=True)
@@ -379,9 +390,19 @@ def main(argv=None):
             else:raise RuntimeError(f'Gate {name} non attivo.')
         print('VALIDAZIONE P.5.6: checkpoint debug rifiutato, nessun accesso a calibration/test.')
     elif a.mode=='freeze':freeze(a.approval,a.run_dir)
-    elif a.mode=='check-selection':f.read_selection(a.manifest,a.sha256);print('Freeze selezione verificato; nessun accesso ufficiale.')
+    elif a.mode=='check-selection':
+        if a.legacy_readonly:
+            f.inspect_legacy_selection(a.manifest,a.sha256)
+            print('Freeze storico verificato in sola lettura; non autorizza calibration.')
+        else:
+            f.read_selection(a.manifest,a.sha256);print('Freeze selezione verificato; nessun accesso ufficiale.')
     elif a.mode=='calibrate':calibrate(a.manifest,a.sha256,a.run_dir)
-    elif a.mode=='check-final':f.read_final(a.manifest,a.sha256);print('Freeze finale verificato; nessun accesso ufficiale.')
+    elif a.mode=='check-final':
+        if a.legacy_readonly:
+            f.inspect_legacy_final(a.manifest,a.sha256)
+            print('Freeze storico verificato in sola lettura; non autorizza V o hidden.')
+        else:
+            f.read_final(a.manifest,a.sha256);print('Freeze finale verificato; nessun accesso ufficiale.')
     elif a.mode=='evaluate':evaluate_official(a.manifest,a.sha256,execute=a.execute_official,retry_reason=a.retry_reason)
     else:predict_hidden(a.manifest,a.sha256,a.data_dir,a.run_dir,execute=a.execute_hidden)
 

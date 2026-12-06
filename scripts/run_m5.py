@@ -15,6 +15,7 @@ from Modelli.campaign_design import passes, score
 from Modelli.pipeline import require, read_json, write_json, sha256, output_path, load_fixed_checkpoint
 from src.config import DATA_DIR
 from src.Eval.ridge import hash_ids
+from src.Eval.report_schema import METRIC_SCHEMA
 from run_campaign import verify_completed_campaign, open_campaign, Evidence, root_path, exclusive, run_attempt, SUMMARY
 from scripts.run_advanced_evaluation import verify_record, INTERNAL
 
@@ -86,11 +87,11 @@ def verify_run(folder,r,evidence):
     for label,group in [('class',class_pop),('other',other_pop)]:
         for s,pop in group.items():
             for name in MODELS:
-                pred,report,ev=verify_record(folder,name,s+'_'+label,pop,stats,c['identity']['code_sha256'],sha256(ckpaths[name]),roles['fit'])
+                pred,report,ev=verify_record(folder,name,s+'_'+label,pop,stats,c['identity']['code_sha256'],sha256(ckpaths[name]),roles['fit'],allow_legacy=False)
                 require(report['metadata']['device'].split(':')[0]==c['device'],'Backend M5 non conforme.')
                 pins.update(ev);pins.update(f.pin_external([folder/f'{name}_{s}_{label}_metrics.csv']))
-                wis=float(report['overall']['crps_quantile_approx']);mae=float(report['overall']['mae'])
-                rows_out.append(dict(climate=r['climate'],seed=r['seed'],group=label,split=s,model=name,n_valid=int(pop['valid'].sum()),wis=wis,mae=mae))
+                wis=float(report['overall']['wis']);mae=float(report['overall']['mae'])
+                rows_out.append(dict(climate=r['climate'],seed=r['seed'],group=label,split=s,model=name,n_valid=int(report['overall']['n_valid']),wis=wis,mae=mae,metric_schema=METRIC_SCHEMA))
                 if label=='class':class_scores[name]['wis_'+s[-1]]=wis
     f.check_external(pins)
     return dict(recipe=r,run_dir=str(folder),steps_per_variant=steps,trained_variants=len(VARIANTS),class_scores=class_scores,metrics=rows_out),pins
@@ -104,7 +105,7 @@ def execute(campaign,out,*,execute_m5=False,retry_reason=None):
     require(not (out.is_relative_to(root) or root.is_relative_to(out)), 'M5 deve essere separata dalla campagna M0-M4.')
     if not out.exists():output_path(out,DATA_DIR).mkdir(parents=True,exist_ok=False)
     out=root_path(out);evidence=Evidence(root,c);_,pops,_,rows=evidence.populations(0)
-    eligible=m5_eligible(rows,pops,p);meta=dict(schema='greenearthnet.m5.v1',scope='internal_only',campaign=str(root/SUMMARY),campaign_sha256=sha256(root/SUMMARY),identity=c['identity'],eligible=eligible)
+    eligible=m5_eligible(rows,pops,p);meta=dict(schema='greenearthnet.m5.v2',metric_schema=METRIC_SCHEMA,scope='internal_only',campaign=str(root/SUMMARY),campaign_sha256=sha256(root/SUMMARY),identity=c['identity'],eligible=eligible)
     with exclusive(out):
         if (out/'m5.json').exists():require(read_json(out/'m5.json')==meta,'M5 gia associata a una campagna diversa.')
         else:

@@ -17,6 +17,7 @@ import pandas as pd
 import seaborn as sns
 
 from src.Eval.evaluator import _sanitize_prefix, build_comparison_table, load_evaluation_report
+from src.Eval.report_schema import METRIC_SCHEMA, report_schema, metric_inputs
 from src.Eval.metrics import (
     CLIMATE_CLASSES,
     QUANTILES,
@@ -29,11 +30,13 @@ METRIC_LABELS: dict[str, str] = {
     "rmse": "RMSE",
     "mae": "MAE",
     "wmape": "WMAPE",
-    "mase": "RelMAE vs Persistence",
+    "mase": "MASE (teacher)",
     "relmae_persistence": "RelMAE vs Persistence",
     "pinball_loss": "Pinball Loss",
-    "crps": "CRPS approximation (3 quantiles)",
-    "crps_quantile_approx": "CRPS approximation (3 quantiles)",
+    "crps": "CRPS (trapezoidal)",
+    "wis": "WIS (candidate support)",
+    "coverage": "Coverage",
+    "interval_width": "Interval Width",
     "picp": "PICP (Coverage)",
     "calibration_error": "Calibration Error",
     "mpiw": "MPIW (Interval Width)",
@@ -84,9 +87,16 @@ def _as_comparison_df(
     metrics: Sequence[str],
 ) -> pd.DataFrame:
     """Normalizza in DataFrame sia una tabella già pronta sia una sequenza di report/JSON."""
+    if "crps_quantile_approx" in metrics:
+        raise ValueError("Alias storico rimosso; scegliere wis oppure crps.")
     if isinstance(data, pd.DataFrame):
+        if "metric_schema" not in data or not (data["metric_schema"] == METRIC_SCHEMA).all():
+            raise ValueError("Grafici di confronto richiedono una tabella E.3.2 versionata.")
         return data.copy()
-    return build_comparison_table(reports=data, section="overall", metrics=metrics)
+    table = build_comparison_table(reports=data, section="overall", metrics=metrics)
+    if "metric_schema" not in table or not (table["metric_schema"] == METRIC_SCHEMA).all():
+        raise ValueError("Grafici di confronto richiedono report E.3.2 versionati.")
+    return table
 
 
 def _plot_grouped_bars(
@@ -181,9 +191,11 @@ def plot_model_comparison(
         raise ValueError(f"Impossibile generare il confronto: metrica '{metric}' assente o DataFrame vuoto.")
 
     ref_line: tuple[float, str] | None = None
-    if metric in ("mase", "relmae_persistence"):
+    if metric == "relmae_persistence":
         ref_line = (1.0, "Persistence (RelMAE = 1.0)")
-    elif metric == "picp":
+    elif metric == "mase":
+        ref_line = (1.0, "MASE = 1 (ratio reference)")
+    elif metric in ("picp", "coverage"):
         ref_line = (0.80, "Nominal Coverage (0.80)")
 
     with sns.axes_style("whitegrid"):
@@ -212,6 +224,10 @@ def plot_horizon_degradation(
     Mostra l'andamento della metrica da step_1 a step_3 separatamente per ogni indice
     (NDVI, GNDVI, EVI) e per la media complessiva (overall).
     """
+    if report_schema(report) != METRIC_SCHEMA:
+        raise ValueError("Grafico per orizzonte: report E.3.2 versionato richiesto.")
+    if metric not in report.get("overall", {}):
+        raise ValueError(f"Metrica non applicabile: {metric}")
     by_step = report.get("by_step", {})
     by_st = report.get("by_step_and_target", {})
     if not by_step or not by_st:
@@ -266,9 +282,11 @@ def plot_horizon_degradation(
             label="Overall",
         )
 
-        if metric in ("mase", "relmae_persistence"):
+        if metric == "relmae_persistence":
             ax.axhline(1.0, color="#c0392b", linestyle=":", linewidth=1.3, label="Persistence (1.0)")
-        elif metric == "picp":
+        elif metric == "mase":
+            ax.axhline(1.0, color="#c0392b", linestyle=":", linewidth=1.3, label="MASE = 1")
+        elif metric in ("picp", "coverage"):
             ax.axhline(0.80, color="#c0392b", linestyle=":", linewidth=1.3, label="Nominal (0.80)")
 
         ax.set_xticks(x)
@@ -279,8 +297,8 @@ def plot_horizon_degradation(
         if title is not None:
             resolved_title = title
         elif metric in ("mase", "relmae_persistence"):
-            resolved_title = f"Relative MAE vs Persistence — {model_name} [{split_name}]"
-        elif metric == "picp":
+            resolved_title = f"{_metric_label(metric)} — {model_name} [{split_name}]"
+        elif metric in ("picp", "coverage"):
             resolved_title = f"Coverage Across Horizons ({_metric_label(metric)}) — {model_name} [{split_name}]"
         else:
             resolved_title = f"Horizon Degradation ({_metric_label(metric)}) — {model_name} [{split_name}]"
@@ -305,6 +323,8 @@ def plot_climate_breakdown(
     Grafico a barre orizzontali ordinato per classe climatica di Köppen, con conteggio campioni
     e linea verticale di riferimento sulla media complessiva (utile per analizzare ood_s).
     """
+    if report_schema(report) != METRIC_SCHEMA:
+        raise ValueError("Grafico climatico: report E.3.2 versionato richiesto.")
     by_climate = report.get("by_climate", {})
     if not by_climate:
         raise ValueError("Il report non contiene 'by_climate' (passa climate_idx all'evaluator).")
@@ -394,6 +414,8 @@ def plot_calibration_summary(
       - un DataFrame / lista di report (confronta modelli su val_id, ood_s, ood_t).
     """
     if isinstance(data, Mapping):
+        if report_schema(data) != METRIC_SCHEMA or data.get("metadata", {}).get("forecast_kind") != "probabilistic":
+            raise ValueError("Calibrazione richiede report probabilistico E.3.2.")
         meta = data.get("metadata", {})
         model_name = meta.get("model_name", "Model")
         split_name = meta.get("split", "eval")
@@ -489,6 +511,8 @@ def plot_reliability_diagram(
         return q_arr, emp, ece
 
     if isinstance(data, Mapping):
+        if report_schema(data) != METRIC_SCHEMA or data.get("metadata", {}).get("forecast_kind") != "probabilistic":
+            raise ValueError("Reliability richiede report probabilistico E.3.2.")
         meta = data.get("metadata", {})
         model_name = meta.get("model_name", "Model")
         split_name = meta.get("split", "eval")
@@ -509,7 +533,11 @@ def plot_reliability_diagram(
     else:
         for item in data:
             rep = load_evaluation_report(item) if isinstance(item, (str, Path)) else item
+            if report_schema(rep) != METRIC_SCHEMA:
+                raise ValueError("Reliability: report E.3.2 versionato richiesto.")
             meta = rep.get("metadata", {})
+            if meta.get("forecast_kind") == "point_only":
+                continue
             lbl = f"{meta.get('model_name', 'Model')} [{meta.get('split', 'eval')}]"
             q_vals = rep.get("quantiles", QUANTILES)
             slice_dict = rep.get(section, rep.get("overall", {}))
@@ -633,6 +661,7 @@ def plot_forecast_examples(
         valid_mask = (_to_numpy(target_valid, dtype=np.float64) > 0.5) & np.isfinite(yt)
     else:
         valid_mask = np.isfinite(yt)
+    valid_mask &= np.abs(yt) <= 1.0
 
     lc = _to_numpy(last_clear_raw, dtype=np.float64) if last_clear_raw is not None else None
     c_idx_arr = _to_numpy(climate_idx, dtype=np.int64) if climate_idx is not None else None
@@ -716,14 +745,15 @@ def plot_forecast_examples(
                     )
 
                 # Banda [q_low, q_high] (ordinata per evitare glitch in caso di quantile crossing) e mediana q50
-                ax.fill_between(
-                    steps_x,
-                    y_low,
-                    y_high,
-                    color="#3498db",
-                    alpha=0.25,
-                    label=pi_label,
-                )
+                if len(q_arr) > 1:
+                    ax.fill_between(
+                        steps_x,
+                        y_low,
+                        y_high,
+                        color="#3498db",
+                        alpha=0.25,
+                        label=pi_label,
+                    )
                 ax.plot(
                     steps_x,
                     y_med,
@@ -731,7 +761,7 @@ def plot_forecast_examples(
                     marker="o",
                     linewidth=2.0,
                     markersize=5,
-                    label="Predicted q50",
+                    label="Point forecast" if len(q_arr) == 1 else "Predicted q50",
                 )
 
                 # Valori reali validi
@@ -815,6 +845,8 @@ def generate_all_report_plots(
     saved: dict[str, Path] = {}
 
     for m_name in horizon_metrics:
+        if m_name not in report.get("overall", {}):
+            continue
         p = plot_horizon_degradation(
             report=report,
             metric=m_name,
@@ -837,13 +869,14 @@ def generate_all_report_plots(
         except ValueError:
             pass
 
-    p_cal = plot_calibration_summary(
-        data=report,
-        save_path=out_dir / f"{prefix}_calibration.png",
-        dpi=dpi,
-    )
-    if p_cal is not None:
-        saved["calibration"] = p_cal
+    if report.get("metadata", {}).get("forecast_kind") == "probabilistic":
+        p_cal = plot_calibration_summary(
+            data=report,
+            save_path=out_dir / f"{prefix}_calibration.png",
+            dpi=dpi,
+        )
+        if p_cal is not None:
+            saved["calibration"] = p_cal
 
     rep_quantiles = report.get("quantiles", QUANTILES)
     first_cov_key = f"empirical_coverage_q{int(round(float(rep_quantiles[0]) * 100)):02d}"
@@ -861,15 +894,19 @@ def generate_all_report_plots(
 
     preds_bundle = predictions if predictions is not None else report.get("predictions")
     if preds_bundle is not None and "y_true" in preds_bundle and "y_pred" in preds_bundle:
+        kind = meta.get("forecast_kind")
+        metric_pred, metric_q = metric_inputs(
+            preds_bundle["y_pred"], kind, meta.get("prediction_quantiles", QUANTILES)
+        )
         p_ex = plot_forecast_examples(
             y_true=preds_bundle["y_true"],
-            y_pred=preds_bundle["y_pred"],
+            y_pred=metric_pred,
             target_valid=preds_bundle.get("target_valid"),
             last_clear_raw=preds_bundle.get("last_clear_target_raw"),
             climate_idx=preds_bundle.get("climate_idx"),
             n_examples=n_examples,
             selection="random",
-            quantiles=report.get("quantiles", QUANTILES),
+            quantiles=metric_q,
             model_name=model_name,
             split_name=split_name,
             save_path=out_dir / f"{prefix}_examples.png",

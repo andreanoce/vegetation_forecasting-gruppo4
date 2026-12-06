@@ -48,10 +48,14 @@ def _to_numpy_float64(arr: Any) -> np.ndarray:
 class DeterministicPersistenceBaseline(nn.Module):
     """
     Baseline di persistenza deterministica: ripete l'ultimo valore clear-sky osservato
-    su tutti gli orizzonti futuri (H=3) e su tutti i quantili (Q=3).
+    su tutti gli orizzonti futuri. Gli slot Q=3 identici sono solo trasporto;
+    l'evaluator li riduce a Q=1 prima del calcolo delle metriche.
 
-    RelMAE vs persistence = 1 se il denominatore e' definito; non MASE classico.
+    RelMAE = 1 sul supporto comune se il denominatore e' definito.
+    MASE docente puo' differire quando manca un anchor.
     """
+
+    forecast_kind = "point_only"
 
     def __init__(
         self,

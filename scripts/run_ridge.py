@@ -63,6 +63,7 @@ def main(argv=None):
     from src.Eval import build_comparison_table
     from src.Eval.metrics import compute_all_metrics
     from src.Eval.evaluator import save_evaluation_results
+    from src.Eval.report_schema import metric_inputs, metric_metadata
     a = parse_args(argv)
     out = output_path(a.run_dir, DATA_DIR)
     out.mkdir(parents=True, exist_ok=False)
@@ -127,19 +128,22 @@ def main(argv=None):
                 (NAMES[2], ck['weather'], x, None)):
                 p = predict_quantiles(model, features, last, bank)
                 climate = np.asarray([CLIMATE_TO_IDX.get(c,0) for c in data['climate']])
-                report = compute_all_metrics(y, p, target_valid=valid, last_clear_raw=last, climate_idx=climate)
+                kind = 'point_only' if bank is None else 'probabilistic'
+                metric_pred, metric_q = metric_inputs(p, kind)
+                report = compute_all_metrics(y, metric_pred, target_valid=valid, last_clear_raw=last,
+                                             climate_idx=climate, quantiles=metric_q)
                 report['metadata'] = dict(model_name=name, split=split, n_samples=len(y),
                     run_id=out.name, inference_only=False, debug=bool(a.limit), device='cpu',
                     data=data['provenance'], baseline_fit=ck['fit'], scaler=ck['scaler'], code=state['code'],
                     manifest_sha256=MANIFEST_SHA256, checkpoint={'sha256':state['checkpoint_sha256']},
-                    distribution='oof' if bank is not None else 'point_only')
+                    distribution='oof' if bank is not None else 'point_only', **metric_metadata(kind))
                 report['predictions'] = dict(sample_ids=data['ids'], y_true=y, y_pred=p, target_valid=valid,
                     last_clear_raw=last, climate_idx=climate, area=data['areas'], lead_days=data['leads'])
                 paths = save_evaluation_results(report, out, save_predictions=True)
                 check_prediction(paths['predictions'], data['provenance'], report)
                 report.pop('predictions')
                 reports.append(report)
-                print(name, split, 'MAE=', report['overall']['mae'], 'WIS=', report['overall']['crps_quantile_approx'], flush=True)
+                print(name, split, 'MAE=', report['overall']['mae'], 'WIS=', report['overall'].get('wis', 'n/a'), flush=True)
         build_comparison_table(reports, save_csv_path=out/'comparison.csv')
         build_comparison_table(reports, section='macro_overall', save_csv_path=out/'comparison_macro.csv')
         state['status'] = 'completed'

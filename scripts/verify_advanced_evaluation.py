@@ -8,12 +8,16 @@ import numpy as np
 import pandas as pd
 from Modelli.pipeline import read_json, require, sha256, INTERNAL
 from scripts.run_advanced_evaluation import SCHEMA, TABLES, POINT_ONLY
+from src.Eval.advanced_metrics import PROB_KEYS
+from src.Eval.report_schema import METRIC_SCHEMA
 
 
 def verify(root):
     root = Path(root).resolve()
     s = read_json(root/'session.json')
-    require(s['schema'] == SCHEMA and s['status'] == 'completed' and s['scope'] == 'internal_only', 'Sessione non completata.')
+    legacy = s.get('schema') == 'greenearthnet.advanced_evaluation.v1' and 'metric_schema' not in s
+    require((legacy or (s.get('schema') == SCHEMA and s.get('metric_schema') == METRIC_SCHEMA))
+            and s['status'] == 'completed' and s['scope'] == 'internal_only', 'Schema/sessione non conforme.')
     require(set(s['outputs']) == set(TABLES), 'Tabelle mancanti o inattese.')
     for path, digest in s['inputs'].items():
         require(sha256(path) == digest, f'Sorgente modificata: {path}')
@@ -27,6 +31,14 @@ def verify(root):
     overall = m[m.level == 'overall']
     require(len(overall) == 14 and not overall.duplicated(['split','model']).any(), 'Report overall incompleti.')
     require(not p.duplicated(['split','sample_id']).any(), 'Popolazione con ID duplicati.')
+    if not legacy:
+        require(all('metric_schema' in table and (table.metric_schema == METRIC_SCHEMA).all()
+                    for table in tables.values()), 'Schema CSV non coerente.')
+        require('n_declared_valid' in p and (p.n_valid >= 0).all() and
+                (p.n_valid <= p.n_declared_valid).all() and (p.n_declared_valid <= 9).all(),
+                'Supporto raw/dichiarato incoerente.')
+        require('n_items' in m and (m.n_items == m.n_valid).all(), 'Conteggi E.3.2 incoerenti.')
+        require(PROB_KEYS <= set(m.columns) and 'crps_quantile_approx' not in m.columns, 'Schema tabella metriche incoerente.')
     for split in INTERNAL:
         pop = p[p.split == split]
         digest = hashlib.sha256(''.join(i+'\n' for i in pop.sample_id).encode()).hexdigest()
@@ -45,7 +57,10 @@ def verify(root):
             macro = q[q.level == level]
             require(len(macro) == 1 and np.isclose(macro.mae.iloc[0], q[q.level == source].mae.mean(), rtol=1e-10, atol=1e-12), 'Macro MAE non coerente.')
         if row.model in POINT_ONLY:
-            require(q.wis.isna().all() and q.picp.isna().all() and q.mpiw.isna().all(), 'Intervalli point-only interpretati come probabilistici.')
+            keys = ('wis','picp','mpiw') if legacy else tuple(sorted(PROB_KEYS))
+            require(q[list(keys)].isna().all().all(), 'Intervalli point-only interpretati come probabilistici.')
+            if not legacy:
+                require(z.sum_wis.isna().all(), 'Statistiche WIS point-only non valide.')
         else:
             require(np.isclose(z.sum_wis.sum()/row.n_valid, row.wis, rtol=1e-10, atol=1e-12), 'WIS pooled non coerente.')
             v = q[q.n_valid > 0]

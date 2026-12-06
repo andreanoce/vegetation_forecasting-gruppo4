@@ -18,6 +18,7 @@ def verify_reload(path, result, model, split='train_val_s'):
             'Reload con checkpoint, dati o scaler diversi.')
     original_report = next(r for r in result['reports'] if r['metadata']['model_name']==model and r['metadata']['split']==split)
     require(meta['device']==original_report['metadata']['device'], 'Confrontare lo stesso backend.')
+    require(meta.get('metric_schema') == original_report['metadata'].get('metric_schema'), 'Reload con schema metriche diverso.')
     old = result['records'][(split,model)]
     new = check_prediction(path/f'{model}_{split}_predictions.npz',ck['provenance']['validation'][split],report)
     require(old[0]==new[0] and np.array_equal(old[1],new[1],equal_nan=True) and
@@ -58,9 +59,22 @@ def main():
             name,split=row['model'],row['split']; rsource=results[name] if name in results else first
             report=next(r for r in rsource['reports'] if r['metadata']['model_name']==name and r['metadata']['split']==split)
             metrics=report['macro_overall' if file=='comparison_macro.csv' else 'overall']
-            for key in ('mae','rmse','crps','picp','mpiw'):
-                if key in row and metrics.get(key) is not None:
-                    require(np.isclose(float(row[key]),float(metrics[key]),rtol=1e-8,atol=1e-12),f'{file}: {name}/{split}/{key} non coincide.')
+            schema = report['metadata'].get('metric_schema')
+            if schema is not None:
+                from src.Eval.evaluator import DEFAULT_SUMMARY_METRICS
+                require(row.get('metric_schema') == schema and
+                        row.get('forecast_kind') == report['metadata'].get('forecast_kind'), 'Schema CSV non coerente.')
+                for key in DEFAULT_SUMMARY_METRICS:
+                    require(key in row, f'Metrica mancante nel CSV: {key}')
+                    value = metrics.get(key)
+                    if value is None:
+                        require(row[key] == '', f'Metrica non applicabile: {key}')
+                    else:
+                        require(np.isclose(float(row[key]),float(value),rtol=1e-8,atol=1e-12),f'{file}: {name}/{split}/{key} non coincide.')
+            else:
+                for key in ('mae','rmse','crps','picp','mpiw'):
+                    if key in row and metrics.get(key) is not None:
+                        require(np.isclose(float(row[key]),float(metrics[key]),rtol=1e-8,atol=1e-12),f'{file}: {name}/{split}/{key} non coincide.')
     print(f'OK: {len(names)} modelli, {len(expected)} report, baseline uniche, hash, scaler e popolazioni appaiate.')
     for path,name in ((a.reload_cnn,'cnn_grud'),(a.reload_tft,'tft')):
         if path is not None:
