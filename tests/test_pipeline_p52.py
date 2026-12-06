@@ -59,7 +59,7 @@ def fixture(folder, model, args):
     p.write_json(folder/'calibration_reserved.json', reserved)
     p.write_json(folder/'persistence_prob.json', {'fit_provenance': fit})
     p.write_json(folder/'history.json', [{'selection_reduction':'equal','train':{'skipped_batches':0},
-                 'validation':{s:{'loss':float(i+1),'skipped_batches':0} for i,s in enumerate(p.INTERNAL)},'selection_loss':1.5}])
+                 'validation':{s:{'loss':float(i+1),'skipped_batches':0} for i,s in enumerate(p.INTERNAL)},'selection_loss':float(sum(range(1,len(p.INTERNAL)+1)))/len(p.INTERNAL)}])
     for file in ('comparison.csv','comparison_macro.csv'):
         (folder/file).write_text('fixture')
     for split, ids in records.items():
@@ -117,7 +117,7 @@ class TestPipelineP52(unittest.TestCase):
     def test_invalid_args_and_official_gate(self):
         for argv in [ ['--mode','eval','--split','val_id','--ckpt','x','--run-dir','r'],
                       ['--mode','eval','--split','custom','--ckpt','x','--run-dir','r'],
-                      ['--mode','eval','--split','train_val_s','--ckpt','x','--run-dir','r','--limit','1'],
+                      ['--mode','eval','--split','train_val','--ckpt','x','--run-dir','r','--limit','1'],
                       ['--mode','pipeline','--run-dir','r','--limit','0'],
                       ['--mode','pipeline','--run-dir','r','--split','train'],
                       ['--mode','predict','--split','custom','--ckpt','x','--run-dir','r'],
@@ -135,10 +135,10 @@ class TestPipelineP52(unittest.TestCase):
             with self.assertRaises(ValueError):p.output_path(root/'run',data)
 
     def test_reload_dispatch(self):
-        a=p.parse_args(['--mode','eval','--split','train_val_t','--ckpt','a.pt','--run-dir','r'])
+        a=p.parse_args(['--mode','eval','--split','train_val','--ckpt','a.pt','--run-dir','r'])
         cmd=p.inference_command(a,Path('r'))
         self.assertNotIn('--scaler-path',cmd);self.assertNotIn('--limit',cmd)
-        self.assertEqual(cmd[cmd.index('--split')+1],'train_val_t')
+        self.assertEqual(cmd[cmd.index('--split')+1],'train_val')
 
     def test_dry_run_no_output(self):
         with tempfile.TemporaryDirectory() as d:
@@ -149,11 +149,11 @@ class TestPipelineP52(unittest.TestCase):
     def test_check_prediction_rejects_tamper(self):
         with tempfile.TemporaryDirectory() as d:
             folder=Path(d)/'cnn_grud';a=args_for(Path(d));fixture(folder,'cnn_grud',a)
-            path=folder/'cnn_grud_train_val_s_predictions.npz';rep=p.read_json(folder/'cnn_grud_train_val_s_metrics.json')
+            path=folder/'cnn_grud_train_val_predictions.npz';rep=p.read_json(folder/'cnn_grud_train_val_metrics.json')
             expected=rep['metadata']['data'];p.check_prediction(path,expected,rep)
             rep['overall']['mae'] += .01
             with self.assertRaises(ValueError):p.check_prediction(path,expected,rep)
-            rep=p.read_json(folder/'cnn_grud_train_val_s_metrics.json')
+            rep=p.read_json(folder/'cnn_grud_train_val_metrics.json')
             with np.load(path,allow_pickle=False) as z: arr={k:z[k] for k in z.files}
             arr['y_pred'][0,0,0,0]=1
             np.savez_compressed(path,**arr)
@@ -166,9 +166,9 @@ class TestPipelineP52(unittest.TestCase):
                 results={}
                 for name in p.MODELS:
                     fixture(root/name,name,a);results[name]=p.verify_run(root/name,name,a,SCALER)
-                self.assertEqual(p.combine_runs(results,root),8)
-                self.assertEqual(len((root/'comparison.csv').read_text().splitlines()),9)
-                results['tft']['records'][('train_val_s','persistence_prob')][3][0,0,0,0]+=.001
+                self.assertEqual(p.combine_runs(results,root),4*len(p.INTERNAL))
+                self.assertEqual(len((root/'comparison.csv').read_text().splitlines()),1+4*len(p.INTERNAL))
+                results['tft']['records'][('train_val','persistence_prob')][3][0,0,0,0]+=.001
                 with self.assertRaises(ValueError):p.combine_runs(results,root)
 
     def test_successful_session_synthetic_children(self):
@@ -183,7 +183,7 @@ class TestPipelineP52(unittest.TestCase):
                     patch.object(p,'run_child',side_effect=child),patch.object(p,'sha256',side_effect=fake_sha(p.sha256)):
                 p.execute_pipeline(a,root,Path(d))
             state=p.read_json(root/'session.json')
-            self.assertEqual(state['status'],'completed');self.assertEqual(state['comparison_rows'],8)
+            self.assertEqual(state['status'],'completed');self.assertEqual(state['comparison_rows'],4*len(p.INTERNAL))
             self.assertTrue(all(v['status']=='verified' for v in state['runs'].values()))
             self.assertTrue((root/'comparison.csv').is_file())
 
@@ -203,7 +203,7 @@ class TestPipelineP52(unittest.TestCase):
                 p.execute_pipeline(a,root,Path(d))
                 reload=Path(d)/'reload';reload.mkdir()
                 for suffix in ('_metrics.json','_predictions.npz'):
-                    name='tft_train_val_s'+suffix
+                    name='tft_train_val'+suffix
                     shutil.copyfile(root/'tft'/name,reload/name)
                 with patch.object(sys,'argv',['verify_pipeline','--run-dir',str(root),'--reload-tft',str(reload)]):
                     vp.main()

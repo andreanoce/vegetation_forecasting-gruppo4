@@ -13,7 +13,7 @@ from src.Prep.dataset import create_dataloader
 from src.Prep.preprocessing import FUTURE_SEQ_DIM, FUTURE_STEP_DIM, HIST_STEP_DIM, HISTORY_SEQ_DIM
 from src.Prep.scaler import ArcsinhScaler
 
-ALL_SPLITS = ("train", "train_val_s", "train_val_t", "val_id", "ood_s", "ood_t")
+ALL_SPLITS = ("train", "train_val", "val_id", "ood_s", "ood_t")
 
 
 def set_seed(seed: int) -> None:

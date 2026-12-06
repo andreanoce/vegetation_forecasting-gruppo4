@@ -184,7 +184,7 @@ def test_e33_raw_anchor_real_preprocessor_ridge_and_oracle():
     from src.Eval.ridge import window_features
     from scripts.run_advanced_evaluation import population_from_dataset
 
-    teacher_path = Path(os.environ.get("TEACHER_METRICS_PATH", Path(__file__).resolve().parents[1] / "metrics.py")).resolve()
+    teacher_path = Path(os.environ.get("TEACHER_METRICS_PATH", Path(__file__).resolve().parents[1] / "src/Eval/metrics.py")).resolve()
     assert hashlib.sha256(teacher_path.read_bytes()).hexdigest() == (
         "c22102d45fff2e384181b17fc8e943b216e120d2193acd3b41f52dee5bc8f9ad"
     )
@@ -220,9 +220,9 @@ def test_e33_raw_anchor_real_preprocessor_ridge_and_oracle():
     tdates = hdates[-1]+(pos+1).astype("timedelta64[D]")
     w = SimpleNamespace(has_target=True,history=h,history_mask=hm,target=target,
                         target_mask=~np.isfinite(target),history_dates=hdates,target_dates=tdates,positions=pos)
-    root = SimpleNamespace(split="train_val_s",_windows=[w],area=["a"],climate=["Cfb"],sample_ids=["anchor:0"])
+    root = SimpleNamespace(split="train_val",_windows=[w],area=["a"],climate=["Cfb"],sample_ids=["anchor:0"])
     with (patch("src.Eval.contracts.dataset_indices",return_value=(root,[0])),
-          patch("src.Eval.contracts.dataset_provenance",return_value={"split":"train_val_s"})):
+          patch("src.Eval.contracts.dataset_provenance",return_value={"split":"train_val"})):
         pop = population_from_dataset(root)
     np.testing.assert_allclose(pop["last"],anchor,equal_nan=True)
 

@@ -27,9 +27,9 @@ def verify(root):
         tables[file] = pd.read_csv(root/file)
         require(len(tables[file]) == info['rows'], f'Numero di righe diverso: {file}')
     m,a,b,c,p = (tables[file] for file in TABLES)
-    require(set(m.split) == set(INTERNAL) and len(c) == 7 and len(b) == 22, 'Confronto incompleto.')
+    require(set(m.split) == set(INTERNAL) and len(c) == 7 and len(b) == 11*len(INTERNAL), 'Confronto incompleto.')
     overall = m[m.level == 'overall']
-    require(len(overall) == 14 and not overall.duplicated(['split','model']).any(), 'Report overall incompleti.')
+    require(len(overall) == 7*len(INTERNAL) and not overall.duplicated(['split','model']).any(), 'Report overall incompleti.')
     require(not p.duplicated(['split','sample_id']).any(), 'Popolazione con ID duplicati.')
     if not legacy:
         require(all('metric_schema' in table and (table.metric_schema == METRIC_SCHEMA).all()
@@ -66,15 +66,10 @@ def verify(root):
             v = q[q.n_valid > 0]
             require(np.allclose(v.picp+v.below_q10+v.above_q90, 1, atol=1e-12), 'Code/coverage incoerenti.')
         cc = c[c.model == row.model].iloc[0]
-        key = 's' if row.split.endswith('_s') else 't'
-        require(np.isclose(cc[f'mae_{key}'],row.mae,rtol=1e-10,atol=1e-12)
-                and np.isclose(cc[f'wis_{key}'],row.wis,rtol=1e-10,atol=1e-12,equal_nan=True), 'Confronto pooled non coerente.')
-    for r in c.itertuples():
-        require(np.isclose(r.mae_equal_split,(r.mae_s+r.mae_t)/2,rtol=1e-10,atol=1e-12), 'Media equa MAE diversa.')
-        if r.model in POINT_ONLY:
-            require(np.isnan(r.wis_equal_split),'WIS point-only non escluso.')
-        else:
-            require(np.isclose(r.wis_equal_split,(r.wis_s+r.wis_t)/2,rtol=1e-10,atol=1e-12), 'Media equa WIS diversa.')
+        require(np.isclose(cc['mae'],row.mae,rtol=1e-10,atol=1e-12)
+                and np.isclose(cc['wis'],row.wis,rtol=1e-10,atol=1e-12,equal_nan=True), 'Confronto pooled non coerente.')
+        if row.model in POINT_ONLY:
+            require(np.isnan(cc['wis']),'WIS point-only non escluso.')
     for r in b.itertuples():
         require(r.metric in ('mae','wis') and r.n_areas >= 1 and r.bootstrap_seed == s['bootstrap_seed'] and r.bootstrap_reps == s['bootstrap_reps'], 'Bootstrap incoerente.')
         if r.metric == 'wis':
@@ -83,7 +78,7 @@ def verify(root):
         cand = overall[(overall.split == r.split)&(overall.model == r.model)].iloc[0]
         require(np.isclose(r.reference_score, ref[r.metric], rtol=1e-10, atol=1e-12)
                 and np.isclose(r.candidate_score, cand[r.metric], rtol=1e-10, atol=1e-12), 'Score bootstrap non appaiato.')
-    print('OK: 14 report, supporti/lead/area, macro, 22 confronti bootstrap e hash verificati.')
+    print('OK: report, supporti/lead/area, macro, confronti bootstrap e hash verificati.')
     return s
 
 

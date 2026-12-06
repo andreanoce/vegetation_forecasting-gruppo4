@@ -9,26 +9,26 @@
     "ridge_alpha_per_training_row": 0.001
   },
   "budget": {
-  "general_epochs_max": 264,
-  "general_runs_max": 18,
-  "general_steps_max": {
-    "128": 168168,
-    "256": 84216
-  },
+    "general_epochs_max": 264,
+    "general_runs_max": 18,
+    "general_steps_max": {
+      "128": 83424,
+      "256": 41712
+    },
     "optional_ft_runs_max": 18,
     "optional_ft_steps_max": {
-      "128": 8937,
-      "256": 4482
+      "128": 4239,
+      "256": 2133
     }
   },
   "calibration": {
     "after_model_freeze": true,
+    "calibration_half_of_internal_validation": true,
     "conditional_lead": false,
     "fit_only_baseline_bank_before_freeze": true,
     "median_unchanged_neural": true,
     "nominal": 0.8,
     "parent_immutable": true,
-    "pool_s_t": true,
     "raw_interval_scale": "empirical_order_statistic_per_index",
     "ridge_reserved_residual_bank_after_freeze": true
   },
@@ -53,13 +53,13 @@
       43,
       44
     ],
-    "train_windows": 81476,
+    "train_windows": 40408,
     "val_batch": 128,
     "weight_decay": 0.0001,
     "workers": 0
   },
   "manifest_file": "split_manifest.json",
-  "manifest_sha256": "335468d026872812d60d5e30150b0d6f5215d0f892afb30cbc9630bca1fc66f5",
+  "manifest_sha256": "078058e83e98764621dd46de8d934e45454dbd5f476d762b673354c07de25a65",
   "official_evaluation": {
     "area_bootstrap_replicates": 2000,
     "bootstrap_seed": 2026,
@@ -121,11 +121,12 @@
   },
   "schema": "greenearthnet.experimental_design.v1",
   "selection": {
-    "checkpoint_metric": "mean(split_normalized_pinball_s,split_normalized_pinball_t)",
+    "checkpoint_metric": "split_normalized_pinball_selection",
+    "internal_validation": "crop60_areas_temporal_20pct_half_selection_half_calibration",
     "max_relative_ablation_split_wis_degradation": 0.02,
     "min_relative_ablation_gain": 0.01,
     "ranking_before_calibration": true,
-    "ranking_metric": "mean(split_raw_wis_s,split_raw_wis_t)",
+    "ranking_metric": "split_raw_wis_selection",
     "relative_tie_band": 0.01,
     "replicate_seed_mean": true,
     "tie_guard_max_relative_split_wis_degradation": 0.02,
@@ -227,14 +228,14 @@
         "G": {
           "hidden": 32
         },
-        "T": {
-          "hidden": 48
-        },
         "M": {
           "ff_dim": 64,
           "hidden": 32,
           "n_blocks": 3
         },
+        "T": {
+          "hidden": 48
+        }
       },
       "scheduler": {
         "factor": 0.5,
@@ -279,7 +280,7 @@
       "optional": true,
       "pilot_seed": 42,
       "reference": "general",
-      "required_selection_presence_both_splits": true,
+      "required_selection_presence": true,
       "requires_finalist_family": "C",
       "trained_variants": [
         "fine_tuned",

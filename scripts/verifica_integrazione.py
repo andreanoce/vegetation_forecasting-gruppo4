@@ -16,12 +16,12 @@ from torch.utils.data import RandomSampler, SequentialSampler
 from scripts.orchestrator import get_device, set_seed, verify_batch
 from src.Prep.dataset import create_dataloader
 from src.Prep.scaler import ArcsinhScaler
+from Modelli.experiment_manifest import load_manifest
 
 EXPECTED = {
-    "train": (81476, 0), "train_val_s": (4209, 0), "train_val_t": (12504, 0),
+    "train": (40408, 0), "train_val": (11011, 0),
     "val_id": (3336, 357), "ood_s": (25576, 2618), "ood_t": (6511, 645),
 }
-FIT_HASH = "a42b45ceea9f9b8f584f59926e42d0cdd6e50f8c3eb67b2d22d99c99b636c320"
 
 
 def require(condition, message):
@@ -53,7 +53,8 @@ def main():
     scaler = ArcsinhScaler.from_json(args.scaler_path)
     require(scaler.source == "fit_only", "Il test del rilascio richiede scaler fit-only.")
     require(scaler.provenance["fit_windows"] == EXPECTED["train"][0]
-            and scaler.provenance["fit_id_sha256"] == FIT_HASH, "Provenienza fit inattesa.")
+            and scaler.provenance["fit_id_sha256"] == load_manifest()["scaler_fit_id_sha256"],
+            "Provenienza fit inattesa.")
     ids, areas = {}, {}
     total = 0
     for split, (expected_count, expected_collisions) in EXPECTED.items():
@@ -95,13 +96,8 @@ def main():
         gc.collect()
     for a, b in combinations(ids, 2):
         require(not (ids[a] & ids[b]), f"ID in comune: {a}, {b}")
-    require(not (areas["train"] & areas["train_val_s"]), "Aree fit/val_s sovrapposte")
-    combined = create_dataloader("train_val", scaler=scaler, batch_size=args.batch_size,
-                                 num_workers=0, cache_in_ram=False, seed=args.seed).dataset
-    require(len(combined) == 16713 and set(combined.sample_ids) == ids["train_val_s"] | ids["train_val_t"],
-            "Validation combinata diversa dall'unione delle partizioni interne")
-    print("Validation combinata: 16713, unione esatta | ID disgiunti: OK", flush=True)
-    require(total == 133612, "Totale finestre trasformate inatteso")
+    print("ID disgiunti tra fit, validation interna e split ufficiali: OK", flush=True)
+    require(total == sum(n for n, _ in EXPECTED.values()), "Totale finestre trasformate inatteso")
     check_device(scaler)
     print(f"SUCCESSO: {total} finestre trasformate e controllate in batch; nessun fit su evaluation.", flush=True)
 

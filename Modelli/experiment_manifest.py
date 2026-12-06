@@ -1,4 +1,8 @@
-"""P.5.1: identita' fissa delle partizioni, senza dipendere dal seed del modello."""
+"""Identita' fissa delle partizioni (fit / selection / calibration), senza dipendere dal seed del modello.
+
+Protocollo dei docenti: aree crop >= 60%, 20% casuale delle finestre come validation interna,
+divisa a meta' in selection e calibration (src.Prep.splitting, scripts/build_experiment_manifest.py).
+"""
 from __future__ import annotations
 
 import hashlib
@@ -12,27 +16,26 @@ from src.Eval.contracts import dataset_indices, dataset_provenance
 from scripts.build_experiment_manifest import build
 
 MANIFEST_PATH = Path(__file__).resolve().parents[1] / "configs" / "split_manifest.json"
-MANIFEST_SHA256 = "335468d026872812d60d5e30150b0d6f5215d0f892afb30cbc9630bca1fc66f5"
+MANIFEST_SHA256 = "078058e83e98764621dd46de8d934e45454dbd5f476d762b673354c07de25a65"
 SUBSET_SEED = 2026
-ROLE_SPLIT = {"fit": "train", "selection_s": "train_val_s", "selection_t": "train_val_t",
-              "calibration_s": "train_val_s", "calibration_t": "train_val_t"}
+ROLE_SPLIT = {"fit": "train", "selection": "train_val", "calibration": "train_val"}
 
 
 def load_manifest():
-    """Accetta esclusivamente il manifest A.5.2.8 riprodotto sul Mac."""
-    raw = MANIFEST_PATH.read_bytes()
+    """Accetta esclusivamente il manifest congelato (hash indipendente dai fine riga)."""
+    raw = MANIFEST_PATH.read_bytes().replace(b"\r\n", b"\n")
     if hashlib.sha256(raw).hexdigest() != MANIFEST_SHA256:
-        raise ValueError("Manifest P.5.1 alterato: SHA256 non coincide.")
+        raise ValueError("Manifest dello split alterato: SHA256 non coincide.")
     m = json.loads(raw)
-    if m.get("schema") != "greenearthnet.experiment_split.v1":
+    if m.get("schema") != "greenearthnet.experiment_split.v2":
         raise ValueError("Schema manifest non compatibile.")
     return m
 
 
 def verify_metadata_snapshot(manifest):
-    """Replica il builder A.5.2.8 solo sui JSON del train ufficiale."""
+    """Replica il builder solo sui JSON del train ufficiale."""
     if build(resolve_dataset_folder("train")) != manifest:
-        raise ValueError("Metadati del dataset diversi dal manifest P.5.1.")
+        raise ValueError("Metadati del dataset diversi dal manifest dello split.")
 
 
 def recipe_manifest(recipe):
@@ -79,20 +82,23 @@ def check_partition(dataset, manifest, role):
     return info
 
 
-def split_fixed_validation(dataset, manifest):
-    """Divide una validation INTEGRA in aree disgiunte prima del debug subset."""
+def split_validation_partitions(dataset):
+    """Divide la validation INTEGRA nelle partizioni selection/calibration della policy."""
     root, ids = dataset_indices(dataset)
-    if root.split not in ("train_val_s", "train_val_t") or ids != list(range(len(root))):
+    if root.split != "train_val" or ids != list(range(len(root))):
         raise ValueError("Serve la validation interna completa, non un subset.")
-    side = root.split[-1]
-    cal_areas = set(manifest["partitions"][f"calibration_{side}"]["areas"])
-    sel_areas = set(manifest["partitions"][f"selection_{side}"]["areas"])
-    if cal_areas & sel_areas or set(map(str, root.area)) != cal_areas | sel_areas:
-        raise ValueError("Manifest: aree validation sovrapposte o mancanti.")
-    selection = Subset(dataset, [p for p, i in enumerate(ids) if str(root.area[i]) in sel_areas])
-    calibration = Subset(dataset, [p for p, i in enumerate(ids) if str(root.area[i]) in cal_areas])
-    check_partition(selection, manifest, f"selection_{side}")
-    check_partition(calibration, manifest, f"calibration_{side}")
+    selection = Subset(dataset, [p for p, i in enumerate(ids) if root.partitions[i] == "selection"])
+    calibration = Subset(dataset, [p for p, i in enumerate(ids) if root.partitions[i] == "calibration"])
+    if not len(selection) or not len(calibration) or len(selection) + len(calibration) != len(ids):
+        raise ValueError("Partizioni selection/calibration vuote o incomplete.")
+    return selection, calibration
+
+
+def split_fixed_validation(dataset, manifest):
+    """Selection e calibration della validation interna, verificate sul manifest."""
+    selection, calibration = split_validation_partitions(dataset)
+    check_partition(selection, manifest, "selection")
+    check_partition(calibration, manifest, "calibration")
     return selection, calibration
 
 

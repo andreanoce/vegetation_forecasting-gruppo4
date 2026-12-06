@@ -16,19 +16,17 @@ DATA/
 └── ood-t_chopped_multi_output_clear_sky/
 ```
 
-Il train ufficiale contiene 104.699 finestre. Per distinguere la generalizzazione nello spazio e nel tempo senza utilizzare i test ufficiali durante lo sviluppo, il manifest fisso assegna le seguenti popolazioni:
+Il train ufficiale contiene 104.699 finestre. Come comunicato dai docenti, si usano solo le finestre delle 31 aree con terreno coltivabile pari o superiore al 60% (elenco in [`configs/train_tiles_crop60.txt`](../configs/train_tiles_crop60.txt)) e circa il 20% di queste finestre è la validation interna. I docenti non specificano come sia scelto il 20%: il gruppo usa una validation **temporale**, più vicina al compito di previsione e senza sovrapposizioni con il fit. Il fit contiene le finestre che terminano prima del 6 maggio 2019; la validation quelle che iniziano dal 13 maggio 2019 (11.011 finestre, 19,9% delle 55.298 filtrate); le finestre a cavallo del taglio sono escluse. La validation è divisa a metà: la selection serve per early stopping e scelta degli iperparametri, la calibration per gli intervalli predittivi dopo la selezione.
 
 | Partizione | Finestre | Aree | Utilizzo |
 |---|---:|---:|---|
-| Fit | 81.476 | 76 | Stima di scaler, baseline e pesi |
-| Selection spaziale | 3.361 | 6 | Scelta di modelli e configurazioni |
-| Selection temporale | 9.551 | 47 | Scelta di modelli e configurazioni |
-| Calibration spaziale | 848 | 2 | Intervalli predittivi dopo la selezione |
-| Calibration temporale | 2.953 | 16 | Intervalli predittivi dopo la selezione |
-| Escluse | 6.510 | 67 | Separazione temporale |
+| Fit | 40.408 | 30 | Stima di scaler, baseline e pesi |
+| Selection | 5.491 | 28 | Early stopping, scelta di modelli e configurazioni |
+| Calibration | 5.520 | 28 | Intervalli predittivi dopo la selezione |
+| Escluse | 53.280 | 76 | Aree fuori elenco (49.401) e finestre a cavallo del taglio (3.879) |
 | **Train ufficiale** | **104.699** | — | |
 
-Le aree non vanno sommate fra partizioni. Le otto aree riservate alla validation spaziale sono `29TPH`, `30TYR`, `31TDH`, `32TNR`, `32VMM`, `32VPP`, `34TDQ`, `34TEL`. Nelle altre aree il fit termina prima del 1° luglio 2019; le finestre della validation temporale iniziano dall'8 luglio 2019. Le finestre intermedie sono escluse. Le reservation di calibration sono per area all'interno di ciascuna validation; la parte temporale può condividere aree con il fit storico. Nella calibration spaziale sono riservate `29TPH` e `32TNR`. I nomi e gli ID esatti delle partizioni sono registrati in [`configs/split_manifest.json`](../configs/split_manifest.json); il subset seed 2026 è indipendente dai seed dei modelli.
+Le aree non vanno sommate fra partizioni: la stessa area contribuisce al fit con il periodo storico e alla validation con quello recente. Tre aree (30UXD, 31TCN, 33VWE) hanno dati solo nel periodo del fit; 34TFP solo in quello della validation, e con essa la classe Dfa. Selection e calibration sono divise per finestra con SHA-256 di (seed 42, area, indice), identico su ogni macchina e indipendente dai seed dei modelli (`src/Prep/splitting.py`). I nomi e gli ID esatti delle partizioni sono registrati in [`configs/split_manifest.json`](../configs/split_manifest.json); il subset seed 2026 dei sottoinsiemi diagnostici è indipendente dai seed dei modelli.
 
 | Split ufficiale | Finestre nello snapshot | Scopo |
 |---|---:|---|
@@ -40,7 +38,7 @@ Questi conteggi sono quelli rilevati nei dati del gruppo; eventuali discordanze 
 
 ### Nomi usati dall'API
 
-`GreenEarthNetDataset(split="train")` restituisce il fit; `train_val_s` e `train_val_t` restituiscono le validation interne originarie (4.209 e 12.504 finestre), prima della separazione selection/calibration. `train_val` è la loro unione, non un'ulteriore popolazione. Il runner sperimentale applica il manifest e utilizza soltanto le selection autorizzate durante il training. Gli split noti si risolvono nelle rispettive directory ufficiali; `custom` è riservato ai dati esterni e non può essere usato come fit arbitrario.
+`GreenEarthNetDataset(split="train")` restituisce il fit; `train_val` restituisce la validation interna completa (11.011 finestre), prima della separazione selection/calibration, che si ottiene da `dataset.partitions`. Il runner sperimentale applica il manifest e utilizza soltanto le selection autorizzate durante il training. Gli split noti si risolvono nelle rispettive directory ufficiali; `custom` è riservato ai dati esterni e non può essere usato come fit arbitrario.
 
 ## 2. Formato e controllo dei dati in ingresso
 
@@ -61,7 +59,7 @@ Si applica la trasformazione
 
 $$z=\operatorname{arcsinh}\left(\frac{x-\mu}{\sqrt{\sigma^2+10^{-5}}}\right).$$
 
-Le statistiche delle feature e dei target sono distinte. Lo scaler sperimentale è stimato sulle sole 81.476 finestre fit, usando le osservazioni valide non imputate (history e covariate future ammesse), varianza di popolazione e accumulo incrementale in float64. Giorni ripetuti in più finestre contribuiscono più volte. Lo scaler ufficiale è disponibile come alternativa diagnostica, non è il riferimento della campagna.
+Le statistiche delle feature e dei target sono distinte. Lo scaler sperimentale è stimato sulle sole 40.408 finestre fit, usando le osservazioni valide non imputate (history e covariate future ammesse), varianza di popolazione e accumulo incrementale in float64. Giorni ripetuti in più finestre contribuiscono più volte. Lo scaler ufficiale è disponibile come alternativa diagnostica, non è il riferimento della campagna.
 
 L'imputazione è causale: per gli indici storici e le sette variabili meteo continue si riutilizza l'ultima osservazione valida; il meteo può propagarsi dalla history al future. Pioggia e nubi mancanti assumono zero nella scala normalizzata, così come le lacune iniziali senza osservazioni precedenti. Zero normalizzato equivale alla media nella scala originale, non a zero fisico. Le maschere conservano l'informazione sulla missingness; i target mancanti sono esclusi dalla loss e dalle metriche. Il dropout di meteo e clima è disabilitato nel protocollo comune.
 
@@ -84,7 +82,7 @@ Il preprocessing produce due rappresentazioni: sequenze giornaliere di lunghezza
 | `last_clear_target_raw` | `(3,)` | Ultimo valore osservato per VI; NaN se assente |
 | `last_clear_target_norm` | `(3,)` | Stesso riferimento, nella scala dei target; zero se assente |
 | `climate_idx` | scalare | Classe climatica int64 (0 = unknown) |
-| `is_spatial_val` | scalare | Bool: validation spaziale interna |
+| `is_spatial_val` | scalare | Bool, sempre falso: nessuna validation spaziale nel protocollo attuale |
 | `target_raw`, `target_norm` | `(3,3)` | Target nelle due scale, zero dove non validi |
 | `target_valid` | `(3,3)` | Float binario: 1 = valido |
 | `has_target` | scalare | Bool: presenza del campo target |

@@ -1,7 +1,7 @@
 """Entry point provvisorio A.5.1a; il preprocessing resta in src/Prep.
 
-Training e debug solo sulle partizioni interne. Estensioni A.5.1b: reservation
-per calibration empirica e fine-tuning climatico a budget fisso.
+Training e debug solo sulle partizioni interne (fit / train_val). Estensioni: reservation
+della meta' calibration della validation e fine-tuning climatico a budget fisso.
 """
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ import torch
 from torch.utils.data import Subset
 
 from scripts.orchestrator import get_device, set_seed
-from src.config import DATA_DIR
+from src.config import CALIBRATION_FRACTION_OF_VAL, DATA_DIR
 from src.Prep.dataset import GreenEarthNetDataset
 from src.Prep.scaler import ArcsinhScaler
 from src.Eval import (DeterministicPersistenceBaseline, ProbabilisticPersistenceBaseline,
@@ -29,7 +29,7 @@ from Modelli.advanced_protocol import (reserve_calibration, provenance_with_area
 from Modelli.experiment_manifest import (MANIFEST_PATH, MANIFEST_SHA256, SUBSET_SEED, load_manifest,
     verify_metadata_snapshot, check_partition, split_fixed_validation, guard_stage)
 
-INTERNAL = ("train_val_s", "train_val_t")
+INTERNAL = ("train_val",)
 OFFICIAL = ("val_id", "ood_s", "ood_t")
 
 
@@ -44,7 +44,7 @@ def parse_args():
     ap.add_argument("--ablation", choices=ABLATIONS, default="none")
     ap.add_argument("--fixed-budget", action="store_true", help="LR costante, tutte le epoche, best checkpoint conservato.")
     ap.add_argument("--mode", choices=("train", "eval", "predict"), required=True)
-    ap.add_argument("--split", choices=(*INTERNAL, "train_val", *OFFICIAL, "custom"))
+    ap.add_argument("--split", choices=(*INTERNAL, *OFFICIAL, "custom"))
     ap.add_argument("--data-dir", type=Path, help="Solo per predict/eval custom.")
     ap.add_argument("--run-dir", type=Path, required=True, help="Nuova directory risultati (fuori da DATA).")
     ap.add_argument("--device", choices=("auto", "cpu", "mps", "cuda"), default="auto")
@@ -52,10 +52,11 @@ def parse_args():
     ap.add_argument("--num-workers", type=int, default=0)
     ap.add_argument("--scaler-path", type=Path, help="Scaler fit-only gia' verificato; solo training.")
     ap.add_argument("--val-reduction", choices=("pooled", "equal"), default="equal",
-                    help="Provvisorio: pinball normalizzata pooled o media equa delle due validation.")
-    ap.add_argument("--fixed-manifest", action="store_true", help="Protocollo A.5.2.8, obbligatorio per training completo.")
+                    help="Riduzione della loss di validation (con una sola validation interna coincidono).")
+    ap.add_argument("--fixed-manifest", action="store_true", help="Manifest congelato dello split, obbligatorio per training completo.")
     ap.add_argument("--calibration-fraction", type=float, default=0.,
-                    help="Riserva intere aree da entrambe le validation; 0 disabilita.")
+                    help=f"{CALIBRATION_FRACTION_OF_VAL} riserva la meta' calibration della validation; "
+                         "0 usa tutta la validation per l'early stopping.")
     ap.add_argument("--baselines", action="store_true", help="Stima baseline solo sul fit durante training.")
     ap.add_argument("--plots", action="store_true")
     ap.add_argument("--official-final", action="store_true", help="Evaluation ufficiale esplicita, solo dopo freeze.")
@@ -66,8 +67,8 @@ def parse_args():
         ap.error(str(exc))
     if args.mode != "train" and (args.ablation != "none" or args.fixed_budget):
         ap.error("Ablation e fixed-budget solo in train; eval/predict usano la ricetta del checkpoint.")
-    if not np.isfinite(args.calibration_fraction) or not 0 <= args.calibration_fraction <= .5:
-        ap.error("calibration-fraction deve essere in [0, 0.5].")
+    if args.calibration_fraction not in (0, CALIBRATION_FRACTION_OF_VAL):
+        ap.error(f"calibration-fraction deve essere 0 oppure {CALIBRATION_FRACTION_OF_VAL}.")
     if args.fixed_manifest and (args.mode != "train" or args.calibration_fraction or args.val_reduction != "equal"):
         ap.error("fixed-manifest solo in train, senza calibration-fraction e con val-reduction equal.")
     if args.calibration_fraction and args.mode != "train":
@@ -216,9 +217,7 @@ def main():
     run_dir = safe_run_dir(args.run_dir, args.data_dir)
     ft = ck["provenance"].get("finetuning")
     reserved = ck["provenance"].get("calibration_reserved")
-    if args.split in (*INTERNAL, "train_val") and (reserved is not None or ft is not None):
-        if args.split == "train_val":
-            raise ValueError("Checkpoint con reservation o fine-tuning: indicare train_val_s o train_val_t separatamente.")
+    if args.split in INTERNAL and (reserved is not None or ft is not None):
         if ft is None:
             selection, _ = reconstruct_validation(scaler, ck["args"], ck["provenance"]["validation"], reserved)
         else:

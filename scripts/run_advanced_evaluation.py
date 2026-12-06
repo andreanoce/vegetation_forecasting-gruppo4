@@ -17,13 +17,14 @@ from src.Eval.report_schema import METRIC_SCHEMA, POINT_ONLY_NAMES, effective_ma
 POINT_ONLY = POINT_ONLY_NAMES
 RIDGE_NAMES = ('ridge_history_point', 'ridge_history_oof', 'ridge_weather_future_point')
 SCHEMA = 'greenearthnet.advanced_evaluation.v2'
-TABLES = ('metrics.csv', 'area_stats.csv', 'paired_area_bootstrap.csv', 'comparison_equal_split.csv', 'population.csv')
+TABLES = ('metrics.csv', 'area_stats.csv', 'paired_area_bootstrap.csv', 'comparison_validation.csv', 'population.csv')
 
 
 def population_from_dataset(dataset):
     """Ricostruzione indipendente di ID, target, anchor e lead fisico dalle finestre Foundation."""
     from src.Eval.contracts import dataset_indices, dataset_provenance
-    from src.config import CLIMATE_TO_IDX
+    from src.config import CLIMATE_TO_IDX, FEATURE_NAMES
+    from src.Eval import official
     root, ids = dataset_indices(dataset)
     require(root.split in INTERNAL, 'P.5.4: solo selection interne.')
     y, masks, last, days, areas, climates, names = [], [], [], [], [], [], []
@@ -32,8 +33,8 @@ def population_from_dataset(dataset):
         require(w.has_target, 'Selection senza etichette.')
         mask = ~w.target_mask
         masks.append(mask); y.append(np.where(mask, w.target, 0).astype(np.float32))
-        vi = w.history[:, 18:21]; observed = ~w.history_mask[:, 18:21] & np.isfinite(vi)
-        last.append([vi[observed[:, j], j][-1] if observed[:, j].any() else np.nan for j in range(3)])
+        # Ancora della persistenza: last_observation() dello script ufficiale dei docenti.
+        last.append(official.last_observation([w.history], [w.history_mask], FEATURE_NAMES)[0])
         lead = (w.target_dates - w.history_dates[-1]).astype('timedelta64[D]').astype(np.int64)
         require(np.array_equal(lead, w.positions + 1), 'Timestamp e posizioni target non coerenti.')
         days.append(lead); areas.append(str(root.area[i])); climates.append(str(root.climate[i])); names.append(root.sample_ids[i])
@@ -116,7 +117,7 @@ def source_sessions(neural, ridge):
     require(rs['scope'] == 'internal_only' and ns['debug'] == rs['debug']
             and read_json(neural/'scaler.json') == rc['scaler'], 'Sessioni diverse per scope, debug o scaler.')
     require(set(ns['runs']) == set(MODELS), 'Per P.5.4 servono entrambe le architetture P.5.2.')
-    require(ns['comparison_rows'] == 2*(len(MODELS)+len(BASELINES)), 'Sessione neurale incompleta.')
+    require(ns['comparison_rows'] == len(INTERNAL)*(len(MODELS)+len(BASELINES)), 'Sessione neurale incompleta.')
     inputs = {str(p.resolve()): sha256(p) for folder in (neural, ridge) for p in (folder/'session.json', folder/'scaler.json')}
     for p in (ridge/'ridge.json', ridge/'split_manifest.json', ridge/'comparison.csv', ridge/'comparison_macro.csv'):
         inputs[str(p)] = sha256(p)
@@ -142,18 +143,14 @@ def source_sessions(neural, ridge):
     return ns, rs, rc, cks, inputs
 
 
-def equal_split_rows(metrics):
-    """Media equa dei due split, non il pooled con peso implicito della selection_t."""
+def validation_rows(metrics):
+    """Confronto sintetico sulla selection interna (una riga per modello)."""
     out = []
     for model in sorted({r['model'] for r in metrics}):
         r = [m for m in metrics if m['model'] == model and m['level'] == 'overall']
-        by = {v['split']: v for v in r}
-        require(len(r) == 2 and set(by) == set(INTERNAL), 'Mancano i due split per il confronto.')
-        s, t = (by[k] for k in INTERNAL)
-        require(s['kind'] == t['kind'], 'Tipo di forecast incoerente.')
-        out.append(dict(model=model, kind=s['kind'], debug=s['debug'], n_valid_s=s['n_valid'], n_valid_t=t['n_valid'],
-                        mae_s=s['mae'], mae_t=t['mae'], mae_equal_split=(s['mae']+t['mae'])/2,
-                        wis_s=s['wis'], wis_t=t['wis'], wis_equal_split=(s['wis']+t['wis'])/2))
+        require(len(r) == len(INTERNAL) and {v['split'] for v in r} == set(INTERNAL), 'Manca la validation per il confronto.')
+        v = r[0]
+        out.append(dict(model=model, kind=v['kind'], debug=v['debug'], n_valid=v['n_valid'], mae=v['mae'], wis=v['wis']))
     return out
 
 
@@ -182,7 +179,7 @@ def build_tables(records, populations, debug):
         for ref, name, metric in pairs:
             b = paired_area_bootstrap(stats[(split,ref)], stats[(split,name)], metric)
             bootstrap.append(dict(split=split, reference=ref, model=name, debug=debug, **b))
-    tables = dict(zip(TABLES, (rows, area_rows, bootstrap, equal_split_rows(rows), pop_rows)))
+    tables = dict(zip(TABLES, (rows, area_rows, bootstrap, validation_rows(rows), pop_rows)))
     return {name: [dict(row, metric_schema=METRIC_SCHEMA) for row in values]
             for name, values in tables.items()}
 
@@ -223,7 +220,7 @@ def execute(neural, ridge, out):
                 pred, report, hashes = verify_record(ridge, name, split, population, scaler,
                     rc['code_sha256'], rs['checkpoint_sha256'], rc['fit'], ridge=True)
                 records[(split,name)] = pred; inputs.update(hashes)
-        require(len(records) == 14, 'Attesi 7 forecast distinti per ciascuna selection.')
+        require(len(records) == 7*len(INTERNAL), 'Attesi 7 forecast distinti per la selection.')
         tables = build_tables(records, populations, rs['debug'])
         for path, digest in inputs.items():
             require(sha256(path) == digest, 'Sorgente modificata durante l\'analisi.')
@@ -240,7 +237,7 @@ def execute(neural, ridge, out):
     finally:
         write_json(out/'session.json', state)
     print('OK P.5.4: 14 report appaiati, lead/area, macro e bootstrap; nessun training o evaluation ufficiale.')
-    print(pd.read_csv(out/'comparison_equal_split.csv').to_string(index=False))
+    print(pd.read_csv(out/'comparison_validation.csv').to_string(index=False))
 
 
 def parse_args(argv=None):

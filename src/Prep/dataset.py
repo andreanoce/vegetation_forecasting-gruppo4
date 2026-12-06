@@ -10,8 +10,7 @@ import torch
 from torch.utils.data import DataLoader, Dataset
 
 from src.config import (
-    SEED, FEATURE_NAMES, WEATHER_COLS, TRAIN_CUTOFF_DATE, VAL_START_DATE,
-    SPATIAL_VAL_AREAS, CLIMATE_DROPOUT_PROB, WEATHER_DROPOUT_PROB,
+    SEED, FEATURE_NAMES, WEATHER_COLS, CLIMATE_DROPOUT_PROB, WEATHER_DROPOUT_PROB,
     TRAIN_FAMILY_SPLITS, SPLIT_SUBFOLDER_NAMES, resolve_dataset_folder,
 )
 from src.Prep.preprocessing import apply_weather_sensor_dropout, preprocess_window
@@ -36,9 +35,7 @@ class GreenEarthNetDataset(Dataset):
         self, split: Union[str, Path, None] = None,
         data_dir: Union[str, Path, None] = None,
         scaler: ArcsinhScaler | None = None,
-        train_cutoff_date: str = TRAIN_CUTOFF_DATE,
-        val_start_date: str = VAL_START_DATE,
-        spatial_val_areas: set[str] | None = None,
+        policy: SplitPolicy | None = None,
         climate_dropout_prob: float = CLIMATE_DROPOUT_PROB,
         weather_dropout_prob: float = WEATHER_DROPOUT_PROB,
         cache_in_ram: bool | None = None,
@@ -47,8 +44,7 @@ class GreenEarthNetDataset(Dataset):
         self.split = ("custom" if data_dir is not None else "train") if split is None else str(split)
         self.is_training = self.split == "train"
         is_train_family = self.split in TRAIN_FAMILY_SPLITS
-        self.policy = SplitPolicy(train_cutoff_date, val_start_date,
-                                  frozenset(SPATIAL_VAL_AREAS if spatial_val_areas is None else spatial_val_areas))
+        self.policy = policy or SplitPolicy()
         # Una sola istanza coerente tra fit, validation e inferenza.
         # ArcsinhScaler() resta disponibile come scelta esplicita dello scaler ufficiale.
         if scaler is None:
@@ -68,8 +64,8 @@ class GreenEarthNetDataset(Dataset):
         self.feature_names = list(FEATURE_NAMES)
         folder = resolve_dataset_folder(self.split, data_dir)
         paths = find_npz_files(folder, trusted_root=folder if is_train_family else None)
-        if is_train_family and (missing := self.policy.spatial_val_areas - {p.name for p in paths}):
-            raise ValueError(f"Aree riservate mancanti nel train: {sorted(missing)}")
+        if is_train_family and (missing := self.policy.train_areas - {p.name for p in paths}):
+            raise ValueError(f"Aree di training mancanti nel train ufficiale: {sorted(missing)}")
         self._windows: list[RawWindow] = []
         self.sample_ids: list[str] = []
         self.is_spatial_val: list[bool] = []
@@ -78,13 +74,9 @@ class GreenEarthNetDataset(Dataset):
         seen_keys = set()
         self.semantic_collisions = 0
         for path in paths:
-            # Un'intera area non puo' appartenere simultaneamente a fit e val_s.
-            is_spatial = is_train_family and path.name in self.policy.spatial_val_areas
-            if is_train_family:
-                if self.split in ("train", "train_val_t") and is_spatial:
-                    continue
-                if self.split == "train_val_s" and not is_spatial:
-                    continue
+            # Aree fuori dall'elenco crop >= 60%: escluse senza nemmeno caricarle.
+            if is_train_family and path.name not in self.policy.train_areas:
+                continue
             area = RawArea(path, folder, strict=self.split in SPLIT_SUBFOLDER_NAMES)
             for i in range(len(area)):
                 partition = area.partition(i, self.policy) if is_train_family else self.split
@@ -100,7 +92,7 @@ class GreenEarthNetDataset(Dataset):
                 self._windows.append(w)
                 self.sample_ids.append(w.sample_id)
                 self.semantic_keys.append(w.semantic_key)
-                self.is_spatial_val.append(bool(is_spatial))
+                self.is_spatial_val.append(False)  # nessuna validation spaziale nel protocollo
                 self.partitions.append(partition)
         if self.semantic_collisions:
             warnings.warn(

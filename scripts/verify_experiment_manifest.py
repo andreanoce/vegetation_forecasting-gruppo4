@@ -21,13 +21,13 @@ def main():
     manifest=load_manifest();verify_metadata_snapshot(manifest)
     scaler=ArcsinhScaler.from_json(args.scaler_path)
     roles={}; debug={}
-    for split in ('train','train_val_s','train_val_t'):
+    for split in ('train','train_val'):
         full=GreenEarthNetDataset(split=split,scaler=scaler,climate_dropout_prob=0,weather_dropout_prob=0)
         if split=='train':
             subsets={'fit':full}
         else:
-            side=split[-1];sel,cal=split_fixed_validation(full,manifest)
-            subsets={f'selection_{side}':sel,f'calibration_{side}':cal}
+            sel,cal=split_fixed_validation(full,manifest)
+            subsets={'selection':sel,'calibration':cal}
             del sel,cal
         for role,ds in subsets.items():
             info=check_partition(ds,manifest,role);roles[role]=info

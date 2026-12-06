@@ -8,7 +8,7 @@ from Modelli.pipeline import read_json, require, sha256, check_prediction
 from Modelli.experiment_manifest import MANIFEST_SHA256, SUBSET_SEED
 from scripts.run_ridge import NAMES
 
-SPLITS = ('train_val_s', 'train_val_t')
+SPLITS = ('train_val',)
 
 
 def same_population(a, b):
@@ -50,7 +50,7 @@ def verify(root):
             records[(split,name)]=record; reports[(split,name)]=report
     for filename in ('comparison.csv','comparison_macro.csv'):
         with (root/filename).open(newline='',encoding='utf-8') as f: rows=list(csv.DictReader(f))
-        require(len(rows)==6 and {(r['split'],r['model']) for r in rows}==set(records), 'Confronto incompleto.')
+        require(len(rows)==3*len(SPLITS) and {(r['split'],r['model']) for r in rows}==set(records), 'Confronto incompleto.')
         schemas = {r['metadata'].get('metric_schema') for r in reports.values()}
         require(len(schemas)==1, 'Sessione Ridge con metriche miste.')
         for row in rows:
@@ -68,7 +68,7 @@ def verify(root):
                         require(row[key] == '', f'Metrica Ridge non applicabile: {key}')
                     else:
                         require(np.isclose(float(row[key]),float(value),rtol=1e-8,atol=1e-12),f'Metrica Ridge incoerente: {key}')
-    print('OK: 6 report, 3 fold OOF disgiunti, artefatti e popolazioni verificati.')
+    print('OK: report Ridge, 3 fold OOF disgiunti, artefatti e popolazioni verificati.')
     return state,ck,records
 
 
@@ -93,7 +93,7 @@ def main():
             report=read_json(folder/f'{name}_{split}_metrics.json')
             data=report['metadata']['data']; r=check_prediction(folder/f'{name}_{split}_predictions.npz',data,report)
             same_population(records[(split,NAMES[0])],r)
-        print('OK: selection_s/t identiche alla sessione neurale P.5.2 (ID, target, maschere).')
+        print('OK: selection identica alla sessione neurale P.5.2 (ID, target, maschere).')
     print('VALIDAZIONE P.5.3: nessuna evaluation ufficiale.')
 
 if __name__=='__main__': main()

@@ -29,8 +29,8 @@ def checkpoint(manifest,model='cnn_grud',seed=42,debug=False):
     if model=='gru_compact':args.update(hidden=64);args.pop('channels');args.pop('kernel')
     return dict(name=model,debug=debug,args=args,code={'code_sha256':IDENTITY['code_sha256']},scaler={'example':'stats'},
                 provenance=dict(train=f.expected_provenance(manifest,'fit'),
-                  validation={f'train_val_{s}':f.expected_provenance(manifest,'selection_'+s) for s in ('s','t')},
-                  calibration_reserved={f'train_val_{s}':f.expected_provenance(manifest,'calibration_'+s) for s in ('s','t')},
+                  validation={'train_val':f.expected_provenance(manifest,'selection')},
+                  calibration_reserved={'train_val':f.expected_provenance(manifest,'calibration')},
                   experiment_manifest=dict(sha256=f.MANIFEST_SHA256,subset_seed=f.SUBSET_SEED)),calibration=None,
                 model={'weight':torch.tensor([1.,2.])})
 
@@ -68,19 +68,19 @@ class TestFinalProtocolP56(unittest.TestCase):
     def test_history(self):
         ck=checkpoint(self.manifest);p=self.manifest['partitions'];history=[]
         for i in range(1,7):
-            v={f'train_val_{s}':dict(loss=.1+i*.01,optimizer_steps=0,skipped_batches=0,n_valid=9*p['selection_'+s]['n_windows']) for s in ('s','t')}
-            history.append(dict(epoch=i,train=dict(loss=.2,optimizer_steps=319,skipped_batches=0,n_valid=9*p['fit']['n_windows']),
+            v={'train_val':dict(loss=.1+i*.01,optimizer_steps=0,skipped_batches=0,n_valid=9*p['selection']['n_windows'])}
+            history.append(dict(epoch=i,train=dict(loss=.2,optimizer_steps=158,skipped_batches=0,n_valid=9*p['fit']['n_windows']),
                         validation=v,selection_reduction='equal',selection_loss=.1+i*.01,lr_used=.001,lr=.001,fixed_budget=False))
         ck.update(epoch=1,validation=history[0]);f.validate_history(ck,history,self.manifest,256)
         with self.assertRaises(ValueError):f.validate_history(ck,history[:2],self.manifest,256)
-        bad=deepcopy(history);bad[1]['train']['optimizer_steps']=318
+        bad=deepcopy(history);bad[1]['train']['optimizer_steps']=157
         with self.assertRaises(ValueError):f.validate_history(ck,bad,self.manifest,256)
 
     def approval(self):
         evidence=self.root/'evidence.json';write_json(evidence,{'ok':True})
         c=dict(schema=f.CAMPAIGN_SCHEMA,metric_schema=f.METRIC_SCHEMA,status='completed_internal',scope='internal_only',debug=False,
                manifest_sha256=f.MANIFEST_SHA256,identity=IDENTITY,device='cpu',batch=256,val_batch=128,
-               completed_stages=['M0','M1','M2','M3','M4'],scientific_runs=17,scientific_epochs=200,scientific_steps=63800,
+               completed_stages=['M0','M1','M2','M3','M4'],scientific_runs=18,scientific_epochs=200,scientific_steps=31600,
                finalists={m:{s:'/not-used/'+m+s for s in f.SEEDS} for m in ('cnn_grud','gru_compact')},
                inputs=f.pin_external([evidence]))
         cp=self.root/'summary.json';write_json(cp,c)
@@ -121,14 +121,13 @@ class TestFinalProtocolP56(unittest.TestCase):
         """Freeze ridotto in tempfile: nessun accesso ai dataset."""
         sp=self.root/'selection';sp.mkdir()
         m=deepcopy(self.manifest);families=['cnn_grud','gru_compact']
-        roles=('selection_s','calibration_s','selection_t','calibration_t');arrays={}
+        roles=('selection','calibration');arrays={}
         for i,r in enumerate(roles):
             ids=np.array([r+'1',r+'2'])
             y=np.full((2,3,3),.4+i*.1,dtype=np.float32)
             valid=np.ones(y.shape,bool);last=np.full((2,3),.3,dtype=np.float32)
-            if r=='calibration_s':
+            if r=='calibration':
                 y[0,0,0]=1.25
-            if r=='calibration_t':
                 valid[0,0,1]=False;y[0,0,1]=0.
             area=np.array([r+'-a',r+'-b'])
             m['partitions'][r].update(n_windows=2,ids_sha256=hash_ids(ids),areas=sorted(area.tolist()))
@@ -171,8 +170,8 @@ class TestFinalProtocolP56(unittest.TestCase):
         import pandas as pd
         sp,sd,m,s,arrays=self.fixture_selection(legacy=legacy)
         fp=self.root/'final';fp.mkdir()
-        families=sorted(s['finalists']);roles=('selection_s','calibration_s','selection_t','calibration_t')
-        calroles=('calibration_s','calibration_t')
+        families=sorted(s['finalists']);roles=('selection','calibration')
+        calroles=('calibration',)
         join=lambda k:np.concatenate([arrays[r+'__'+k] for r in calroles])
         for model in families:
             for r in roles:
@@ -186,7 +185,7 @@ class TestFinalProtocolP56(unittest.TestCase):
         for r in roles:
             arrays[r+'__ridge_history_point']=np.repeat(np.full((*arrays[r+'__y'].shape,1),.3,dtype=np.float64),3,axis=-1)
         bank=f.ridge_calibration_bank(dict(y=join('y'),valid=join('valid'),last=join('last')),join('ridge_history_point')[...,1],
-                fit={f'train_val_{r[-1]}':f.expected_provenance(m,r) for r in calroles},parent_digest=sha256(sp/'ridge.json'),selection_digest=sd)
+                fit={'train_val':f.expected_provenance(m,'calibration')},parent_digest=sha256(sp/'ridge.json'),selection_digest=sd)
         for r in roles:
             point=arrays[r+'__ridge_history_point']
             arrays[r+'__ridge_history_oof']=point+np.array([-.1,0.,.1])
@@ -310,7 +309,7 @@ class TestFinalProtocolP56(unittest.TestCase):
     def test_calibration_producer_synthetic_double_freeze(self):
         from types import SimpleNamespace
         sp,sd,m,s,arrays=self.fixture_selection()
-        roles=('selection_s','calibration_s','selection_t','calibration_t')
+        roles=('selection','calibration')
         pops={}
         for role in roles:
             pop={k:arrays[role+'__'+k] for k in ('ids','y','valid','last','area','climate','days')}
@@ -416,7 +415,7 @@ class TestFinalProtocolP56(unittest.TestCase):
         npz=path.parent/'calibration_predictions.npz'
         with np.load(npz,allow_pickle=False) as z:
             arrays={k:z[k] for k in z.files}
-        arrays['selection_s__ids']=np.array(['wrong1','wrong2'])
+        arrays['selection__ids']=np.array(['wrong1','wrong2'])
         np.savez_compressed(npz,**arrays)
         final['artifacts'][npz.name]=sha256(npz);write_json(path,final);new=sha256(path)
         self.write_calibration_session(path.parent,final['selection_sha256'],new)
@@ -430,14 +429,14 @@ class TestFinalProtocolP56(unittest.TestCase):
         with patch.object(f,'load_manifest',return_value=m):
             f.read_final(path,digest,current=IDENTITY)
         table=pd.read_csv(path.parent/'calibration_metrics.csv')
-        r=table[(table.split=='calibration_s') & (table.model=='cnn_grud') & (table.level=='overall')].iloc[0]
-        self.assertEqual(int(r.n_valid),17) # 18 dichiarati, 1 fuori soglia
+        r=table[(table.split=='calibration') & (table.model=='cnn_grud') & (table.level=='overall')].iloc[0]
+        self.assertEqual(int(r.n_valid),16) # 17 dichiarati, 1 fuori soglia
         ck=torch.load(path.parent/'cnn_grud_calibrated.pt',weights_only=True)
-        self.assertEqual(ck['calibration']['n_valid'],[12,11,12]) # fit originale, non filtro E.3.2
+        self.assertEqual(ck['calibration']['n_valid'],[6,5,6]) # fit originale, non filtro E.3.2
         bank=json.loads((path.parent/'ridge_calibration.json').read_text())
-        self.assertEqual(bank['counts'][0][0],4)
-        self.assertEqual(bank['counts'][0][1],3)
-        self.assertEqual(bank['counts'][1][1],4)
+        self.assertEqual(bank['counts'][0][0],2) # include il target fuori soglia
+        self.assertEqual(bank['counts'][0][1],1)
+        self.assertEqual(bank['counts'][1][1],2)
 
     def test_legacy_freezes_readonly_never_operational(self):
         path,digest,m,final=self.fixture_final(legacy=True)

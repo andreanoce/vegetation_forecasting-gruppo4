@@ -74,7 +74,7 @@ class TestA51(unittest.TestCase):
                     ]
                     if mode != "train":
                         argv += [
-                            "--split", "train_val_s",
+                            "--split", "train_val",
                             "--ckpt", "dummy.pt"
                         ]
                     with patch("sys.argv", argv):
@@ -96,7 +96,7 @@ class TestA51(unittest.TestCase):
                     ]
                     if mode != "train":
                         argv += [
-                            "--split", "train_val_s",
+                            "--split", "train_val",
                             "--ckpt", "dummy.pt"
                         ]
                     with patch("sys.argv", argv):

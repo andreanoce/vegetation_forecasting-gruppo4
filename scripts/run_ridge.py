@@ -19,7 +19,7 @@ def extract(dataset, *, fit=False):
     """Accesso alle finestre gia' validate dalla Foundation, non nuova lettura NPZ."""
     from src.Eval.contracts import dataset_indices, dataset_provenance
     root, idx = dataset_indices(dataset)
-    if root.split not in (('train',) if fit else ('train_val_s', 'train_val_t')):
+    if root.split not in (('train',) if fit else ('train_val',)):
         raise ValueError('Partizione non autorizzata per P.5.3.')
     provenance = dataset_provenance(dataset, fit=fit)
     x, last, y, valid, ids, areas, climate, leads = [], [], [], [], [], [], [], []
@@ -115,7 +115,7 @@ def main(argv=None):
         write_json(out/'ridge.json', ck)
         state['checkpoint_sha256'] = sha256(out/'ridge.json')
         reports = []
-        for split in ('train_val_s', 'train_val_t'):
+        for split in ('train_val',):
             ds = GreenEarthNetDataset(split, scaler=scaler, climate_dropout_prob=0, weather_dropout_prob=0)
             sel, cal = split_fixed_validation(ds, manifest)
             del cal
@@ -153,7 +153,7 @@ def main(argv=None):
         raise
     finally:
         write_json(out/'session.json', state)
-    print('OK P.5.3: 6 report interni, nessun accesso a calibration/test per fit o metriche.', flush=True)
+    print('OK P.5.3: 3 report interni, nessun accesso a calibration/test per fit o metriche.', flush=True)
 
 
 if __name__ == '__main__':

@@ -165,17 +165,20 @@ def fit_model(module, args, train_loader, val_loaders, scaler, device, run_dir, 
     """AdamW, scheduler e early stopping condivisi, usando esclusivamente validation interne."""
     provenance = {"train": require_fit_loader(train_loader), "validation": {}}
     if calibration_reserved is not None:
-        if set(calibration_reserved) != {"train_val_s", "train_val_t"}:
+        from Modelli.advanced_protocol import INTERNAL
+        from src.Eval.contracts import dataset_indices as _indices
+        if set(calibration_reserved) != set(INTERNAL):
             raise ValueError("Provenienza calibration incompleta.")
-        from Modelli.advanced_protocol import area_set
         for split, info in calibration_reserved.items():
+            root, ids = _indices(val_loaders[split].dataset)
             if (info["split"] != split or info["split_policy"] != provenance["train"]["split_policy"] or
                     info["scaler_source"] != "fit_only" or not info["n_windows"] or
-                    area_set(val_loaders[split].dataset) & set(info["areas"])):
+                    any(root.partitions[i] != "selection" for i in ids)):
                 raise ValueError("Reservation sovrapposta o incoerente con selection.")
         provenance["calibration_reserved"] = calibration_reserved
-    if set(val_loaders) != {"train_val_s", "train_val_t"}:
-        raise ValueError("Servono entrambe le validazioni interne del protocollo comune.")
+    from Modelli.advanced_protocol import INTERNAL
+    if set(val_loaders) != set(INTERNAL):
+        raise ValueError("Serve la validation interna del protocollo comune.")
     for split, loader in val_loaders.items():
         info = dataset_provenance(loader.dataset)
         if info["split"] != split or info["split_policy"] != provenance["train"]["split_policy"]:

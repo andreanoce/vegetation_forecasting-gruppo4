@@ -184,9 +184,9 @@ class RawArea:
         return f"{rel}:{i}"
 
     def partition(self, i: int, policy: SplitPolicy) -> str:
-        return policy.classify(self.path.name, self.arrays["history_timestamps"][i][0],
-                               self.arrays["target_timestamps"][i][-1],
-                               self.arrays["future_timestamps"][i][-1])
+        return policy.classify(self.path.name, i, self.arrays["history_timestamps"][i][0],
+                               max(_to_iso_date(self.arrays["target_timestamps"][i][-1]),
+                                   _to_iso_date(self.arrays["future_timestamps"][i][-1])))
 
     def window(self, i: int) -> RawWindow:
         try:

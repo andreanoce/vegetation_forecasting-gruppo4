@@ -18,7 +18,7 @@ VIS = ("NDVI", "GNDVI", "EVI")
 @pytest.fixture(scope="session")
 def teacher():
     """Oracolo esterno immutato; non importare il modulo candidato per riferimento."""
-    # Default: metrics.py dei docenti in radice (verificato via SHA-256 da src.Eval.official).
+    # Default: src/Eval/metrics.py dei docenti (verificato via SHA-256 da src.Eval.official).
     path = os.environ.get("TEACHER_METRICS_PATH")
     if path is None:
         from src.Eval import official

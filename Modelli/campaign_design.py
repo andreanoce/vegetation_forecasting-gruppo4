@@ -15,9 +15,10 @@ def require(ok, message):
 
 
 def score(record):
-    s, t = record['wis_s'], record['wis_t']
-    require(all(math.isfinite(x) and x >= 0 for x in (s, t)), 'WIS non valido.')
-    return (s+t)/2
+    """WIS raw sulla selection interna (meta' selection del 20% di validation)."""
+    v = record['wis_val']
+    require(math.isfinite(v) and v >= 0, 'WIS non valido.')
+    return v
 
 
 def best(records):
@@ -30,7 +31,7 @@ def passes(candidate, parent, min_gain, max_degradation):
     base = score(parent)
     if base <= 0 or score(candidate) > base * (1-min_gain):
         return False
-    return all(candidate[k] <= parent[k] * (1+max_degradation) for k in ('wis_s','wis_t'))
+    return all(candidate[k] <= parent[k] * (1+max_degradation) for k in ('wis_val',))
 
 
 def ref_recipe(plan, stage, ref, id=None, *, ablation='none', seed=42, hp=None, smoke=False):
@@ -108,12 +109,12 @@ def finalist_statistics(plan, previous):
         values=[score(r) for r in runs]
         stats.append(dict(model=model,id=winner['recipe']['id'],seeds=[42,43,44],wis_per_seed=values,
                           wis_mean=mean(values),wis_std=stdev(values),wis_min=min(values),wis_max=max(values),
-                          wis_s=mean(r['wis_s'] for r in runs),wis_t=mean(r['wis_t'] for r in runs),
+                          wis_val=mean(r['wis_val'] for r in runs),
                           n_trainable_parameters=winner['n_trainable_parameters'],
                           train_seconds_mean=mean(r['train_seconds'] for r in runs)))
     baseline=min(stats,key=lambda r:(r['wis_mean'],r['id']));cfg=plan['selection']
     tied=[r for r in stats if r['wis_mean']<=baseline['wis_mean']*(1+cfg['relative_tie_band']) and
-          all(r[k]<=baseline[k]*(1+cfg['tie_guard_max_relative_split_wis_degradation']) for k in ('wis_s','wis_t'))]
+          all(r[k]<=baseline[k]*(1+cfg['tie_guard_max_relative_split_wis_degradation']) for k in ('wis_val',))]
     recommended=min(tied,key=lambda r:(r['n_trainable_parameters'],r['train_seconds_mean'],r['id']))
     return finalists, sorted(stats,key=lambda r:r['model']), recommended['model']
 

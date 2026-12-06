@@ -12,9 +12,10 @@ from src.Eval.contracts import dataset_indices, dataset_provenance
 from src.Prep.dataset import GreenEarthNetDataset
 
 from Modelli.experiment_manifest import (recipe_manifest, verify_metadata_snapshot,
-    split_fixed_validation, check_partition, SUBSET_SEED)
+    split_fixed_validation, split_validation_partitions, check_partition, SUBSET_SEED)
+from src.config import CALIBRATION_FRACTION_OF_VAL
 
-INTERNAL = ("train_val_s", "train_val_t")
+INTERNAL = ("train_val",)
 
 
 def subset_positions(dataset, positions):
@@ -36,24 +37,21 @@ def area_set(dataset):
 
 
 def reserve_calibration(dataset, fraction, seed, limit=0):
-    """Separa intere aree PRIMA del subset di debug, senza usare valori dei target."""
-    root, ids = dataset_indices(dataset)
+    """Selection/calibration della policy (meta' della validation ciascuna), PRIMA del subset di debug.
+
+    La divisione e' fissata dallo splitting (hash per finestra), non dal seed: `fraction`
+    deve coincidere con CALIBRATION_FRACTION_OF_VAL e serve solo a rendere esplicita la ricetta.
+    """
+    root, _ = dataset_indices(dataset)
     if root.split not in INTERNAL:
         raise ValueError("Calibration: solo validation interne.")
-    if not math.isfinite(fraction) or not 0 < fraction <= .5:
-        raise ValueError("Frazione calibration in (0, 0.5].")
-    groups = sorted(area_set(dataset))
-    if len(groups) < 2:
-        raise ValueError(f"{root.split}: servono almeno due aree per separare selection/calibration.")
-    rng = np.random.default_rng(seed)
-    n = min(len(groups)-1, max(1, math.ceil(len(groups)*fraction)))
-    reserved = set(rng.choice(groups, n, replace=False).tolist())
-    selection = subset_positions(dataset, [p for p, i in enumerate(ids) if str(root.area[i]) not in reserved])
-    calibration = subset_positions(dataset, [p for p, i in enumerate(ids) if str(root.area[i]) in reserved])
+    if not math.isfinite(fraction) or fraction != CALIBRATION_FRACTION_OF_VAL:
+        raise ValueError(f"Frazione calibration fissata dal protocollo: {CALIBRATION_FRACTION_OF_VAL}.")
+    selection, calibration = split_validation_partitions(dataset)
     selection = sample_subset(selection, limit, seed)
     calibration = sample_subset(calibration, limit, seed)
-    if not len(selection) or not len(calibration) or area_set(selection) & area_set(calibration):
-        raise ValueError("Partizioni di calibration non disgiunte o vuote.")
+    if not len(selection) or not len(calibration):
+        raise ValueError("Partizioni di calibration vuote.")
     return selection, calibration
 
 

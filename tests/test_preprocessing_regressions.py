@@ -14,7 +14,7 @@ from src.Prep.preprocessing import preprocess_window
 from src.Prep.raw_data import RawArea
 from src.Prep.scaler import ArcsinhScaler
 from src.Prep.splitting import SplitPolicy
-from test_preprocessing_foundation import example, write_area, object_array
+from test_preprocessing_foundation import example, write_area, object_array, synthetic_policy
 
 
 class TestRegressions(unittest.TestCase):
@@ -30,10 +30,12 @@ class TestRegressions(unittest.TestCase):
                            VAL_ID_DIR=self.val, OOD_S_DIR=self.ood_s, OOD_T_DIR=self.ood_t,
                            TRAIN_SCALER_PATH=self.train / "scaler.json")
         p.start(); self.addCleanup(p.stop)
-        self.policy = SplitPolicy(spatial_val_areas=frozenset({"HELD.npz"}))
-        self.kw = {"spatial_val_areas": {"HELD.npz"}}
         self.fit_payload = write_area(self.train, "FIT", ["2019-05-01"] * 8 + ["2019-07-08"])
         self.held = write_area(self.train, "HELD", ["2019-05-01"])
+        # FIT: finestre 0-7 nel fit, finestra 8 in validation; HELD fuori elenco (esclusa).
+        self.policy = synthetic_policy(self.train, {"FIT.npz"}, cutoff="2019-06-15", val_start="2019-06-22",
+                                       pattern=["fit"] * 8 + ["selection"])
+        self.kw = {"policy": self.policy}
         self.eval_payload = write_area(self.val, "VAL", ["2020-05-01"])
         self.scaler = ArcsinhScaler(stats_dict=config.OFFICIAL_TRAIN_SCALER_STATS)
 

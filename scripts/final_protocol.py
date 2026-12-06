@@ -37,14 +37,16 @@ def start_dir(path, protected=()):
 def population(dataset, allowed):
     """Stesso calcolo raw di P.5.4, anche per la fase V autorizzata."""
     from src.Eval.contracts import dataset_indices, dataset_provenance
+    from src.Eval import official
+    from src.config import FEATURE_NAMES
     root,idx=dataset_indices(dataset)
     require(root.split in allowed, 'Split non autorizzato nel contesto corrente.')
     ys, masks, last, days, areas, climates, names = [], [], [], [], [], [], []
     for i in idx:
         w=root._windows[i]; require(w.has_target,'Evaluation senza etichette.')
         mask=~w.target_mask; masks.append(mask); ys.append(np.where(mask,w.target,0).astype(np.float32))
-        vi=w.history[:,18:21]; obs=~w.history_mask[:,18:21]&np.isfinite(vi)
-        last.append([vi[obs[:,j],j][-1] if obs[:,j].any() else np.nan for j in range(3)])
+        # Ancora della persistenza: last_observation() dello script ufficiale dei docenti.
+        last.append(official.last_observation([w.history],[w.history_mask],FEATURE_NAMES)[0])
         lead=(w.target_dates-w.history_dates[-1]).astype('timedelta64[D]').astype(np.int64)
         require(np.array_equal(lead,w.positions+1),'Timeline target non coerente.')
         days.append(lead);areas.append(str(root.area[i]));climates.append(str(root.climate[i]));names.append(root.sample_ids[i])
@@ -144,13 +146,9 @@ def evaluate_neural(model,dataset,scaler,device,batch,pop):
 def internal_datasets(scaler, manifest):
     from src.Prep.dataset import GreenEarthNetDataset
     from Modelli.experiment_manifest import split_fixed_validation
-    out={}
-    for s in ('s','t'):
-        ds=GreenEarthNetDataset('train_val_'+s,scaler=scaler,climate_dropout_prob=0,weather_dropout_prob=0)
-        sel,cal=split_fixed_validation(ds,manifest)
-        for role,sub in (('selection_',sel),('calibration_',cal)):
-            out[role+s]=sub
-    return out
+    ds=GreenEarthNetDataset('train_val',scaler=scaler,climate_dropout_prob=0,weather_dropout_prob=0)
+    sel,cal=split_fixed_validation(ds,manifest)
+    return {'selection':sel,'calibration':cal}
 
 
 def metric_rows(pop,pred,name,role,kind='probabilistic'):
@@ -160,7 +158,7 @@ def metric_rows(pop,pred,name,role,kind='probabilistic'):
 
 
 def calibrate(selection, digest, out):
-    """Dopo il freeze: pool calibration_s+t; nessuna selezione da questi risultati."""
+    """Dopo il freeze: calibration sulla meta' riservata della validation; nessuna selezione da questi risultati."""
     from src.Prep.scaler import ArcsinhScaler
     from Modelli.training import load_checkpoint
     from Modelli.calibration import fit_interval_scale, scale_intervals, SCHEME, NOMINAL
@@ -178,11 +176,11 @@ def calibrate(selection, digest, out):
     write_json(out/'session.json',state)
     try:
         datasets=internal_datasets(scaler,manifest)
-        pops={r:population(ds,('train_val_s','train_val_t')) for r,ds in datasets.items()}
+        pops={r:population(ds,('train_val',)) for r,ds in datasets.items()}
         for role,p in pops.items():
             exp=f.expected_provenance(manifest,role);exp.pop('areas',None)
             require(p['provenance']==exp,'Popolazione non conforme al freeze.')
-        calroles=('calibration_s','calibration_t')
+        calroles=('calibration',)
         join=lambda key:np.concatenate([pops[r][key] for r in calroles])
         y,valid,last=join('y'),join('valid'),join('last')
         require(len(set(join('ids')))==len(y),'Calibration non disgiunte.')
@@ -214,7 +212,7 @@ def calibrate(selection, digest, out):
         for r,(x,l) in xx.items():require(np.array_equal(l,pops[r]['last'],equal_nan=True),'Anchor Ridge non appaiata.')
         points={r:predict_point(ridge['history'],x[...,:len(H)],l) for r,(x,l) in xx.items()}
         bank=f.ridge_calibration_bank(dict(y=y,valid=valid,last=last),np.concatenate([points[r] for r in calroles]),
-                    fit={r.replace('calibration_','train_val_'):f.expected_provenance(manifest,r) for r in calroles},
+                    fit={'train_val':f.expected_provenance(manifest,'calibration')},
                     parent_digest=sha256(sp.parent/'ridge.json'),selection_digest=digest)
         write_json(out/'ridge_calibration.json',bank)
         for role,(x,l) in xx.items():

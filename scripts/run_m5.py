@@ -31,7 +31,7 @@ def m5_eligible(rows,pops,p):
         counts=[int((pops[s]['climate']==climate).sum()) for s in INTERNAL]
         require(len(rs)>=cfg['min_fit_windows'] and len(areas)>=cfg['min_fit_areas'] and len(csv)>=cfg['min_fit_csv_groups']
                 and min(counts)>0,f'Supporto insufficiente per classe {climate}; non modificare le reservation.')
-        out[climate]=dict(fit=len(rs),fit_areas=len(areas),fit_csv_groups=len(csv),selection_s=counts[0],selection_t=counts[1])
+        out[climate]=dict(fit=len(rs),fit_areas=len(areas),fit_csv_groups=len(csv),selection=counts[0])
     return out
 
 
@@ -92,7 +92,7 @@ def verify_run(folder,r,evidence):
                 pins.update(ev);pins.update(f.pin_external([folder/f'{name}_{s}_{label}_metrics.csv']))
                 wis=float(report['overall']['wis']);mae=float(report['overall']['mae'])
                 rows_out.append(dict(climate=r['climate'],seed=r['seed'],group=label,split=s,model=name,n_valid=int(report['overall']['n_valid']),wis=wis,mae=mae,metric_schema=METRIC_SCHEMA))
-                if label=='class':class_scores[name]['wis_'+s[-1]]=wis
+                if label=='class':class_scores[name]['wis_val']=wis
     f.check_external(pins)
     return dict(recipe=r,run_dir=str(folder),steps_per_variant=steps,trained_variants=len(VARIANTS),class_scores=class_scores,metrics=rows_out),pins
 

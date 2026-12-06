@@ -9,7 +9,7 @@ from Modelli.pipeline import (MODELS, INTERNAL, BASELINES, read_json, require, s
                               verify_run, load_fixed_checkpoint, check_prediction)
 
 
-def verify_reload(path, result, model, split='train_val_s'):
+def verify_reload(path, result, model, split='train_val'):
     ck = result['ck']
     report = read_json(path/f'{model}_{split}_metrics.json')
     meta = report['metadata']

@@ -10,14 +10,14 @@ import numpy as np
 import pandas as pd
 from src.Eval.advanced_metrics import (summarize, lead_bins, paired_area_bootstrap, PROB_KEYS)
 from src.Eval.report_schema import METRIC_SCHEMA
-from scripts.run_advanced_evaluation import (build_tables, verify_record, equal_split_rows, execute, source_sessions, population_from_dataset, TABLES, SCHEMA,
+from scripts.run_advanced_evaluation import (build_tables, verify_record, validation_rows, execute, source_sessions, population_from_dataset, TABLES, SCHEMA,
                                             RIDGE_NAMES, POINT_ONLY)
 from scripts.verify_advanced_evaluation import verify
 from Modelli.pipeline import MODELS, INTERNAL, BASELINES, sha256, write_json
 
 
-def population(split='train_val_s'):
-    n=3 if split.endswith('_s') else 4
+def population(split='train_val'):
+    n=3
     ids=np.asarray([f'{split}:{i}' for i in range(n)])
     y=np.broadcast_to(np.array([.25,.5,.75],dtype=np.float32),(n,3,3)).copy()
     valid=np.ones_like(y,dtype=bool);valid[0,2,2]=False;y[~valid]=0
@@ -134,15 +134,16 @@ class TestAdvancedEvaluationP54(unittest.TestCase):
         with self.assertRaises(ValueError):paired_area_bootstrap(a,[dict(a[0],n_valid=3)],'mae')
         with self.assertRaises(ValueError):paired_area_bootstrap(a,[dict(a[0],area='x')],'mae')
 
-    def test_equal_split_not_pooled(self):
-        r=equal_split_rows([dict(model='x',split='train_val_s',level='overall',kind='probabilistic',debug=True,n_valid=2,mae=1.,wis=2.),
-                            dict(model='x',split='train_val_t',level='overall',kind='probabilistic',debug=True,n_valid=8,mae=3.,wis=4.)])[0]
-        self.assertEqual(r['mae_equal_split'],2.);self.assertEqual(r['wis_equal_split'],3.)
+    def test_validation_rows(self):
+        r=validation_rows([dict(model='x',split='train_val',level='overall',kind='probabilistic',debug=True,n_valid=2,mae=1.,wis=2.)])[0]
+        self.assertEqual((r['n_valid'],r['mae'],r['wis']),(2,1.,2.))
+        with self.assertRaises(ValueError):
+            validation_rows([dict(model='x',split='train_val_s',level='overall',kind='probabilistic',debug=True,n_valid=2,mae=1.,wis=2.)])
 
     def test_record_tampered_metadata_and_population(self):
         with tempfile.TemporaryDirectory() as d:
             path=Path(d);p=population();name=RIDGE_NAMES[1];r,z,arr=report_fixture(path,p,name,True)
-            args=(path,name,'train_val_s',p,{'source':'fit_only'},'old-code','ck',{'split':'train'})
+            args=(path,name,'train_val',p,{'source':'fit_only'},'old-code','ck',{'split':'train'})
             verify_record(*args,ridge=True)
             for k,change in [('lead_days',np.array([[5,10,35]]*3)),('area',np.array(['b']*3)),('last_clear_raw',np.ones((3,3)))]:
                 np.savez_compressed(z,**dict(arr,**{k:change}))
@@ -156,8 +157,8 @@ class TestAdvancedEvaluationP54(unittest.TestCase):
             pop['y'][0,0,0]=1.25  # valido nel Data Contract, escluso dalle metriche E.3.2
         records={(s,n):preds(p,n) for s,p in pops.items() for n in (*MODELS,*BASELINES,*RIDGE_NAMES)}
         tables=build_tables(records,pops,True)
-        self.assertEqual(set(tables),set(TABLES));self.assertEqual(len(tables['comparison_equal_split.csv']),7)
-        self.assertEqual(len(tables['paired_area_bootstrap.csv']),22)
+        self.assertEqual(set(tables),set(TABLES));self.assertEqual(len(tables['comparison_validation.csv']),7)
+        self.assertEqual(len(tables['paired_area_bootstrap.csv']),11)
         self.assertTrue(all(r['metric_schema']==METRIC_SCHEMA for rows in tables.values() for r in rows))
         for split,pop in pops.items():
             rows=[r for r in tables['population.csv'] if r['split']==split]
@@ -178,9 +179,9 @@ class TestAdvancedEvaluationP54(unittest.TestCase):
         w=SimpleNamespace(has_target=True,history=h,history_mask=~np.isfinite(h),target=y,target_mask=~np.isfinite(y),
             history_dates=np.array(['2018-01-01','2018-01-02','2018-01-03'],dtype='datetime64[D]'),
             target_dates=np.array(['2018-01-08','2018-01-14','2018-02-07'],dtype='datetime64[D]'),positions=np.array([4,10,34]))
-        root=SimpleNamespace(split='train_val_s',_windows=[w],area=['a'],climate=['Csa'],sample_ids=['id'])
+        root=SimpleNamespace(split='train_val',_windows=[w],area=['a'],climate=['Csa'],sample_ids=['id'])
         with patch('src.Eval.contracts.dataset_indices',return_value=(root,[0])), \
-                patch('src.Eval.contracts.dataset_provenance',return_value={'split':'train_val_s'}):
+                patch('src.Eval.contracts.dataset_provenance',return_value={'split':'train_val'}):
             p=population_from_dataset(root)
             np.testing.assert_array_equal(p['days'],[[5,11,35]])
             np.testing.assert_array_equal(p['last'],[[.25,.5,np.nan]])
@@ -206,7 +207,7 @@ class TestAdvancedEvaluationP54(unittest.TestCase):
                         fixed_manifest=True,manifest_sha256=digest,subset_seed=2026)
             write_json(neural/'scaler.json',scaler);write_json(ridge/'scaler.json',scaler)
             ns=dict(schema='greenearthnet.integration_session.v1',status='completed',scope='internal_only',debug=True,manifest_sha256=digest,
-                    scaler_sha256=sha256(neural/'scaler.json'),code=code,runs={},comparison_rows=8)
+                    scaler_sha256=sha256(neural/'scaler.json'),code=code,runs={},comparison_rows=4*len(INTERNAL))
             for model in MODELS:
                 folder=neural/model;folder.mkdir();(folder/'split_manifest.json').write_bytes(manifest_bytes)
                 write_json(folder/'scaler.json',scaler);write_json(folder/'calibration_reserved.json',reservation)

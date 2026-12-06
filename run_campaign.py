@@ -29,8 +29,11 @@ from src.config import PROJECT_ROOT, DATA_DIR, resolve_dataset_folder
 from scripts.run_advanced_evaluation import load_populations, verify_record, RIDGE_NAMES, INTERNAL
 from src.Eval.advanced_metrics import summarize, paired_area_bootstrap
 
-SCHEMA='greenearthnet.campaign.v1'
-PLAN_SHA256='1ef5d355cddc61d2b7737a34317c63bda77836e15fb01929ce03951594d1f60d'
+from src.Eval.report_schema import METRIC_SCHEMA
+
+SCHEMA='greenearthnet.campaign.v2'
+SUMMARY_SCHEMA='greenearthnet.campaign_summary.v2'
+PLAN_SHA256='136df0a87da337fafbde88582f94e29a290b7b59ec34c392d32c511c49555c56'
 SUMMARY='campaign_summary.json'
 STAGE_FILE='stage.json'
 METRIC_FILES=('run_scores.csv','finalist_seeds.csv','selection_metrics.csv','selection_area_stats.csv',
@@ -38,7 +41,7 @@ METRIC_FILES=('run_scores.csv','finalist_seeds.csv','selection_metrics.csv','sel
 
 
 def plan():
-    require(sha256(f.PLAN)==PLAN_SHA256,'Piano A.5.2.8 modificato: amendment esplicito necessario.')
+    require(sha256(f.PLAN)==PLAN_SHA256,'Piano sperimentale modificato: amendment esplicito necessario.')
     p=read_json(f.PLAN)
     require(p['manifest_sha256']==MANIFEST_SHA256 and p['schema']=='greenearthnet.experimental_design.v1', 'Piano incompatibile.')
     return p
@@ -81,7 +84,7 @@ def init(root, scaler_path, device, batch, *, smoke=False):
     require(not scaler_path.is_relative_to(root),'Scaler sorgente sovrapposto alla campagna.')
     root.mkdir(parents=True,exist_ok=False)
     scaler.to_json(root/'scaler.json')
-    c=dict(schema=SCHEMA,scope='internal_only',debug=bool(smoke),identity=identity,runtime=runtime_identity(),
+    c=dict(schema=SCHEMA,metric_schema=METRIC_SCHEMA,scope='internal_only',debug=bool(smoke),identity=identity,runtime=runtime_identity(),
            manifest_sha256=MANIFEST_SHA256,subset_seed=SUBSET_SEED,device=device,batch=batch,
            val_batch=8 if smoke else p['common']['val_batch'],scaler_sha256=sha256(root/'scaler.json'))
     write_json(root/'campaign.json',c)
@@ -91,7 +94,7 @@ def init(root, scaler_path, device, batch, *, smoke=False):
 
 def open_campaign(root):
     c=read_json(root/'campaign.json');p=plan()
-    require(c['schema']==SCHEMA and c['scope']=='internal_only' and type(c['debug']) is bool
+    require(c.get('schema')==SCHEMA and c.get('metric_schema')==METRIC_SCHEMA and c['scope']=='internal_only' and type(c['debug']) is bool
             and c['manifest_sha256']==MANIFEST_SHA256 and c['subset_seed']==SUBSET_SEED,'Campagna incompatibile.')
     require(c['identity']==f.protocol_identity(clean=not c['debug']) and c['runtime']==runtime_identity(),
             'Codice, commit o ambiente modificati dopo init; non mescolare le campagne.')
@@ -104,16 +107,10 @@ def open_campaign(root):
 def expected_metadata(manifest, limit):
     """Hash dei subset ordinati dai soli JSON. Nessuna lettura numerica del fit/calibration."""
     from scripts.build_experiment_manifest import rows, describe
-    rs,digest=rows(resolve_dataset_folder('train'))
+    from src.Prep.splitting import SplitPolicy
+    rs,_,_,digest=rows(resolve_dataset_folder('train'),SplitPolicy())
     require(digest==manifest['metadata_sha256'],'Metadata snapshot diversa.')
-    roles={k:[] for k in ('fit','selection_s','selection_t','calibration_s','calibration_t')}
-    for r in rs:
-        part=r['part']
-        if part=='fit':role='fit'
-        elif part in ('val_s','val_t'):
-            side=part[-1];role=('calibration_' if r['area'] in manifest['partitions']['calibration_'+side]['areas'] else 'selection_')+side
-        else:continue
-        roles[role].append(r)
+    roles={k:[r for r in rs if r['part']==k] for k in ('fit','selection','calibration')}
     info={}; selected={}
     for role,records in roles.items():
         require(describe(records)==manifest['partitions'][role],f'Ruolo {role} diverso dal manifest.')
@@ -123,7 +120,7 @@ def expected_metadata(manifest, limit):
             records=[records[i] for i in idx]
         d=describe(records);record=f.expected_provenance(manifest,role)
         record.update(n_windows=d['n_windows'],ids_sha256=d['ids_sha256'])
-        if role.startswith('calibration_'):record['areas']=d['areas']
+        if role=='calibration':record['areas']=d['areas']
         info[role]=record;selected[role]=records
     return info, selected['fit']
 
@@ -135,7 +132,7 @@ class Evidence:
         if limit not in self.cache:
             stats,pops=load_populations(self.root/'scaler.json',limit)
             roles,fit_rows=expected_metadata(self.manifest,limit)
-            for s,pop in pops.items():require(pop['provenance']==roles['selection_'+s[-1]],'Selection non canonica.')
+            for s,pop in pops.items():require(pop['provenance']==roles['selection'],'Selection non canonica.')
             self.cache[limit]=stats,pops,roles,fit_rows
         return self.cache[limit]
 
@@ -160,7 +157,7 @@ def verify_history(ck, history, recipe, campaign, roles, pops, nparams, nactive)
                     'Budget selection non appaiato.')
         require(all(math.isfinite(float(z)) and z>=0 for r in [tr,*va.values()] for z in (r['seconds'],r['loss'])),
                 'Tempo/loss non valido.')
-        loss=sum(v['loss'] for v in va.values())/2
+        loss=sum(v['loss'] for v in va.values())/len(INTERNAL)
         require(math.isclose(row['selection_loss'],loss,rel_tol=1e-12,abs_tol=1e-15) and row['lr_used']==opt.param_groups[0]['lr'],
                 'Loss/LR incoerenti.')
         if scheduler:scheduler.step(row['selection_loss'])
@@ -185,8 +182,8 @@ def verify_neural(folder, recipe, evidence):
             and ck['code']['code_sha256']==c['identity']['code_sha256'] and ck['code']['commit']==c['identity']['commit']
             and (c['debug'] or ck['code']['dirty'] is False),'Checkpoint/code/scaler non conforme.')
     require(all(ck['args'].get(k)==v for k,v in training_args(recipe,c).items()),'Ricetta checkpoint non conforme.')
-    require(ck['provenance']==dict(train=roles['fit'],validation={s:roles['selection_'+s[-1]] for s in INTERNAL},
-                                  calibration_reserved={s:roles['calibration_'+s[-1]] for s in INTERNAL},
+    require(ck['provenance']==dict(train=roles['fit'],validation={s:roles['selection'] for s in INTERNAL},
+                                  calibration_reserved={s:roles['calibration'] for s in INTERNAL},
                                   experiment_manifest=dict(sha256=MANIFEST_SHA256,subset_seed=SUBSET_SEED)), 'Provenienza checkpoint non conforme.')
     require(sha256(folder/'split_manifest.json')==MANIFEST_SHA256 and read_json(folder/'scaler.json')==stats and
             read_json(folder/'calibration_reserved.json')==ck['provenance']['calibration_reserved'], 'Artefatti checkpoint incoerenti.')
@@ -206,11 +203,11 @@ def verify_neural(folder, recipe, evidence):
         pins.update(f.pin_external([pp]))
     for s,pop in pops.items():
         for name in names:
-            pred,report,ev=verify_record(folder,name,s,pop,stats,c['identity']['code_sha256'],pins[str(ckpath)],roles['fit'])
+            pred,report,ev=verify_record(folder,name,s,pop,stats,c['identity']['code_sha256'],pins[str(ckpath)],roles['fit'],allow_legacy=False)
             require(report['metadata']['device'].split(':')[0]==c['device'],'Backend report non conforme.')
             pins.update(ev);pins.update(f.pin_external([folder/f'{name}_{s}_metrics.csv']))
             if name==model_name and recipe['stage']!='M0':
-                result['wis_'+s[-1]]=float(report['overall']['crps_quantile_approx']);result['mae_'+s[-1]]=float(report['overall']['mae'])
+                result['wis_val']=float(report['overall']['wis']);result['mae_val']=float(report['overall']['mae'])
             elif name=='persistence':
                 anchor=np.where(np.isfinite(pop['last']),pop['last'],np.asarray(stats['target_mean'],dtype=np.float32))
                 require(np.array_equal(pred,np.broadcast_to(anchor[:,None,:,None],pred.shape)),'Persistenza non riproducibile.')
@@ -223,7 +220,7 @@ def verify_neural(folder, recipe, evidence):
     result.update(recipe=recipe,run_dir=str(folder),memory_peak_bytes=None,
                   train_windows_per_sec=(roles['fit']['n_windows']*result['epochs']/result['train_seconds']
                                          if result['train_seconds']>0 else None))
-    if recipe['stage']!='M0':result['wis_equal_split']=score(result)
+    if recipe['stage']!='M0':score(result)  # WIS di selection valido e finito
     f.check_external(pins)
     return result,pins
 
@@ -244,7 +241,7 @@ def verify_ridge_run(folder,limit,evidence):
     pins=f.pin_external(folder/x for x in ('session.json','ridge.json','scaler.json','split_manifest.json','comparison.csv','comparison_macro.csv'))
     for s,pop in pops.items():
         for name in RIDGE_NAMES:
-            _,_,ev=verify_record(folder,name,s,pop,stats,c['identity']['code_sha256'],pins[str(folder/'ridge.json')],roles['fit'],ridge=True)
+            _,_,ev=verify_record(folder,name,s,pop,stats,c['identity']['code_sha256'],pins[str(folder/'ridge.json')],roles['fit'],ridge=True,allow_legacy=False)
             pins.update(ev);pins.update(f.pin_external([folder/f'{name}_{s}_metrics.csv']))
     f.check_external(pins)
     return dict(run_dir=str(folder),limit=limit),pins
@@ -336,7 +333,7 @@ def selection_tables(root,previous,states,stats,pops,finalists):
     for r in runs:
         spec=r['recipe'];name=spec['model'];folder=Path(r['run_dir']);label=spec['stage']+'_'+spec['id']
         score_rows.append(dict(stage=spec['stage'],run_id=spec['id'],model=name,ablation=spec['ablation'],seed=spec['seed'],lr=spec['lr'],hidden=spec['hidden'],
-                               **{k:r[k] for k in ('epochs','steps','train_seconds','validation_seconds','best_epoch','n_parameters','n_trainable_parameters','wis_s','wis_t','wis_equal_split','mae_s','mae_t')}))
+                               **{k:r[k] for k in ('epochs','steps','train_seconds','validation_seconds','best_epoch','n_parameters','n_trainable_parameters','wis_val','mae_val')}))
         for s,pop in pops.items():
             with np.load(folder/f'{name}_{s}_predictions.npz',allow_pickle=False) as z:pred=z['y_pred'].copy()
             rows,areas=summarize(pop['y'],pred,pop['valid'],pop['last'],pop['area'],pop['climate'],pop['days'],'probabilistic')
@@ -371,10 +368,9 @@ def selection_tables(root,previous,states,stats,pops,finalists):
         if name in finalists:
             winner=next(r for r in previous['M3'] if r['run_dir']==finalists[name]['42'])['recipe']['id']
             rows=[r for r in metrics if r['stage']=='M3' and r['run_id']==winner and r['level']=='overall']
-        require(len(rows)==2 and {r['split'] for r in rows}==set(INTERNAL),'Confronto finale interno incompleto.')
-        by={r['split']:r for r in rows};s,t=(by[k] for k in INTERNAL)
-        comparisons.append(dict(model=name,kind=s['kind'],mae_s=s['mae'],mae_t=t['mae'],mae_equal_split=(s['mae']+t['mae'])/2,
-                                wis_s=s['wis'],wis_t=t['wis'],wis_equal_split=(s['wis']+t['wis'])/2))
+        require(len(rows)==len(INTERNAL) and {r['split'] for r in rows}==set(INTERNAL),'Confronto finale interno incompleto.')
+        v=rows[0]
+        comparisons.append(dict(model=name,kind=v['kind'],mae_val=v['mae'],wis_val=v['wis']))
     return score_rows,metrics,area_rows,boots,comparisons
 
 
@@ -387,6 +383,7 @@ def complete(root,c,p,evidence,previous,states,*,write=False):
     stats,pops,_,_=evidence.populations(0)
     data=selection_tables(root,previous,states,stats,pops,finals)
     tables=dict(zip(METRIC_FILES,(data[0],statistics,*data[1:])))
+    tables={name:[dict(row,metric_schema=METRIC_SCHEMA) for row in rows] for name,rows in tables.items()}
     for name,rows in tables.items():
         path=root/name;payload=pd.DataFrame(rows).to_csv(index=False).encode('utf-8')
         if path.exists():require(path.read_bytes()==payload,f'Tabella alterata: {name}')
@@ -395,7 +392,7 @@ def complete(root,c,p,evidence,previous,states,*,write=False):
     pins=f.pin_external([root/'campaign.json',root/'scaler.json',*(root/name for name in METRIC_FILES),*(root/s/STAGE_FILE for s in STAGES)])
     for state in states:pins.update(state['inputs'])
     f.check_external(pins)
-    summary=dict(schema=f.CAMPAIGN_SCHEMA,status='completed_internal',scope='internal_only',debug=False,identity=c['identity'],manifest_sha256=MANIFEST_SHA256,
+    summary=dict(schema=SUMMARY_SCHEMA,metric_schema=METRIC_SCHEMA,status='completed_internal',scope='internal_only',debug=False,identity=c['identity'],manifest_sha256=MANIFEST_SHA256,
                  completed_stages=list(STAGES),scientific_runs=len(runs),scientific_epochs=epochs,scientific_steps=steps,device=c['device'],batch=c['batch'],val_batch=c['val_batch'],
                  scaler_path=str(root/'scaler.json'),ridge_run=states[1]['ridge']['run_dir'],finalists=finals,finalist_statistics=statistics,
                  recommended_neural_family=recommended,decision_m2=[r['recipe']['id'] for r in promote_m2(p,previous)],
@@ -417,13 +414,23 @@ def verify_completed_campaign(summary_path):
 
 
 def approval_template(root,path):
-    s=verify_completed_campaign(root/SUMMARY)
+    # Genera soltanto una bozza non approvata, su summary v2 riprodotto.
+    root=Path(root).resolve()
+    summary_path=root/SUMMARY
+    s=verify_completed_campaign(summary_path)
+    require(s.get('schema')==SUMMARY_SCHEMA==f.CAMPAIGN_SCHEMA
+            and s.get('metric_schema')==METRIC_SCHEMA==f.METRIC_SCHEMA,
+            'Final Protocol: summary non conforme alle metriche E.3.2.')
     dest=output_path(path,DATA_DIR);dest.parent.mkdir(parents=True,exist_ok=True)
-    # Nessuna approvazione inventata: il gruppo deve compilare i campi.
-    write_json(dest,dict(schema=f.APPROVAL_SCHEMA,decision='pending_group_review',approved_by=[],approved_on='',selection_reason='',
-                        conventions=f.CONVENTIONS,conventions_confirmed=False,campaign_summary=str(root/SUMMARY),
-                        campaign_summary_sha256=sha256(root/SUMMARY),designated_endpoint='',
-                        allowed_endpoints=[m+'_calibrated' for m in sorted(s['finalists'])]+['ridge_history_calibrated']))
+    record=dict(schema=f.APPROVAL_SCHEMA,metric_schema=METRIC_SCHEMA,
+                decision='pending_group_review',approved_by=[],approved_on='',selection_reason='',
+                conventions=f.CONVENTIONS,conventions_confirmed=False,wis_support_ratified=False,
+                campaign_summary=str(summary_path),campaign_summary_sha256=sha256(summary_path),
+                designated_endpoint='',allowed_endpoints=[m+'_calibrated' for m in sorted(s['finalists'])]+['ridge_history_calibrated'])
+    # Non sovrascrivere nemmeno una bozza esistente.
+    import json
+    with dest.open('x',encoding='utf-8') as out:
+        json.dump(record,out,indent=2,allow_nan=False);out.write('\n')
     print('Template NON approvato:',dest)
 
 

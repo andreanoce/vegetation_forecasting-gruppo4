@@ -6,7 +6,7 @@ Il protocollo confronta baseline statistiche e tre architetture neurali sugli st
 
 ## 1. Regole comuni
 
-Il [dataset e preprocessing](data.md) definisce le popolazioni: 81.476 finestre fit, 3.361 di selection spaziale, 9.551 di selection temporale, 848 e 2.953 di calibration. Lo scaler è fit-only e comune. Il manifest delle partizioni e il piano sono versionati in [`configs/`](../configs/). Il seed dei sottoinsiemi diagnostici (2026) è indipendente dai seed dei modelli (42, 43, 44). Tutti i confronti sono appaiati per ID, target e maschere.
+Il [dataset e preprocessing](data.md) definisce le popolazioni, dalle 31 aree crop ≥ 60% indicate dai docenti: 40.408 finestre fit, 5.491 di selection e 5.520 di calibration (validation temporale di circa il 20% delle finestre, divisa a metà). Lo scaler è fit-only e comune. Il manifest delle partizioni e il piano sono versionati in [`configs/`](../configs/). Il seed dei sottoinsiemi diagnostici (2026) è indipendente dai seed dei modelli (42, 43, 44). Tutti i confronti sono appaiati per ID, target e maschere.
 
 Configurazione comune: AdamW, learning rate 0.001, weight decay 0.0001, dropout 0.1, gradient clipping 1, float32, nessuna augmentation. Il batch preferito è 256 (128 se il pilot richiede meno memoria), validation batch 128, `num_workers=0`. Il backend è lo stesso per tutte le ricette della campagna; non cambiarlo a metà. Il piano non va adattato dopo aver osservato i risultati ufficiali.
 
@@ -23,17 +23,17 @@ I nomi M0–M5 corrispondono agli stage effettivamente riconosciuti dal runner, 
 | `M4` | Repliche delle due finaliste con seed 43 e 44 | 4 | 20 |
 | `M5` | Fine-tuning climatico opzionale e separato | fino a 18 | 3 |
 
-Il pilot usa 512 finestre per ciascuna selection, non produce un ranking. M1 comprende anche Ridge full-fit e OOF; le baseline di persistenza vengono esportate nelle ricette M3. M1 e M2 usano otto epoche fisse, senza scheduler né early stopping, pur conservando il checkpoint con migliore loss interna. M3 e M4 usano al massimo 20 epoche, ReduceLROnPlateau (factor 0.5, patience 2) ed early stopping (patience 5). Budget massimo M1–M4: 17 training, 256 epoche aggregate e 81.664 aggiornamenti con batch 256 (163.072 con batch 128). Pilot, baseline e retry tecnici non rientrano nel cap neurale.
+Il pilot usa 512 finestre per ciascuna selection, non produce un ranking. M1 comprende anche Ridge full-fit e OOF; le baseline di persistenza vengono esportate nelle ricette M3. M1 e M2 usano otto epoche fisse, senza scheduler né early stopping, pur conservando il checkpoint con migliore loss interna. M3 e M4 usano al massimo 20 epoche, ReduceLROnPlateau (factor 0.5, patience 2) ed early stopping (patience 5). Budget massimo M1–M4: 17 training, 256 epoche aggregate e 40.448 aggiornamenti con batch 256 (80.896 con batch 128). Pilot, baseline e retry tecnici non rientrano nel cap neurale.
 
 ### Criterio di scelta
 
-Per selezionare il checkpoint all'interno di un training si usa la media equa delle pinball loss normalizzate delle due selection. Per confrontare modelli si usa la WIS in scala originale, prima della calibrazione:
+Per selezionare il checkpoint all'interno di un training si usa la pinball loss normalizzata sulla selection. Per confrontare modelli si usa la WIS in scala originale sulla selection, prima della calibrazione:
 
-$$S=\frac{\mathrm{WIS}_{spaziale}+\mathrm{WIS}_{temporale}}{2}.$$
+$$S=\mathrm{WIS}_{selection}.$$
 
-Le due popolazioni hanno uguale peso, nonostante la diversa numerosità. Il minor valore è preferibile. La distinzione fra loss di checkpoint e score di confronto è intenzionale.
+Il minor valore è preferibile. La distinzione fra loss di checkpoint e score di confronto è intenzionale.
 
-- **Ablation:** confrontare le quattro ricette con i rispettivi riferimenti; calendario e meteo futuro sono rimossi sullo stesso migliore riferimento M1. Promuovere un'ablation soltanto se migliora S almeno dell'1% e non peggiora nessuno split oltre il 2%. Una sola ricetta per famiglia; scegliere le due famiglie migliori, senza combinare ablation.
+- **Ablation:** confrontare le quattro ricette con i rispettivi riferimenti; calendario e meteo futuro sono rimossi sullo stesso migliore riferimento M1. Promuovere un'ablation soltanto se migliora S almeno dell'1%. Una sola ricetta per famiglia; scegliere le due famiglie migliori, senza combinare ablation.
 - **Tuning:** per ogni famiglia promossa, confrontare la configurazione selezionata con lr 0.001, la stessa con lr 0.0005 e la versione a capacità ridotta con lr 0.001 (CNN hidden 96, channels 48; TFT hidden 48; GRU Compact hidden 32). Conservare l'ablation promossa. Scegliere la configurazione con minore S, seed 42.
 - **Robustezza:** ripetere le due configurazioni con seed 43 e 44. Confrontare media, deviazione standard, range e score per split dei tre seed. Entro l'1% dal miglior medio e senza peggioramento per split superiore al 2%, preferire meno parametri addestrabili, poi minor tempo medio di training sullo stesso backend e infine ID lessicografico. Le soglie sono regole operative, non test statistici.
 
@@ -41,9 +41,9 @@ Le statistiche multi-seed non sono il risultato del checkpoint finale: il seed 4
 
 ### Fine-tuning climatico opzionale
 
-Dopo M4 e prima del freeze, soltanto se CNN-GRU-D è fra le finaliste e il gruppo decide di approfondire Csa e Dfb. Ciascuna classe deve avere almeno 500 finestre, 100 gruppi CSV e tre aree fit, oltre a presenza in entrambe le selection. Lo stesso checkpoint generale non calibrato, scaler e seed sono utilizzati per i confronti: general, fine-tuned, general matched su un subset di pari numerosità del fit (classe inclusa), from scratch sulla classe. I tre aggiornamenti usano tre epoche, lr e wd 0.0001, senza congelare encoder o CNN e con lo stesso numero di step. Il budget cumulativo di pretraining non è uguale allo scratch.
+Dopo M4 e prima del freeze, soltanto se CNN-GRU-D è fra le finaliste e il gruppo decide di approfondire Csa e Dfb. Ciascuna classe deve avere almeno 500 finestre, 100 gruppi CSV e tre aree fit, oltre a presenza nella selection. Lo stesso checkpoint generale non calibrato, scaler e seed sono utilizzati per i confronti: general, fine-tuned, general matched su un subset di pari numerosità del fit (classe inclusa), from scratch sulla classe. I tre aggiornamenti usano tre epoche, lr e wd 0.0001, senza congelare encoder o CNN e con lo stesso numero di step. Il budget cumulativo di pretraining non è uguale allo scratch.
 
-Riportare class e complemento; passare da seed 42 a 43/44 solo se il fine-tuning migliora sia general sia matched almeno dell'1%, senza peggiorare nessuno split oltre il 2%. Massimo 18 training aggiuntivi, 54 epoche e 4.482 step batch 256 (8.937 batch 128). Nessun routing specialistico automatico, né riutilizzo dei fattori di calibrazione del parent. La selection è già stata usata per il modello generale: l'analisi non è indipendente.
+Riportare class e complemento; passare da seed 42 a 43/44 solo se il fine-tuning migliora sia general sia matched almeno dell'1%. Massimo 18 training aggiuntivi, 54 epoche e 2.133 step batch 256 (4.239 batch 128). Nessun routing specialistico automatico, né riutilizzo dei fattori di calibrazione del parent. La selection è già stata usata per il modello generale: l'analisi non è indipendente.
 
 ## 3. Metriche
 
@@ -118,7 +118,7 @@ né si anticipa l'approvazione collegiale.
 
 Le metriche pooled pesano ogni elemento valido allo stesso modo. Macro-index e macro-area sono medie aritmetiche delle metriche definite dei singoli indici e delle singole aree, rispettivamente (anche RMSE è mediata per gruppo, non ricalcolata da un MSE macro). Si esportano supporti e numero di gruppi definiti. Sono disponibili breakdown per indice, step, clima, area e lead effettivo in giorni. Il lead è la differenza tra la data target e l'ultimo giorno della history; fasce inclusive 1–5, 6–10, 11–15, 16–20, 21–25, 26–30 e 31+ giorni.
 
-Il bootstrap appaiato campiona con rimpiazzo le aree osservate nello stesso split, 2.000 repliche, seed 2026. Si ricalcolano gli score pooled dalle somme e dai conteggi delle aree campionate, usando la stessa estrazione per entrambi i modelli. Il miglioramento è score del riferimento meno score del modello (relativo in percentuale sul riferimento). Gli intervalli percentile 2.5/97.5% descrivono l'incertezza condizionata alle predizioni e alla popolazione osservata; non misurano la variabilità del training. Con una sola area non si produce un intervallo, sotto dieci aree si segnala fragilità. La selection spaziale completa contiene soltanto sei aree. Non sono test di significatività o garanzie di generalizzazione.
+Il bootstrap appaiato campiona con rimpiazzo le aree osservate nello stesso split, 2.000 repliche, seed 2026. Si ricalcolano gli score pooled dalle somme e dai conteggi delle aree campionate, usando la stessa estrazione per entrambi i modelli. Il miglioramento è score del riferimento meno score del modello (relativo in percentuale sul riferimento). Gli intervalli percentile 2.5/97.5% descrivono l'incertezza condizionata alle predizioni e alla popolazione osservata; non misurano la variabilità del training. Con una sola area non si produce un intervallo, sotto dieci aree si segnala fragilità. Non sono test di significatività o garanzie di generalizzazione.
 
 ## 4. Calibrazione e valutazione finale
 

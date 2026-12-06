@@ -35,15 +35,14 @@ Il confronto mira a capire se la maggiore complessità delle reti neurali produc
 
 ## Dataset e valutazione
 
-Il training set distribuito contiene 104.699 finestre temporali. Per evitare che le informazioni di valutazione influenzino l'addestramento, viene suddiviso in partizioni interne distinte.
+Il training set distribuito contiene 104.699 finestre temporali. Come indicato dai docenti, si usano solo le finestre delle 31 aree con terreno coltivabile pari o superiore al 60% ([`configs/train_tiles_crop60.txt`](configs/train_tiles_crop60.txt)) e circa il 20% di queste finestre è la validation interna. La validation è temporale: le finestre più recenti (dal 13 maggio 2019), separate dal fit (finestre concluse prima del 6 maggio 2019); è divisa a metà fra selezione e calibrazione.
 
 | Partizione interna | Finestre |
 | --- | ---: |
-| Addestramento (fit) | 81.476 |
-| Selezione spaziale | 3.361 |
-| Selezione temporale | 9.551 |
-| Calibrazione | 3.801 |
-| Escluse per separazione temporale | 6.510 |
+| Addestramento (fit) | 40.408 |
+| Selezione (early stopping e iperparametri) | 5.491 |
+| Calibrazione | 5.520 |
+| Escluse (aree fuori elenco o finestre a cavallo del taglio) | 53.280 |
 
 Gli split ufficiali ID, OOD-S e OOD-T sono riservati alla valutazione finale. La normalizzazione è stimata soltanto sul fit; la calibrazione degli intervalli avviene dopo il congelamento dei modelli selezionati.
 

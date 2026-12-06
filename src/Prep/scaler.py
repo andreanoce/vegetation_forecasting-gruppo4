@@ -136,7 +136,7 @@ class ArcsinhScaler:
         seen_keys = set()
         for path in find_npz_files(root, trusted_root=root):
             seen_areas.add(path.name)
-            if path.name in policy.spatial_val_areas:
+            if path.name not in policy.train_areas:
                 continue
             area = RawArea(path, root, strict=True)
             h_rows, f_rows, targets = [], [], []
@@ -161,8 +161,8 @@ class ArcsinhScaler:
                 fm.update(np.concatenate(h_rows, axis=0))
                 fm.update(np.concatenate(f_rows, axis=0))
                 tm.update(np.concatenate(targets, axis=0))
-        if missing := policy.spatial_val_areas - seen_areas:
-            raise ValueError(f"Aree riservate mancanti nel train: {sorted(missing)}")
+        if missing := policy.train_areas - seen_areas:
+            raise ValueError(f"Aree di training mancanti nel train ufficiale: {sorted(missing)}")
         feature_mean, feature_var = fm.finalize()
         target_mean, target_var = tm.finalize()
         return cls(stats_dict={

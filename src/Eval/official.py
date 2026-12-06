@@ -1,4 +1,4 @@
-"""Accesso allo script ufficiale delle metriche fornito dai docenti (`metrics.py` in radice).
+"""Accesso allo script ufficiale delle metriche fornito dai docenti (`src/Eval/metrics.py`).
 
 Il file dei docenti NON va modificato: la valutazione del progetto chiama direttamente le sue
 funzioni `metrics()` e `last_observation()`. L'impronta SHA-256 viene verificata al caricamento,
@@ -14,7 +14,7 @@ from functools import lru_cache
 from pathlib import Path
 from types import ModuleType
 
-OFFICIAL_METRICS_PATH = Path(__file__).resolve().parents[2] / "metrics.py"
+OFFICIAL_METRICS_PATH = Path(__file__).resolve().parent / "metrics.py"
 # SHA-256 del file distribuito dai docenti (fine riga LF).
 OFFICIAL_SHA256 = "c22102d45fff2e384181b17fc8e943b216e120d2193acd3b41f52dee5bc8f9ad"
 

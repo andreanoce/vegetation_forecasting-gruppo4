@@ -90,18 +90,30 @@ QUANTILES = (0.1, 0.5, 0.9)
 
 # Configurazione sperimentale (P.1)
 SEED = 42
-TRAIN_CUTOFF_DATE = "2019-07-01"
-VAL_START_DATE = "2019-07-08"
-SPATIAL_VAL_AREAS = {
-    "29TPH.npz",  # Csb
-    "30TYR.npz",  # Cfb
-    "31TDH.npz",  # Csa
-    "32TNR.npz",  # Cfa
-    "32VMM.npz",  # Dfc
-    "32VPP.npz",  # unknown
-    "34TDQ.npz",  # Dfb
-    "34TEL.npz",  # BSk
-}
+# Split interno (chiarimenti dei docenti, punto 1, e scelta del gruppo):
+# - si usano solo le aree con terreno coltivabile >= 60%, elenco fornito dai docenti;
+# - la validation interna e' TEMPORALE e vale circa il 20% delle finestre filtrate:
+#   fit = finestre che terminano prima di TRAIN_CUTOFF_DATE,
+#   validation = finestre che iniziano da VAL_START_DATE (7 giorni dopo, nessuna sovrapposizione);
+#   le finestre a cavallo del taglio sono escluse;
+# - la validation e' divisa a meta' per finestra: selection (early stopping, iperparametri)
+#   e calibration (calibrazione post-hoc dei quantili, banca Ridge), con hash di (seed, area, indice).
+TRAIN_TILES_PATH = PROJECT_ROOT / "configs" / "train_tiles_crop60.txt"
+
+
+def _read_train_tiles(path: Path) -> frozenset[str]:
+    lines = (line.strip() for line in path.read_text(encoding="utf-8").splitlines())
+    tiles = frozenset(f"{line}.npz" for line in lines if line and not line.startswith("#"))
+    if not tiles:
+        raise ValueError(f"Elenco delle aree di training vuoto: {path}")
+    return tiles
+
+
+TRAIN_AREAS = _read_train_tiles(TRAIN_TILES_PATH)
+TRAIN_CUTOFF_DATE = "2019-05-06"   # validation = 11.011 finestre, 19,9% delle 55.298 filtrate
+VAL_START_DATE = "2019-05-13"
+CALIBRATION_FRACTION_OF_VAL = 0.5
+SPLIT_SEED = 42
 CLIMATE_DROPOUT_PROB = 0.0
 WEATHER_DROPOUT_PROB = 0.0
 DEFAULT_SCALER_MODE = "fit_only"
@@ -141,12 +153,10 @@ HIST_TARGET_COLS = list(range(18, 21))
 CLIMATE_CLASSES = ["unknown", "BSk", "Cfa", "Cfb", "Csa", "Csb", "Dfa", "Dfb", "Dfc"]
 CLIMATE_TO_IDX = {c: i for i, c in enumerate(CLIMATE_CLASSES)}
 
-TRAIN_FAMILY_SPLITS = frozenset({"train", "train_val", "train_val_s", "train_val_t"})
+TRAIN_FAMILY_SPLITS = frozenset({"train", "train_val"})
 SPLIT_SUBFOLDER_NAMES = {
     "train": TRAIN_DIR.name,
     "train_val": TRAIN_DIR.name,
-    "train_val_s": TRAIN_DIR.name,
-    "train_val_t": TRAIN_DIR.name,
     "val_id": VAL_ID_DIR.name,
     "id": VAL_ID_DIR.name,
     "ood_s": OOD_S_DIR.name,

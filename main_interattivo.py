@@ -7,9 +7,11 @@ Menu principale con due modalita':
     2. Esegue il preprocessing di TUTTE le finestre richieste e le tiene in RAM.
     3. Verifica i batch e che ogni modello accetti l'output del preprocessing.
     4. Chiede quale modello addestrare (anche piu' di uno, senza rifare il preprocessing),
-       addestra e valuta sulle validation interne train_val_s / train_val_t.
-    5. All'uscita: valutazione ESPLORATIVA sui 3 test (val_id, ood_s, ood_t) per tutti i
-       modelli della sessione. Non sono numeri ufficiali.
+       addestra e valuta sulla validation interna (selection: meta' della validation temporale,
+       ~20% delle finestre delle aree crop >= 60%).
+    5. All'uscita: riepilogo e classifica per WIS sulla sola validation interna.
+       I test (val_id, ood_s, ood_t) NON vengono mai toccati qui, per evitare data snooping:
+       si usano una sola volta sui finalisti congelati, con il protocollo completo.
     Risultati in risultati_addestramento/sessione_<data_ora>/.
 
 [2] Protocollo completo
@@ -53,10 +55,10 @@ from Modelli.experiment_manifest import (MANIFEST_PATH, MANIFEST_SHA256, SUBSET_
                                          check_partition, split_fixed_validation)
 
 RESULTS_ROOT = PROJECT_ROOT / "risultati_addestramento"
-INTERNAL = ("train_val_s", "train_val_t")
+INTERNAL = ("train_val",)
 VAL_BATCH = 128
-# WIS (crps_quantile_approx) non e' tra le metriche di default della tabella di confronto.
-METRICHE = (*DEFAULT_SUMMARY_METRICS, "crps_quantile_approx")
+# WIS non e' tra le metriche di default della tabella di confronto.
+METRICHE = tuple(dict.fromkeys((*DEFAULT_SUMMARY_METRICS, "wis")))
 DESCRIZIONI_MODELLI = {
     "cnn_grud": "CNN sul meteo + GRU-D sugli indici (gestisce i dati mancanti con decadimento)",
     "tft": "Temporal Fusion Transformer (attention sulle sequenze)",
@@ -345,103 +347,20 @@ def addestra_ridge(dati, sessione):
     return reports, dict(modello="ridge", cartella=str(out))
 
 
-# --------------------------------------------------------------------------- test finale
-
-def valuta_test(sessione, runs, device):
-    """Valutazione finale sui 3 split di test con le funzioni di scripts/final_protocol.py.
-
-    NON e' il freeze ufficiale del gruppo (che richiede la campagna M0-M4 completa e
-    l'approvazione): usa gli stessi controlli di final_protocol (conteggi degli split,
-    popolazione dei target, Ridge) sui checkpoint di questa sessione.
-    """
-    import pandas as pd
-    from Modelli import final_protocol as fp
-    from Modelli.training import load_checkpoint
-    from scripts.final_protocol import population, ridge_inputs
-    from scripts.run_ridge import NAMES as RIDGE_NAMES
-    from src.Eval.metrics import compute_all_metrics
-    from src.Eval.evaluator import save_evaluation_results
-    from src.Eval.ridge import H, predict_quantiles
-    from src.Prep.scaler import ArcsinhScaler
-
-    titolo("VALUTAZIONE FINALE SUI 3 SPLIT DI TEST (val_id, ood_s, ood_t)")
-    print("  Attenzione: usa i test sui modelli di questa sessione. Non e' il freeze ufficiale\n"
-          "  di final_protocol (serve la campagna M0-M4 approvata dal gruppo); non usare\n"
-          "  questi numeri per scegliere modelli o iperparametri.")
-    scaler = ArcsinhScaler.from_json(sessione / "scaler.json")
-    neurali = {}
-    for r in runs:
-        if r["modello"] != "ridge" and (Path(r["cartella"]) / "best.pt").is_file():
-            nome = Path(r["cartella"]).name  # es. cnn_grud, cnn_grud_2
-            neurali[nome] = load_checkpoint(Path(r["cartella"]) / "best.pt", device)[0]
-    fb = scaler.target_mean.tolist()
-    modelli = {"persistence": DeterministicPersistenceBaseline(fallback_values=fb),
-               "persistence_prob": ProbabilisticPersistenceBaseline.load(sessione / "baseline" / "persistence_prob.json"),
-               **neurali}
-    ridge_path = sessione / "ridge" / "ridge.json"
-    ridge = json.loads(ridge_path.read_text(encoding="utf-8")) if ridge_path.is_file() else None
-
-    out = sessione / "test"
-    out.mkdir(exist_ok=True)
-    reports = []
-    for split in fp.OFFICIAL:
-        try:
-            ds = GreenEarthNetDataset(split=split, scaler=scaler, climate_dropout_prob=0, weather_dropout_prob=0)
-        except Exception as exc:
-            print(f"\n  {split}: saltato ({type(exc).__name__}: {exc})")
-            continue
-        atteso = fp.OFFICIAL_COUNTS[split]
-        if len(ds) != atteso:
-            print(f"  ATTENZIONE {split}: {len(ds)} finestre, final_protocol ne prevede {atteso}.")
-        print(f"\n  {split}: {len(ds)} finestre (preprocessing al volo, non in RAM)")
-        loader = make_loader(ds, VAL_BATCH, seed=SUBSET_SEED)
-        for nome, m in modelli.items():
-            reports.append(evaluate_and_save(m, loader, scaler, device, split, out, name=nome))
-        if ridge is not None:
-            pop = population(ds, fp.OFFICIAL)
-            x, last = ridge_inputs(ds)
-            for nome, model, feats, bank in ((RIDGE_NAMES[0], ridge["history"], x[..., :len(H)], None),
-                                             (RIDGE_NAMES[1], ridge["history"], x[..., :len(H)], ridge["oof"]),
-                                             (RIDGE_NAMES[2], ridge["weather"], x, None)):
-                p = predict_quantiles(model, feats, last, bank)
-                rep = compute_all_metrics(pop["y"], p, target_valid=pop["valid"], last_clear_raw=pop["last"],
-                                          climate_idx=pop["climate_idx"])
-                rep["metadata"] = dict(model_name=nome, split=split, n_samples=len(p), run_id=out.name)
-                save_evaluation_results(rep, out)  # stesso formato JSON/CSV dei modelli neurali
-                reports.append(rep)
-                print(nome, split, "MAE=", rep["overall"]["mae"], "WIS=", rep["overall"]["crps_quantile_approx"])
-        del ds, loader
-        gc.collect()
-    if not reports:
-        print("  Nessuno split di test disponibile.")
-        return
-    df = build_comparison_table(reports, metrics=METRICHE, save_csv_path=sessione / "confronto_test.csv")
-    build_comparison_table(reports, section="macro_overall", metrics=METRICHE,
-                           save_csv_path=sessione / "confronto_test_macro.csv")
-    titolo("RISULTATI SUI TEST (WIS = crps_quantile_approx, piu' basso e' meglio)")
-    cols = [c for c in ("model", "split", "n_valid", "mae", "rmse", "crps_quantile_approx", "picp", "mpiw")
-            if c in df.columns]
-    with pd.option_context("display.width", 140, "display.max_columns", 20, "display.float_format", "{:.4f}".format):
-        for split, g in df.groupby("split", sort=False):
-            print(f"\n--- {split} ---")
-            print(g.sort_values("crps_quantile_approx")[cols].to_string(index=False))
-    print(f"\n  Salvato in: {sessione / 'confronto_test.csv'} e nella cartella {out}")
-
-
 # --------------------------------------------------------------------------- main
 
 def riepilogo(sessione, reports, runs, config):
-    titolo("RISULTATI (validation interne, WIS = crps_quantile_approx, piu' basso e' meglio)")
+    titolo("RISULTATI (validation interna, WIS piu' basso e' meglio)")
     df = build_comparison_table(reports, metrics=METRICHE, save_csv_path=sessione / "confronto_modelli.csv")
     build_comparison_table(reports, section="macro_overall", metrics=METRICHE, save_csv_path=sessione / "confronto_modelli_macro.csv")
-    cols = [c for c in ("model", "split", "n_valid", "mae", "rmse", "crps_quantile_approx", "picp", "mpiw")
+    cols = [c for c in ("model", "split", "n_valid", "mae", "rmse", "mase", "wis", "crps", "picp", "mpiw")
             if c in df.columns]
     import pandas as pd
     with pd.option_context("display.width", 140, "display.max_columns", 20, "display.float_format", "{:.4f}".format):
         print(df[cols].to_string(index=False))
-        if "crps_quantile_approx" in df.columns:
-            media = df.groupby("model")["crps_quantile_approx"].mean().sort_values()
-            print("\nClassifica (WIS medio tra train_val_s e train_val_t):")
+        if "wis" in df.columns:
+            media = df.groupby("model")["wis"].mean().dropna().sort_values()
+            print("\nClassifica (WIS sulla selection interna):")
             for i, (m, v) in enumerate(media.items(), 1):
                 print(f"  {i}. {m:28s} {v:.4f}")
     (sessione / "sessione.json").write_text(json.dumps(dict(config, run=runs), indent=2, default=str),
@@ -478,12 +397,10 @@ def esperimento_libero():
                         ("Ridge", "Baseline lineare sugli indici storici (rilegge i dati dal disco)."),
                         ("Torna al preprocessing", "Salva i risultati di questa sessione e rifai il preprocessing con altre opzioni.")]
             scelta = scegli("Quale modello vuoi addestrare?", opzioni, zero="Esci e salva i risultati")
-            if scelta == -1:  # [0] esci e salva, poi valutazione finale sui test
+            if scelta == -1:  # [0] esci e salva (solo validation interna, nessun test)
                 riepilogo(sessione, reports, runs, config)
-                if si_no("\nProseguire con la valutazione finale sui 3 split di test (val_id, ood_s, ood_t)?", True):
-                    del dati  # libera la RAM del preprocessing di training
-                    gc.collect()
-                    valuta_test(sessione, runs, device)
+                print("\n  I test (val_id, ood_s, ood_t) non vengono usati in questa modalita':\n"
+                      "  si valutano una sola volta sui finalisti con [2] Protocollo completo.")
                 return
             if scelta == len(opzioni) - 1:  # torna alla Fase 1
                 break

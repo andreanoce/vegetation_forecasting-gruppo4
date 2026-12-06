@@ -53,11 +53,10 @@ def window_features(history, future, history_mask, future_mask, positions):
     vi = np.where(~hm[:, 18:21] & np.isfinite(h[:, 18:21]), h[:, 18:21], np.nan)
     clear = np.flatnonzero(np.isfinite(vi).any(axis=1))
     require(len(clear) == 3, 'Servono tre acquisizioni storiche.')
-    last = np.full(3, np.nan)
-    for j in range(3):
-        v = vi[:, j][np.isfinite(vi[:, j])]
-        if len(v):
-            last[j] = v[-1]
+    # Ancora della persistenza: last_observation() dello script ufficiale dei docenti.
+    from src.Eval import official
+    from src.config import FEATURE_NAMES
+    last = official.last_observation([h], [hm], FEATURE_NAMES)[0]
     h8 = np.where(~hm[:, :8] & np.isfinite(h[:, :8]), h[:, :8], np.nan)
     f8 = np.where(~fm[:, :8] & np.isfinite(f[:, :8]), f[:, :8], np.nan)
     _, oldmask = summarize(h8[:-5])

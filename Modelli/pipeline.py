@@ -13,7 +13,7 @@ import time
 
 MODELS = ('cnn_grud', 'tft')  # sessione storica P.5.2/P.5.4
 MODEL_CHOICES = (*MODELS, 'gru_compact', 'tsmixer')
-INTERNAL = ('train_val_s', 'train_val_t')
+INTERNAL = ('train_val',)
 BASELINES = ('persistence', 'persistence_prob')
 
 
@@ -372,7 +372,7 @@ def verify_run(folder, model, args, scaler_dict):
     for row in history:
         require(row['selection_reduction'] == 'equal' and row['train']['skipped_batches'] == 0
                 and set(row['validation']) == set(INTERNAL) and all(v['skipped_batches'] == 0 for v in row['validation'].values())
-                and math.isclose(row['selection_loss'], sum(v['loss'] for v in row['validation'].values())/2, abs_tol=1e-12), 'History non conforme.')
+                and math.isclose(row['selection_loss'], sum(v['loss'] for v in row['validation'].values())/len(INTERNAL), abs_tol=1e-12), 'History non conforme.')
     reports, records = [], {}
     backend = None
     ck_sha = sha256(folder/'best.pt')

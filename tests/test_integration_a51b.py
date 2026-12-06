@@ -16,7 +16,8 @@ import torch
 from src import config
 from src.Prep.dataset import GreenEarthNetDataset
 from src.Prep.scaler import ArcsinhScaler
-from src.Eval.contracts import make_loader, dataset_provenance, model_inputs
+from src.Eval.contracts import make_loader, dataset_provenance, model_inputs, IndexedDataset
+from src.Prep.splitting import SplitPolicy
 from Modelli.advanced_protocol import (area_set, reserve_calibration, provenance_with_areas,
     reconstruct_validation, reconstruct_fit, sample_subset, climate_subset, eligible_climates,
     matched_training_sets, require_general_checkpoint)
@@ -71,10 +72,10 @@ class TestCalibrationMath(unittest.TestCase):
         from Modelli.main import parse_args
         for name in ("cnn_grud", "tft"):
             with patch("sys.argv", ["main.py", "--mode", "train", "--model", name,
-                                    "--run-dir", "runs/test", "--calibration-fraction", ".25"]):
+                                    "--run-dir", "runs/test", "--calibration-fraction", ".5"]):
                 args = parse_args()
                 self.assertEqual(args.model, name)
-                self.assertEqual(args.calibration_fraction, .25)
+                self.assertEqual(args.calibration_fraction, .5)
 
 
 class TestAdvancedIntegration(unittest.TestCase):
@@ -89,16 +90,24 @@ class TestAdvancedIntegration(unittest.TestCase):
         temp = tempfile.TemporaryDirectory(); self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         train = self.root / "DATA" / "train_multi_output_clear_sky"
+        # Tre aree ammesse (due Csa, una Cfb) e una fuori elenco. Fit fino a giugno, validation
+        # da luglio; seed scelto in modo che selection e calibration contengano finestre Csa.
+        areas = frozenset(f"A51B_FIT{i}.npz" for i in range(3))
+        dates = ["2019-05-01", "2019-05-20", "2019-06-10", "2019-07-08", "2019-08-01", "2019-09-01"]
+        cutoff, val_start = "2019-06-30", "2019-07-07"
+        seed = next(k for k in range(10000) if all(
+            sum(SplitPolicy(areas, cutoff, val_start, seed=k).classify(f"A51B_FIT{i}.npz", j, "2019-08-01", "2019-09-01") == part
+                for i in (0, 1) for j in (3, 4, 5)) >= 2 for part in ("selection", "calibration")))
         patcher = patch.multiple(config, DATA_DIR=train.parent, TRAIN_DIR=train,
-                                 TRAIN_SCALER_PATH=train / "scaler.json")
+                                 TRAIN_SCALER_PATH=train / "scaler.json", TRAIN_AREAS=areas,
+                                 TRAIN_CUTOFF_DATE=cutoff, VAL_START_DATE=val_start, SPLIT_SEED=seed)
         patcher.start(); self.addCleanup(patcher.stop)
-        for area in sorted(config.SPATIAL_VAL_AREAS):
-            write_area(train, Path(area).stem, ["2019-05-01", "2019-07-08"])
+        write_area(train, "OUTSIDE", dates[:2])
         for i in range(3):
             area = f"A51B_FIT{i}"
-            payload = write_area(train, area, ["2019-05-01", "2019-05-20", "2019-07-08"])
+            payload = write_area(train, area, dates)
             if i == 2:
-                payload["climate"] = np.array(["Cfb"] * 3)
+                payload["climate"] = np.array(["Cfb"] * len(dates))
                 np.savez(train / f"{area}.npz", **payload)
                 p = train / f"{area}.json"
                 meta = json.loads(p.read_text())
@@ -107,28 +116,31 @@ class TestAdvancedIntegration(unittest.TestCase):
                 p.write_text(json.dumps(meta))
         self.scaler = ArcsinhScaler.fit_on_train()
         self.train = GreenEarthNetDataset("train", scaler=self.scaler)
-        self.val = {s: GreenEarthNetDataset(s, scaler=self.scaler) for s in ("train_val_s", "train_val_t")}
+        self.val = {"train_val": GreenEarthNetDataset("train_val", scaler=self.scaler)}
 
     def reservations(self, limit=1):
         selected, reserved = {}, {}
         for s, ds in self.val.items():
-            selected[s], cal = reserve_calibration(ds, .25, 42, limit)
+            selected[s], cal = reserve_calibration(ds, .5, 42, limit)
             reserved[s] = provenance_with_areas(cal)
-            self.assertFalse(area_set(selected[s]) & area_set(cal))
+            sel_ids = set(IndexedDataset(selected[s]).sample_ids)
+            self.assertFalse(sel_ids & set(IndexedDataset(cal).sample_ids))
         return selected, reserved
 
     def test_reservation_reconstruction_and_guard(self):
         selected, reserved = self.reservations()
-        recipe = dict(seed=42, limit=4, calibration_fraction=.25)
+        recipe = dict(seed=42, limit=4, calibration_fraction=.5)
         expected = {s: dataset_provenance(ds) for s, ds in selected.items()}
         again, cal = reconstruct_validation(self.scaler, recipe, expected, reserved)
         self.assertEqual({s: dataset_provenance(ds) for s, ds in again.items()}, expected)
         self.assertEqual({s: provenance_with_areas(ds) for s, ds in cal.items()}, reserved)
-        bad = copy.deepcopy(reserved); bad["train_val_s"]["ids_sha256"] = "bad"
+        bad = copy.deepcopy(reserved); bad["train_val"]["ids_sha256"] = "bad"
         with self.assertRaises(ValueError):
             reconstruct_validation(self.scaler, recipe, expected, bad)
         with self.assertRaises(ValueError):
-            reserve_calibration(self.train, .25, 42)
+            reserve_calibration(self.train, .5, 42)
+        with self.assertRaises(ValueError):  # frazione diversa da quella del protocollo
+            reserve_calibration(self.val["train_val"], .25, 42)
 
     def test_matched_climate_sets(self):
         selected, _ = self.reservations(limit=0)
@@ -140,11 +152,11 @@ class TestAdvancedIntegration(unittest.TestCase):
         with self.assertRaises(ValueError):
             matched_training_sets(self.train, "unknown", 2, 42)
         with self.assertRaises(ValueError):
-            matched_training_sets(self.val["train_val_s"], "Csa", 2, 42)
+            matched_training_sets(self.val["train_val"], "Csa", 2, 42)
 
     def test_calibrated_checkpoint_and_finetune(self):
         torch.manual_seed(42)
-        args = SimpleNamespace(seed=42, limit=4, calibration_fraction=.25, hidden=8, channels=4,
+        args = SimpleNamespace(seed=42, limit=4, calibration_fraction=.5, hidden=8, channels=4,
             kernel=3, dropout=0., lr=.001, wd=.0001, lr_factor=.5, lr_patience=2,
             epochs=1, patience=2, val_reduction="pooled", batch=2, val_batch=2)
         fit = sample_subset(self.train, args.limit, args.seed)
@@ -161,7 +173,7 @@ class TestAdvancedIntegration(unittest.TestCase):
         path = self.root / "cal.pt"; torch.save(ck, path)
         wrapped, _, restored = load_checkpoint(path, self.device)
         self.assertIsInstance(wrapped, CalibratedModel)
-        batch = next(iter(make_loader(selected["train_val_s"], 2)))
+        batch = next(iter(make_loader(selected["train_val"], 2)))
         with torch.no_grad():
             raw = scaler.inverse_transform_target(base(model_inputs(batch, self.device)), target_axis=-2)
             p = wrapped(model_inputs(batch, self.device))

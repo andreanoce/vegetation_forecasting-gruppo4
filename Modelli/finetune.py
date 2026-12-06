@@ -111,7 +111,7 @@ def main():
     selection, _ = reconstruct_validation(scaler, parent["args"], parent["provenance"]["validation"],
                                            parent["provenance"].get("calibration_reserved"))
     eligible = eligible_climates(train, selection)
-    print("Classi ammissibili [fit, selection_s, selection_t]:", json.dumps(eligible), flush=True)
+    print("Classi ammissibili [fit, selection]:", json.dumps(eligible), flush=True)
     if args.climate == "auto":
         if not (parent["debug"] or args.limit):
             raise ValueError("auto consentito soltanto per smoke test di debug.")

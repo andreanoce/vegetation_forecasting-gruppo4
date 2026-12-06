@@ -143,7 +143,7 @@ class TestVariantsP55(unittest.TestCase):
         class Loader:
             def __init__(self, split):self.dataset=SimpleNamespace(split=split,scaler=scaler)
             def __len__(self):return 2
-        tr=Loader('train'); va={s:Loader(s) for s in ('train_val_s','train_val_t')}
+        tr=Loader('train'); va={s:Loader(s) for s in ('train_val',)}
         def info(ds,*a,**kw):return {'split':ds.split,'split_policy':policy,'scaler_source':'fit_only','n_windows':4}
         scores=iter([.1,.2,.3]); saved=[]; epoch=[]
         def run(m,loader,device,optimizer=None):

@@ -17,21 +17,51 @@ from Modelli.pipeline import require, read_json, write_json, sha256, load_fixed_
 from Modelli.experiment_manifest import MANIFEST_SHA256, SUBSET_SEED, load_manifest
 from Modelli.advanced_protocol import require_general_checkpoint
 from src.config import PROJECT_ROOT, DATA_DIR
+from src.Eval.report_schema import METRIC_SCHEMA, CONVENTIONS as METRIC_CONVENTIONS, POINT_ONLY_NAMES
 
 PLAN = PROJECT_ROOT / 'configs/experiment_plan.json'
-APPROVAL_SCHEMA = 'greenearthnet.selection_approval.v1'
-CAMPAIGN_SCHEMA = 'greenearthnet.campaign_summary.v1'
-SELECTION_SCHEMA = 'greenearthnet.selection_freeze.v1'
-FINAL_SCHEMA = 'greenearthnet.final_freeze.v1'
+APPROVAL_SCHEMA = 'greenearthnet.selection_approval.v2'
+CAMPAIGN_SCHEMA = 'greenearthnet.campaign_summary.v2'
+SELECTION_SCHEMA = 'greenearthnet.selection_freeze.v2'
+FINAL_SCHEMA = 'greenearthnet.final_freeze.v2'
+CALIBRATION_SESSION_SCHEMA = 'greenearthnet.calibration_session.v2'
+OFFICIAL_SESSION_SCHEMA = 'greenearthnet.official_evaluation.v2'
+HIDDEN_SESSION_SCHEMA = 'greenearthnet.hidden_predict.v2'
+# V1: esclusivamente ispezione read-only; non ammesso nei gate operativi.
+LEGACY_APPROVAL_SCHEMA = 'greenearthnet.selection_approval.v1'
+LEGACY_CAMPAIGN_SCHEMA = 'greenearthnet.campaign_summary.v1'
+LEGACY_SELECTION_SCHEMA = 'greenearthnet.selection_freeze.v1'
+LEGACY_FINAL_SCHEMA = 'greenearthnet.final_freeze.v1'
+LEGACY_CALIBRATION_SESSION_SCHEMA = 'greenearthnet.calibration_session.v1'
 OFFICIAL = ('val_id', 'ood_s', 'ood_t')
 OFFICIAL_COUNTS = {'val_id': 3336, 'ood_s': 25576, 'ood_t': 6511}
 SEEDS = ('42', '43', '44')
 FAMILIES = ('cnn_grud', 'tft', 'gru_compact', 'tsmixer')
 BASELINES = ('persistence', 'persistence_prob', 'ridge_history_point',
              'ridge_history_oof', 'ridge_weather_future_point')
-POINT_ONLY = frozenset(('persistence', 'ridge_history_point', 'ridge_weather_future_point'))
-CONVENTIONS = {'mase': 'relmae_persistence', 'crps': 'three_quantile_wis',
-               'dataset_counts': OFFICIAL_COUNTS, 'hidden_export': 'raw_quantiles_with_sample_ids'}
+POINT_ONLY = POINT_ONLY_NAMES
+LEGACY_CONVENTIONS = {'mase': 'relmae_persistence', 'crps': 'three_quantile_wis',
+                      'dataset_counts': OFFICIAL_COUNTS, 'hidden_export': 'raw_quantiles_with_sample_ids'}
+CONVENTIONS = dict(METRIC_CONVENTIONS, dataset_counts=OFFICIAL_COUNTS,
+                   hidden_export='raw_quantiles_with_sample_ids',
+                   calibration_fit_support='declared_valid_finite_raw; Ridge requires finite anchor')
+
+
+def check_metric_identity(record):
+    require(record.get('metric_schema') == METRIC_SCHEMA
+            and record.get('conventions') == CONVENTIONS,
+            'Schema o convenzioni metriche E.3.2 non conformi.')
+
+
+def frozen_metric_identity():
+    return dict(metric_schema=METRIC_SCHEMA, conventions=CONVENTIONS,
+                wis_support_ratified=True)
+
+
+def check_frozen_metric_identity(record):
+    check_metric_identity(record)
+    require(record.get('wis_support_ratified') is True,
+            'Ratifica collegiale del supporto WIS richiesta.')
 
 
 def protocol_identity(*, clean=True):
@@ -53,10 +83,10 @@ def protocol_identity(*, clean=True):
 def expected_provenance(manifest, role):
     """Identita' completa di una popolazione non-debug, nello schema contracts."""
     p = manifest['partitions'][role]
-    split = 'train' if role == 'fit' else 'train_val_'+role[-1]
+    split = 'train' if role == 'fit' else 'train_val'
     result = dict(split=split, n_windows=p['n_windows'], ids_sha256=p['ids_sha256'],
                   split_policy=manifest['split_policy'], scaler_source='fit_only')
-    if role.startswith('calibration_'):
+    if role == 'calibration':
         result['areas'] = p['areas']
     return result
 
@@ -115,36 +145,48 @@ def check_identity(record, current):
         require(record.get(key)==current[key], f'Identita protocollo diversa: {key}')
 
 
-def read_approval(path, current):
-    path = external_file(path)
-    a = read_json(path)
+def _validate_approval(a):
     require(a.get('schema')==APPROVAL_SCHEMA and a.get('decision')=='approve_selection_freeze',
-            'Approvazione esplicita della selezione richiesta.')
+            'Approvazione esplicita della selezione v2 richiesta.')
     people = a.get('approved_by', [])
     require(isinstance(people,list) and len(people)>=3 and all(isinstance(p,str) and p.strip() for p in people)
             and len({p.strip().casefold() for p in people})==len(people), 'Approvazione nominale del gruppo richiesta.')
     require(isinstance(a.get('approved_on'), str) and a['approved_on'].strip() and
             isinstance(a.get('selection_reason'), str) and a['selection_reason'].strip(), 'Motivazione e data richieste.')
-    require(a.get('conventions')==CONVENTIONS and a.get('conventions_confirmed') is True,
+    check_frozen_metric_identity(a)
+    require(a.get('conventions_confirmed') is True,
             'Confermare convenzioni metriche e snapshot prima del freeze (eventuali amendment versionati).')
-    p = external_file(a['campaign_summary'])
-    require(sha256(p)==a['campaign_summary_sha256'], 'Summary campagna alterato.')
-    c = read_json(p)
-    require(c.get('schema')==CAMPAIGN_SCHEMA and c.get('status')=='completed_internal' and
-            c.get('scope')=='internal_only' and c.get('debug') is False and
-            c.get('manifest_sha256')==MANIFEST_SHA256, 'Campagna M1-M4 completa e non-debug richiesta.')
+
+
+def _validate_campaign(c, a, current):
+    require(c.get('schema')==CAMPAIGN_SCHEMA and c.get('metric_schema')==METRIC_SCHEMA
+            and c.get('status')=='completed_internal' and c.get('scope')=='internal_only'
+            and c.get('debug') is False and c.get('manifest_sha256')==MANIFEST_SHA256,
+            'Campagna M1-M4 v2 con metriche E.3.2, completa e non-debug richiesta.')
     check_identity(c['identity'],current)
     require(c.get('device') in ('cpu','mps','cuda') and c.get('batch') in (128,256)
             and c.get('val_batch')==128,'Backend o budget campagna non valido.')
     require(c.get('completed_stages')==['M0','M1','M2','M3','M4'], 'Campagna incompleta.')
-    require(c.get('scientific_runs')==18 and 0<c.get('scientific_epochs',0)<=264
-            and 0<c.get('scientific_steps',0)<=math.ceil(81476/c['batch'])*264,
+    budget = read_json(PLAN)['budget']  # tetti del piano congelato (hash verificato da check_identity)
+    require(c.get('scientific_runs')==budget['general_runs_max']
+            and 0<c.get('scientific_epochs',0)<=budget['general_epochs_max']
+            and 0<c.get('scientific_steps',0)<=budget['general_steps_max'][str(c['batch'])],
             'Budget campagna non conforme.')
     finals = c['finalists']; expected_endpoints(list(finals))
     require(all(set(v)==set(SEEDS) for v in finals.values()), 'Repliche seed 42,43,44 obbligatorie.')
     allowed = {m+'_calibrated' for m in finals}|{'ridge_history_calibrated'}
     require(a.get('designated_endpoint') in allowed, 'Endpoint probabilistico di consegna non autorizzato.')
     require(isinstance(c.get('inputs'),dict) and c['inputs'], 'Evidenze M0-M4 mancanti.')
+
+
+def read_approval(path, current):
+    path = external_file(path)
+    a = read_json(path)
+    _validate_approval(a)
+    p = external_file(a['campaign_summary'])
+    require(sha256(p)==a['campaign_summary_sha256'], 'Summary campagna alterato.')
+    c = read_json(p)
+    _validate_campaign(c, a, current)
     check_external(c['inputs'])
     return a,c,p
 
@@ -162,8 +204,8 @@ def validate_full_checkpoint(ck, manifest, current, scaler, model, seed, batch, 
     require(ck['code']['code_sha256']==current['code_sha256'] and ck['scaler']==scaler,
             'Checkpoint con codice o scaler diverso.')
     require(prov['train']==expected_provenance(manifest,'fit') and
-            prov['validation']=={'train_val_'+s:expected_provenance(manifest,'selection_'+s) for s in ('s','t')} and
-            prov['calibration_reserved']=={'train_val_'+s:expected_provenance(manifest,'calibration_'+s) for s in ('s','t')},
+            prov['validation']=={'train_val':expected_provenance(manifest,'selection')} and
+            prov['calibration_reserved']=={'train_val':expected_provenance(manifest,'calibration')},
             'Checkpoint senza fit/selection/calibration completi e canonici.')
     require(args.get('epochs')==20 and args.get('patience')==5 and args.get('lr_patience')==2
             and args.get('lr_factor')==.5 and args.get('fixed_budget',False) is False and
@@ -173,18 +215,10 @@ def validate_full_checkpoint(ck, manifest, current, scaler, model, seed, batch, 
             'Ricetta finalista M3/M4 non conforme al budget.')
     from Modelli.ablations import validate_ablation
     validate_ablation(model,args.get('ablation','none'))
-    allowed = {
-        'cnn_grud': ((128, 64), (96, 48)),
-        'tft': ((64, 1), (48, 1)),
-        'gru_compact': ((64,), (32,)),
-        'tsmixer': ((64, 4, 128), (32, 3, 64)),
-    }
-    keys = {
-        'cnn_grud': ('hidden', 'channels'),
-        'tft': ('hidden', 'heads'),
-        'gru_compact': ('hidden',),
-        'tsmixer': ('hidden', 'n_blocks', 'ff_dim'),
-    }
+    allowed = {'cnn_grud':((128,64),(96,48)), 'tft':((64,1),(48,1)), 'gru_compact':((64,),(32,)),
+               'tsmixer':((64,4,128),(32,3,64))}
+    keys = {'cnn_grud':('hidden','channels'),'tft':('hidden','heads'),'gru_compact':('hidden',),
+            'tsmixer':('hidden','n_blocks','ff_dim')}
     require(tuple(args.get(k) for k in keys[model]) in allowed[model] and
             (model!='cnn_grud' or args.get('kernel')==5),'Capacita finalista non conforme.')
     return {k:args[k] for k in ('model','ablation','hidden','lr','batch','val_batch','wd','dropout',
@@ -199,14 +233,13 @@ def validate_history(ck, history, manifest, batch, selection_counts=None):
     for r in history:
         tr=r['train']; va=r['validation']
         require(tr['optimizer_steps']==steps and tr['skipped_batches']==0 and tr['n_valid']==9*manifest['partitions']['fit']['n_windows']
-                and set(va)=={'train_val_s','train_val_t'} and r['selection_reduction']=='equal' and
+                and set(va)=={'train_val'} and r['selection_reduction']=='equal' and
                 r['fixed_budget'] is False, 'History non conforme al fit completo.')
-        for s in ('s','t'):
-            v=va['train_val_'+s]
-            require(v['optimizer_steps']==0 and v['skipped_batches']==0 and v['n_valid']==(selection_counts['train_val_'+s] if selection_counts is not None else 9*manifest['partitions']['selection_'+s]['n_windows']),
-                    'History selection non conforme.')
+        v=va['train_val']
+        require(v['optimizer_steps']==0 and v['skipped_batches']==0 and v['n_valid']==(selection_counts['train_val'] if selection_counts is not None else 9*manifest['partitions']['selection']['n_windows']),
+                'History selection non conforme.')
         require(all(math.isfinite(float(x)) for x in [tr['loss'],r['selection_loss'],r['lr_used'],r['lr'],*[v['loss'] for v in va.values()]])
-                and math.isclose(r['selection_loss'], sum(v['loss'] for v in va.values())/2, rel_tol=1e-10), 'Loss non coerenti.')
+                and math.isclose(r['selection_loss'], sum(v['loss'] for v in va.values())/len(va), rel_tol=1e-10), 'Loss non coerenti.')
     best=min(history,key=lambda r:r['selection_loss'])
     require(ck['epoch']==best['epoch'] and ck['validation']==best, 'Checkpoint diverso dal best epoch registrato.')
     require(len(history)==20 or len(history)-best['epoch']>=5,'Training interrotto prima del criterio di early stopping.')
@@ -223,23 +256,58 @@ def verify_finalist_run(folder, manifest, current, scaler, populations, model, s
             read_json(folder/'calibration_reserved.json')==ck['provenance']['calibration_reserved'], 'Artefatti del run incoerenti.')
     pins=pin_external(folder/f for f in ('best.pt','history.json','scaler.json','split_manifest.json','calibration_reserved.json'))
     for split,population in populations.items():
-        _,report,inputs=verify_record(folder,model,split,population,scaler,current['code_sha256'],pins[str(ckpath)],ck['provenance']['train'])
+        _,report,inputs=verify_record(folder,model,split,population,scaler,current['code_sha256'],pins[str(ckpath)],ck['provenance']['train'],allow_legacy=False)
         require(report['metadata']['device'].split(':')[0]==device,'Backend report diverso.')
         pins.update(inputs)
     return ck,recipe,pins
 
 
-def read_selection(path, digest, *, current=None, verify_sources=True):
+def _check_frozen_approval(path, s, current):
+    # Le copie pin-nate devono ancora rappresentare l'approvazione effettiva,
+    # non soltanto due file con hash formalmente validi.
+    a=read_json(path.parent/'approval.json')
+    c=read_json(path.parent/'campaign_summary.json')
+    _validate_approval(a)
+    require(sha256(path.parent/'campaign_summary.json')==a['campaign_summary_sha256'],
+            'Summary congelato diverso da quello approvato.')
+    _validate_campaign(c,a,current)
+    require(s['designated_endpoint']==a['designated_endpoint']
+            and all(s.get(k)==c[k] for k in ('device','batch','val_batch'))
+            and set(s['finalists'])==set(c['finalists']),
+            'Selezione diversa dalla campagna approvata.')
+    for model,runs in s['finalists'].items():
+        require(set(runs)==set(SEEDS), 'Repliche nel freeze incomplete.')
+        for seed,rec in runs.items():
+            require(Path(rec['run']).resolve()==Path(c['finalists'][model][seed]).resolve(),
+                    'Run congelato diverso dalla campagna approvata.')
+        require(runs['42']['checkpoint_sha256']==s['artifacts'][model+'.pt'],
+                'Checkpoint seed42 congelato diverso dal run.')
+    pins=s['source_evidence']
+    require(pins.get(str(Path(s['approval_path']).expanduser().resolve()))==s['artifacts']['approval.json'],
+            'Approvazione congelata diversa dalla sorgente pin-nata.')
+    require(pins.get(str(Path(a['campaign_summary']).expanduser().resolve()))==a['campaign_summary_sha256']
+            and all(pins.get(p)==h for p,h in c['inputs'].items()),
+            'Evidenze della campagna non pin-nate nel freeze.')
+
+
+def _read_selection(path, digest, *, current=None, verify_sources=True, legacy=False):
     path=external_file(path)
     require(len(digest)==64 and sha256(path)==digest, 'SHA256 del freeze selezione non coincide.')
     s=read_json(path)
-    require(s.get('schema')==SELECTION_SCHEMA and s.get('scope')=='internal_only' and s.get('debug') is False
-            and s.get('manifest_sha256')==MANIFEST_SHA256,'Freeze selezione non valido.')
-    current=protocol_identity() if current is None else current
+    schema=LEGACY_SELECTION_SCHEMA if legacy else SELECTION_SCHEMA
+    require(s.get('schema')==schema and s.get('scope')=='internal_only' and s.get('debug') is False
+            and s.get('manifest_sha256')==MANIFEST_SHA256,'Freeze selezione non valido o legacy non operativo.')
+    if legacy:
+        # Non attestare equivalenza con il codice corrente; verifica storico/immutabilita'.
+        require('metric_schema' not in s and s.get('conventions')==LEGACY_CONVENTIONS,
+                'Convenzioni storiche non conformi.')
+        current=s['identity'] if current is None else current
+    else:
+        check_frozen_metric_identity(s)
+        current=protocol_identity() if current is None else current
     check_identity(s['identity'],current)
     require(s['endpoints']==expected_endpoints(list(s['finalists'])) and
             s['designated_endpoint'] in {m+'_calibrated' for m in s['finalists']}|{'ridge_history_calibrated'},'Lista endpoint non conforme.')
-    require(s.get('conventions')==CONVENTIONS,'Convenzioni non conformi.')
     files={'approval.json','campaign_summary.json','scaler.json','ridge.json','persistence_prob.json','split_manifest.json','experiment_plan.json'}
     files|={f'{m}.pt' for m in s['finalists']}
     require(set(s['artifacts'])==files, 'Artifact set della selezione incompleto.')
@@ -247,7 +315,18 @@ def read_selection(path, digest, *, current=None, verify_sources=True):
     require(sha256(path.parent/'split_manifest.json')==MANIFEST_SHA256 and
             sha256(path.parent/'experiment_plan.json')==current['plan_sha256'], 'Manifest o plan congelato diverso.')
     if verify_sources:check_external(s['source_evidence'])
+    if not legacy:_check_frozen_approval(path,s,current)
     return path,s
+
+
+def read_selection(path, digest, *, current=None, verify_sources=True):
+    """Gate operativo: esclusivamente freeze v2 e identita' corrente."""
+    return _read_selection(path,digest,current=current,verify_sources=verify_sources)
+
+
+def inspect_legacy_selection(path, digest):
+    """Sola lettura: hash, convenzioni storiche e sorgenti; non abilita calibration."""
+    return _read_selection(path,digest,legacy=True)
 
 
 def validate_calibration_record(derived, parent, parent_digest, selection_digest):
@@ -268,19 +347,42 @@ def validate_calibration_record(derived, parent, parent_digest, selection_digest
     require(k.shape==(3,) and np.isfinite(k).all() and (k>=0).all(), 'Fattori non validi.')
 
 
-def read_final(path, digest, *, current=None, verify_sources=True, require_complete=True):
+def _read_final(path, digest, *, current=None, verify_sources=True, require_complete=True, legacy=False):
     path=external_file(path)
     require(len(digest)==64 and sha256(path)==digest,'SHA256 del freeze finale non coincide.')
     f=read_json(path)
-    if require_complete:
-        session=read_json(path.parent/'session.json')
-        require(session.get('status')=='completed' and session.get('final_sha256')==digest and
-                session.get('selection_sha256')==f.get('selection_sha256'), 'Calibrazione non completata.')
-    require(f.get('schema')==FINAL_SCHEMA and f.get('debug') is False and f.get('scope')=='official_frozen'
-            and f.get('splits')==list(OFFICIAL) and f.get('manifest_sha256')==MANIFEST_SHA256,'Freeze finale non valido.')
-    current=protocol_identity() if current is None else current
+    schema=LEGACY_FINAL_SCHEMA if legacy else FINAL_SCHEMA
+    require(f.get('schema')==schema and f.get('debug') is False and f.get('scope')=='official_frozen'
+            and f.get('splits')==list(OFFICIAL) and f.get('manifest_sha256')==MANIFEST_SHA256,
+            'Freeze finale non valido o legacy non operativo.')
+    if legacy:
+        require('metric_schema' not in f,'Schema storico ambiguo.')
+        current=f['identity'] if current is None else current
+    else:
+        check_frozen_metric_identity(f)
+        current=protocol_identity() if current is None else current
     check_identity(f['identity'],current)
-    sp,s=read_selection(f['selection_path'],f['selection_sha256'],current=current,verify_sources=verify_sources)
+    if require_complete or not legacy:
+        session=read_json(path.parent/'session.json')
+        require(session.get('selection_sha256')==f.get('selection_sha256'),
+                'Sessione calibration legata a una selezione diversa.')
+        if legacy:
+            require(session.get('schema')==LEGACY_CALIBRATION_SESSION_SCHEMA,
+                    'Sessione calibration storica non conforme.')
+        else:
+            require(session.get('schema')==CALIBRATION_SESSION_SCHEMA,
+                    'Schema sessione calibration non conforme.')
+            check_frozen_metric_identity(session)
+        if require_complete:
+            require(session.get('status')=='completed' and session.get('final_sha256')==digest,
+                    'Calibrazione non completata.')
+        else:
+            require(session.get('status')=='running', 'Sessione calibration non in corso.')
+    sp,s=_read_selection(f['selection_path'],f['selection_sha256'],current=current,
+                         verify_sources=verify_sources,legacy=legacy)
+    if not legacy:
+        require(all(f[k]==s[k] for k in ('metric_schema','conventions','wis_support_ratified')),
+                'Convenzioni mutate tra i due freeze.')
     lock=read_json(sp.parent/'calibration_started.json')
     require(lock=={'selection_sha256':f['selection_sha256'],'calibration_dir':str(path.parent)},
             'Tentativo calibration non autorizzato.')
@@ -296,12 +398,24 @@ def read_final(path, digest, *, current=None, verify_sources=True, require_compl
     manifest=load_manifest()
     bank=read_json(path.parent/'ridge_calibration.json')
     require(bank.get('scheme')=='ridge_reserved_residual_quantiles_v1' and bank.get('parent_sha256')==s['artifacts']['ridge.json'] and bank.get('selection_freeze_sha256')==f['selection_sha256']
-            and bank.get('fit')=={s:expected_provenance(manifest,'calibration_'+s[-1]) for s in ('train_val_s','train_val_t')},'Banca Ridge non coerente con reservation.')
+            and bank.get('fit')=={'train_val':expected_provenance(manifest,'calibration')},'Banca Ridge non coerente con reservation.')
     offsets=np.asarray(bank.get('offsets'),dtype=float)
     require(offsets.shape==(3,3,3) and np.isfinite(offsets).all() and (np.diff(offsets,axis=-1)>=0).all()
             and bank.get('quantiles')==[.1,.5,.9], 'Banca Ridge non valida.')
     verify_calibration_artifact(path.parent,sp.parent,s,bank,f['selection_sha256'],manifest)
+    if not legacy:
+        verify_calibration_metric_table(path.parent,s,manifest,bank)
     return path,f,sp,s
+
+
+def read_final(path, digest, *, current=None, verify_sources=True, require_complete=True):
+    """Gate operativo: entrambi i freeze v2 e identita' corrente."""
+    return _read_final(path,digest,current=current,verify_sources=verify_sources,require_complete=require_complete)
+
+
+def inspect_legacy_final(path, digest):
+    """Sola lettura, incluso ricalcolo dei calibratori storici; non abilita V."""
+    return _read_final(path,digest,legacy=True)
 
 
 def verify_calibration_artifact(root,parent_root,selection,bank,digest,manifest):
@@ -309,7 +423,7 @@ def verify_calibration_artifact(root,parent_root,selection,bank,digest,manifest)
     from Modelli.calibration import fit_interval_scale, scale_intervals
     from src.Eval.ridge import hash_ids
     with np.load(root/'calibration_predictions.npz',allow_pickle=False) as z:
-        roles=('calibration_s','calibration_t')
+        roles=('calibration',)
         for role in roles:
             expected=manifest['partitions'][role]
             ids=z[role+'__ids']
@@ -333,6 +447,78 @@ def verify_calibration_artifact(root,parent_root,selection,bank,digest,manifest)
         recomputed=ridge_calibration_bank(dict(y=y,valid=valid,last=last),point,fit=bank['fit'],
                         parent_digest=sha256(parent_root/'ridge.json'),selection_digest=digest)
         require(recomputed==bank,'Banca Ridge non riproducibile dalla calibration riservata.')
+
+
+def verify_calibration_metric_table(root, selection, manifest, bank):
+    """Ricalcolo delle diagnostiche E.3.2 dal solo NPZ congelato, senza fit nuovo.
+
+    Non usa le selection per ristimare fattori/offset o scegliere endpoint.
+    I calibratori sono verificati separatamente in verify_calibration_artifact.
+    """
+    from io import StringIO
+    import pandas as pd
+    from src.Eval.advanced_metrics import summarize
+    from src.Eval.ridge import hash_ids
+    from Modelli.calibration import scale_intervals
+
+    factors={m:torch.load(root/(m+'_calibrated.pt'),map_location='cpu',weights_only=True)['calibration']['factors']
+             for m in selection['finalists']}
+    roles=('selection','calibration')
+    names=[n for m in sorted(selection['finalists']) for n in (m,m+'_calibrated')]
+    names+=['ridge_history_point','ridge_history_oof','ridge_history_calibrated']
+    keys=('ids','y','valid','last','area','climate','days')
+    rows=[]
+    with np.load(root/'calibration_predictions.npz',allow_pickle=False) as z:
+        require(set(z.files)=={r+'__'+k for r in roles for k in (*keys,*names)},
+                'Contenuto NPZ calibration incompleto o inatteso.')
+        seen=set()
+        for role in roles:
+            pop={k:z[role+'__'+k] for k in keys}
+            expected=manifest['partitions'][role]
+            ids=pop['ids'].tolist()
+            require(len(ids)==len(set(ids))==expected['n_windows']
+                    and hash_ids(ids)==expected['ids_sha256'] and not seen.intersection(ids),
+                    'ID selection/calibration non appaiati o sovrapposti.')
+            seen.update(ids)
+            require(sorted(set(pop['area'].tolist()))==expected['areas'],
+                    'Aree selection/calibration diverse dal manifest.')
+            for m,k in factors.items():
+                raw=z[role+'__'+m];adj=z[role+'__'+m+'_calibrated']
+                expected_adj=scale_intervals(torch.as_tensor(raw),k).numpy()
+                require(np.array_equal(raw[...,1],adj[...,1])
+                        and np.allclose(adj,expected_adj,rtol=1e-6,atol=1e-7),
+                        'Intervalli calibrati incoerenti nella diagnostica.')
+            point=z[role+'__ridge_history_point']
+            require(point.shape==(*pop['y'].shape,3)
+                    and np.array_equal(point[...,0],point[...,1])
+                    and np.array_equal(point[...,1],point[...,2]),
+                    'Formato point-only Ridge non conforme.')
+            ridge_expected=np.where(np.isfinite(pop['last'][:,None,:,None]),
+                                    point+np.asarray(bank['offsets']),point)
+            require(np.allclose(z[role+'__ridge_history_calibrated'],ridge_expected,rtol=1e-10,atol=1e-12),
+                    'Forecast Ridge calibrato incoerente con la banca.')
+            for name in names:
+                kind='point_only' if name in POINT_ONLY else 'probabilistic'
+                summary,_=summarize(pop['y'],z[role+'__'+name],pop['valid'],pop['last'],
+                                    pop['area'],pop['climate'],pop['days'],kind)
+                common=dict(model=name,split=role,kind=kind,debug=False,metric_schema=METRIC_SCHEMA)
+                rows.extend(dict(common,**r) for r in summary)
+    # Normalizzare il round-trip CSV (NaN e colonne stringa) ma non i valori.
+    # L'ordine delle colonne/righe non e' una metrica: confronto per chiave.
+    key=['split','model','kind','level','group','sub_group']
+    kwargs=dict(keep_default_na=False,na_values=[''],dtype={k:str for k in key})
+    expected=pd.read_csv(StringIO(pd.DataFrame(rows).to_csv(index=False)),**kwargs)
+    observed=pd.read_csv(root/'calibration_metrics.csv',**kwargs)
+    require(set(observed.columns)==set(expected.columns) and not observed.duplicated(key).any(),
+            'Schema o chiavi calibration_metrics.csv non conformi.')
+    try:
+        cols=sorted(expected.columns)
+        pd.testing.assert_frame_equal(
+            observed.sort_values(key)[cols].reset_index(drop=True),
+            expected.sort_values(key)[cols].reset_index(drop=True),
+            check_dtype=False, check_exact=False, rtol=1e-8, atol=1e-12)
+    except AssertionError as exc:
+        raise ValueError('Metriche calibration non riproducibili dal NPZ congelato.') from exc
 
 
 def ridge_calibration_bank(data, point, *, fit, parent_digest, selection_digest):

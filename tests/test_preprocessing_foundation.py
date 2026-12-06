@@ -70,6 +70,24 @@ def write_area(root: Path, area: str, dates, *, include_target=True, include_met
     return payload
 
 
+def synthetic_policy(train_dir, areas, *, cutoff, val_start, counts=None, pattern=None):
+    """Policy temporale per i dati sintetici gia' scritti in train_dir: primo seed per cui la
+    divisione selection/calibration produce i conteggi (fit, selection, calibration) voluti
+    oppure, se indicata, la sequenza esatta di partizioni `pattern` (aree in ordine alfabetico)."""
+    records = [(f"{a}.npz" if not a.endswith(".npz") else a, i, r)
+               for a in sorted(areas)
+               for i, r in enumerate(json.loads((Path(train_dir) / f"{Path(a).stem}.json").read_text())["metadata_records"])]
+    for seed in range(10000):
+        policy = SplitPolicy(frozenset(areas), cutoff, val_start, seed=seed)
+        parts = [policy.classify(a, i, r["history_start"], r["future_end"]) for a, i, r in records]
+        if pattern is not None:
+            if parts[:len(pattern)] == list(pattern):
+                return policy
+        elif tuple(parts.count(p) for p in ("fit", "selection", "calibration")) == tuple(counts):
+            return policy
+    raise AssertionError("Nessun seed con i conteggi richiesti.")
+
+
 class TestCore(unittest.TestCase):
     def setUp(self):
         self.scaler = ArcsinhScaler(stats_dict=config.OFFICIAL_TRAIN_SCALER_STATS)
@@ -80,18 +98,32 @@ class TestCore(unittest.TestCase):
         item['is_spatial_val'] = False
         return item
 
-    def test_split_boundaries(self):
-        cases = [('31TXX.npz', '2019-06-01', '2019-06-30', 'fit'),
-                 ('31TXX.npz', '2019-06-01', '2019-07-01', 'excluded'),
-                 ('31TXX.npz', '2019-07-07', '2019-08-01', 'excluded'),
-                 ('31TXX.npz', '2019-07-08', '2019-08-01', 'val_t'),
-                 ('29TPH.npz', '2019-06-01', '2019-06-30', 'val_s')]
-        for area, start, end, expected in cases:
-            self.assertEqual(classify_train_window(area, start, end), expected)
-        self.assertEqual(classify_train_window('31TXX.npz', '2019-06-01', '2019-06-30',
-                                               future_end='2019-07-01'), 'excluded')
+    def test_split_policy(self):
+        policy = SplitPolicy()
+        area = sorted(policy.train_areas)[0]
+        self.assertEqual(len(policy.train_areas), 31)
+        self.assertEqual((policy.train_cutoff_date, policy.val_start_date), ('2019-05-06', '2019-05-13'))
+        # Aree fuori dall'elenco dei docenti: sempre escluse, anche se nel periodo del fit.
+        self.assertNotIn('29TPH.npz', policy.train_areas)
+        self.assertEqual(classify_train_window('29TPH.npz', 0, '2019-01-01', '2019-02-01'), 'excluded')
+        # Confini temporali: fit se termina prima del cutoff, validation se inizia da val_start.
+        self.assertEqual(policy.classify(area, 0, '2019-04-01', '2019-05-05'), 'fit')
+        self.assertEqual(policy.classify(area, 0, '2019-04-01', '2019-05-06'), 'excluded')
+        self.assertEqual(policy.classify(area, 0, '2019-05-12', '2019-06-15'), 'excluded')
+        self.assertIn(policy.classify(area, 0, '2019-05-13', '2019-06-15'), ('selection', 'calibration'))
+        # Selection/calibration: meta' ciascuna, deterministica e indipendente dall'ordine.
+        parts = [policy.classify(area, i, '2019-08-01', '2019-09-01') for i in range(20000)]
+        self.assertEqual(parts[::-1], [policy.classify(area, i, '2019-08-01', '2019-09-01') for i in reversed(range(20000))])
+        self.assertAlmostEqual(parts.count('calibration') / len(parts), 0.5, delta=0.02)
+        other = SplitPolicy(seed=7)
+        self.assertNotEqual(parts[:200], [other.classify(area, i, '2019-08-01', '2019-09-01') for i in range(200)])
+        self.assertEqual(policy.to_dict()['scheme'], 'crop60_temporal_v1')
         with self.assertRaises(ValueError):
-            SplitPolicy('2019-07-09', '2019-07-08')
+            policy.classify(area, 0, '2019-06-01', '2019-05-01')
+        for bad in (dict(train_cutoff_date='2019-07-09', val_start_date='2019-07-08'),
+                    dict(calibration_fraction_of_val=1.5), dict(train_areas=frozenset())):
+            with self.assertRaises(ValueError):
+                SplitPolicy(**bad)
 
     def test_scaler_roundtrip_numpy_and_torch(self):
         x = np.arange(21, dtype=np.float32)[None, :]
@@ -198,10 +230,12 @@ class TestDataIntegration(unittest.TestCase):
                                  OOD_S_DIR=self.ood_s, OOD_T_DIR=self.ood_t,
                                  TRAIN_SCALER_PATH=self.train/'scaler.json')
         patcher.start(); self.addCleanup(patcher.stop)
-        self.policy = SplitPolicy(spatial_val_areas=frozenset({'HELD.npz'}))
-        self.kw = dict(spatial_val_areas={'HELD.npz'})
         self.raw = write_area(self.train, 'FIT', ['2019-05-01', '2019-05-20', '2019-06-27', '2019-07-08'])
         write_area(self.train, 'HELD', ['2019-05-01'])
+        # HELD e' un'area fuori elenco (esclusa); FIT: 2 finestre fit, 1 selection, 1 calibration.
+        self.policy = synthetic_policy(self.train, {'FIT.npz'}, cutoff='2019-06-15', val_start='2019-06-22',
+                                       counts=(2, 1, 1))
+        self.kw = dict(policy=self.policy)
         self.val_payload = write_area(self.val, 'VAL', ['2020-05-01'])
         write_area(self.ood_s, 'OOD', ['2020-05-01'])
         write_area(self.ood_t, 'OOD', ['2020-05-01'])
@@ -223,19 +257,21 @@ class TestDataIntegration(unittest.TestCase):
         scaler = ArcsinhScaler.fit_on_train(self.policy)
         self.assertEqual(scaler.provenance['fit_windows'], 2)
         h, f = self.raw['history'], self.raw['future']
-        expected = np.concatenate([h[0], h[1], f[0], f[1]], axis=0)
+        fit_idx = [0, 1]
+        expected = np.concatenate([*(h[i] for i in fit_idx), *(f[i] for i in fit_idx)], axis=0)
         np.testing.assert_allclose(scaler.feature_mean, np.nanmean(expected.astype(np.float64), axis=0))
         np.testing.assert_allclose(scaler.feature_var, np.nanvar(expected.astype(np.float64), axis=0))
-        datasets = {s: GreenEarthNetDataset(s, scaler=scaler, **self.kw)
-                    for s in ('train', 'train_val_t', 'train_val_s', 'train_val')}
-        self.assertEqual([len(datasets[s]) for s in datasets], [2, 1, 1, 2])
-        fit, vt, vs, combined = (set(datasets[s].sample_ids) for s in datasets)
-        self.assertFalse(fit & vt or fit & vs or vt & vs)
-        self.assertEqual(combined, vt | vs)
-        self.assertTrue(all(datasets['train_val_s'].is_spatial_val))
-        self.assertFalse(any(datasets['train_val_t'].is_spatial_val))
-        with self.assertRaises(ValueError):
-            GreenEarthNetDataset('train', scaler=scaler, spatial_val_areas=set())
+        datasets = {s: GreenEarthNetDataset(s, scaler=scaler, **self.kw) for s in ('train', 'train_val')}
+        self.assertEqual([len(datasets[s]) for s in datasets], [2, 2])
+        fit, val = (set(datasets[s].sample_ids) for s in datasets)
+        self.assertFalse(fit & val)
+        self.assertEqual(sorted(datasets['train_val'].partitions), ['calibration', 'selection'])
+        self.assertFalse(any('HELD' in i for i in fit | val))  # area fuori elenco mai caricata
+        self.assertFalse(any(datasets['train_val'].is_spatial_val))
+        with self.assertRaises(ValueError):  # scaler di un'altra policy
+            GreenEarthNetDataset('train', scaler=scaler, policy=SplitPolicy(frozenset({'FIT.npz', 'HELD.npz'}), '2019-06-15', '2019-06-22'))
+        with self.assertRaises(ValueError):  # area dell'elenco assente dal train
+            GreenEarthNetDataset('train', scaler=scaler, policy=SplitPolicy(frozenset({'MISSING.npz'})))
         for seed in (42, 43):
             loader = create_dataloader('train', scaler=scaler, batch_size=2, seed=seed, **self.kw)
             verify_batch(next(iter(loader)))
