@@ -33,7 +33,7 @@ from src.Eval.report_schema import METRIC_SCHEMA
 
 SCHEMA='greenearthnet.campaign.v2'
 SUMMARY_SCHEMA='greenearthnet.campaign_summary.v2'
-PLAN_SHA256='7ec33c263036f4b76f2844915ab4122c99225c2765065306d1a6d9a4f1e59094'
+PLAN_SHA256='136df0a87da337fafbde88582f94e29a290b7b59ec34c392d32c511c49555c56'
 SUMMARY='campaign_summary.json'
 STAGE_FILE='stage.json'
 METRIC_FILES=('run_scores.csv','finalist_seeds.csv','selection_metrics.csv','selection_area_stats.csv',
