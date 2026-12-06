@@ -5,7 +5,7 @@ import math
 from statistics import mean, stdev
 
 STAGES = ('M0', 'M1', 'M2', 'M3', 'M4')
-REFS = ('C', 'T', 'G')
+REFS = ('C', 'T', 'G', 'M')
 M5 = 'M5'
 
 
@@ -35,7 +35,7 @@ def passes(candidate, parent, min_gain, max_degradation):
 
 def ref_recipe(plan, stage, ref, id=None, *, ablation='none', seed=42, hp=None, smoke=False):
     c=plan['common']; stages={s['id']:s for s in plan['stages']}; model=plan['reference_models'][ref]
-    capacity={k:model[k] for k in ('hidden','channels','kernel','heads') if k in model}
+    capacity={k:model[k] for k in ('hidden','channels','kernel','heads','n_blocks','ff_dim') if k in model}
     capacity.update(hp or {})
     budget=stages[stage]
     return dict(id=id or ref, stage=stage, ref=ref, model=model['name'], seed=seed, ablation=ablation,
@@ -120,8 +120,9 @@ def finalist_statistics(plan, previous):
 
 def training_args(recipe, campaign):
     """Ricetta esatta verificata nei checkpoint, indipendente dal path del run."""
-    keys=('model','seed','ablation','limit','epochs','fixed_budget','patience','lr_patience','lr_factor',
-          'lr','wd','dropout','num_workers','baselines','hidden','channels','kernel','heads')
+    keys = ('model', 'seed', 'ablation', 'limit', 'epochs', 'fixed_budget', 'patience', 'lr_patience', 'lr_factor',
+            'lr', 'wd', 'dropout', 'num_workers', 'baselines', 'hidden', 'channels', 'kernel', 'heads', 'n_blocks',
+            'ff_dim')
     return {k:recipe[k] for k in keys if k in recipe}|dict(
         batch=campaign['batch'],val_batch=campaign['val_batch'],device=campaign['device'],
         fixed_manifest=True,val_reduction='equal',calibration_fraction=0.)

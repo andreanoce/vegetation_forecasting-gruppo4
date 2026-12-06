@@ -9,12 +9,12 @@
     "ridge_alpha_per_training_row": 0.001
   },
   "budget": {
-    "general_epochs_max": 256,
-    "general_runs_max": 17,
-    "general_steps_max": {
-      "128": 163072,
-      "256": 81664
-    },
+  "general_epochs_max": 264,
+  "general_runs_max": 18,
+  "general_steps_max": {
+    "128": 168168,
+    "256": 84216
+  },
     "optional_ft_runs_max": 18,
     "optional_ft_steps_max": {
       "128": 8937,
@@ -107,6 +107,12 @@
       "history_input": 30,
       "name": "gru_compact"
     },
+    "M": {
+      "ff_dim": 128,
+      "hidden": 64,
+      "n_blocks": 4,
+      "name": "tsmixer"
+    },
     "T": {
       "heads": 1,
       "hidden": 64,
@@ -139,7 +145,8 @@
       "model_ids": [
         "C",
         "T",
-        "G"
+        "G",
+        "M"
       ],
       "ranking_allowed": false,
       "selection_limit_each": 512
@@ -149,11 +156,12 @@
       "epochs": 8,
       "id": "M1",
       "lr_schedule": "constant",
-      "max_runs": 3,
+      "max_runs": 4,
       "models": [
         "C",
         "T",
-        "G"
+        "G",
+        "M"
       ],
       "seeds": [
         42
@@ -221,7 +229,12 @@
         },
         "T": {
           "hidden": 48
-        }
+        },
+        "M": {
+          "ff_dim": 64,
+          "hidden": 32,
+          "n_blocks": 3
+        },
       },
       "scheduler": {
         "factor": 0.5,
