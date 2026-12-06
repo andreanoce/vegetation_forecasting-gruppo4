@@ -61,7 +61,7 @@ def main(argv=None):
     from src.Prep.dataset import GreenEarthNetDataset
     from src.config import DATA_DIR, CLIMATE_TO_IDX
     from src.Eval import build_comparison_table
-    from src.Eval.metrics import compute_all_metrics
+    from src.Eval.report_metrics import compute_all_metrics
     from src.Eval.evaluator import save_evaluation_results
     from src.Eval.report_schema import metric_inputs, metric_metadata
     a = parse_args(argv)

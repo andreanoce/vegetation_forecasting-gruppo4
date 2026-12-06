@@ -9,7 +9,7 @@ import numpy as np
 import torch
 from torch import nn
 from src.Eval.contracts import require_fit_loader, supervised_mask
-from src.Eval.metrics import _validate_quantiles
+from src.Eval.report_metrics import _validate_quantiles
 
 # Fallback autonomo per lavorare sul branch 'evaluation' prima del merge con 'preprocessing'
 try:

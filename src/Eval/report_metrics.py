@@ -29,7 +29,6 @@ except ImportError:
 METRIC_EPS = 1e-12
 TARGET_THRESHOLD = 1.0
 WIS_QUANTILES = (0.1, 0.5, 0.9)
-_trapezoid = getattr(np, "trapezoid", None) or np.trapz
 
 
 def _short_target_name(raw_name: str) -> str:
@@ -60,11 +59,6 @@ def _validate_quantiles(quantiles: Sequence[float]) -> tuple[np.ndarray, int]:
     if median_matches.size == 0:
         raise ValueError(f"La lista dei quantili deve includere la mediana 0.5, ricevuti: {quantiles}.")
     return q_arr, int(median_matches[0])
-
-def _std(values: np.ndarray) -> float:
-    """Deviazione standard di popolazione; non definita con meno di due item."""
-    return float(np.std(values)) if values.size > 1 else float("nan")
-
 
 def _empty_metrics_dict(q_arr: np.ndarray, n_windows: int = 0) -> dict[str, float | int]:
     """Schema per slice vuote; le metriche probabilistiche non valgono per Q=1."""
@@ -128,11 +122,19 @@ def compute_metrics_slice(
 ) -> dict[str, float | int]:
     """Metriche raw su una slice (N, ...) con finestre sul primo asse.
 
+    Le metriche ufficiali (MSE, RMSE, MAE, WMAPE, MASE, pinball, CRPS, coverage,
+    interval width, crossing, pinball per quantile e relative std) sono calcolate
+    DIRETTAMENTE da `metrics.metrics()` dei docenti (src.Eval.official), senza
+    reimplementazione. La slice viene appiattita in item (finestra, step[, VI]):
+    tutte le metriche ufficiali sono medie sugli item validi, quindi il pooling
+    e' identico a quello dello script. Qui si aggiungono solo diagnostiche interne
+    che lo script non fornisce (RelMAE, WIS, PICP/MPIW, calibrazione per quantile).
+
     La maschera interna vale True per un target valido (opposta a target_mask).
-    Si escludono anche target non finiti e con valore assoluto maggiore di 1.
-    Il MASE e il CRPS seguono metrics.py dei docenti; RelMAE e WIS sono
-    diagnostiche distinte. Q=1 identifica una previsione puntuale.
+    Q=1 identifica una previsione puntuale.
     """
+    from src.Eval import official
+
     q_arr, med_idx = _validate_quantiles(quantiles)
     y_true = _to_numpy(y_true, dtype=np.float64)
     y_pred = _to_numpy(y_pred, dtype=np.float64)
@@ -156,65 +158,50 @@ def compute_metrics_slice(
     yp = y_pred[valid_mask]
     if not np.isfinite(yp).all():
         raise ValueError("Predizioni non finite sugli item validi.")
-    err = yp[:, med_idx] - yt
-    sq, abs_err = err ** 2, np.abs(err)
-    mse = float(sq.mean())
-    rmse = float(np.sqrt(mse))
-    mae = float(abs_err.mean())
-    mse_std, mae_std = _std(sq), _std(abs_err)
-    abs_y = float(np.abs(yt).sum())
-    result.update(
-        mse=mse, mse_std=mse_std, rmse=rmse, mae=mae, mae_std=mae_std,
-        rmse_std=0.5 * mse_std / rmse if rmse > 0 else float("nan"),
-        wmape=float(abs_err.sum()) / abs_y if abs_y > 0 else float("nan"),
-        wmape_std=mae_std * n_valid / abs_y if abs_y > 0 else float("nan"),
-    )
 
-    # MASE docente: MAE su tutti gli item; MAE naive solo dove la persistenza esiste.
-    # RelMAE: conserva invece il rapporto sul supporto comune e la tolleranza storica.
+    # --- Metriche ufficiali: chiamata diretta a metrics.metrics() dei docenti. ---
+    # Ogni item (finestra, step[, VI]) diventa una riga con un solo step; il target
+    # mascherato diventa NaN come richiesto dallo script, la soglia |y|<=1 la applica lo script.
+    n_q = q_arr.size
+    target_items = np.where(mask.astype(bool), y_true, np.nan).reshape(-1, 1)
+    pred_items = y_pred.reshape(-1, 1, n_q)
+    naive_items = (np.full(target_items.shape[0], np.nan) if last_clear_bcast is None
+                   else last_clear_bcast.reshape(-1))
+    official_out = official.metrics(pred_items, target_items, naive_items, [float(q) for q in q_arr],
+                                    threshold=TARGET_THRESHOLD)
+    if official_out["n_items"] != n_valid:
+        raise RuntimeError("Popolazione degli item diversa da quella dello script ufficiale.")
+    result.update(official_out)
+    result["n_windows"] = int(y_true.shape[0])  # finestre della slice, non item appiattiti
+
+    # --- Diagnostiche interne (non presenti nello script ufficiale). ---
+    abs_err = np.abs(yp[:, med_idx] - yt)
     if last_clear_bcast is not None:
         lc = last_clear_bcast[valid_mask]
         has_naive = np.isfinite(lc)
         result["n_mase_valid"] = int(has_naive.sum())
-        naive_err = np.abs(yt[has_naive] - lc[has_naive])
-        naive_abs_sum = float(naive_err.sum())
-        if naive_err.size > 0 and naive_abs_sum > 0:
-            den = float(naive_err.mean())
-            result.update(naive_mae=den, mase=mae / den, mase_std=mae_std / den)
-            if naive_abs_sum > eps:
-                result["relmae_persistence"] = float(abs_err[has_naive].sum()) / naive_abs_sum
+        naive_abs_sum = float(np.abs(yt[has_naive] - lc[has_naive]).sum())
+        # RelMAE: rapporto sul supporto comune (il MASE ufficiale viene dallo script).
+        if naive_abs_sum > eps:
+            result["relmae_persistence"] = float(abs_err[has_naive].sum()) / naive_abs_sum
 
-    if q_arr.size == 1:
+    if n_q == 1:
         return result
 
-    # CRPS: integrale trapezoidale sui quantili forniti, senza extrapolare le code.
-    diff = yt[:, None] - yp
-    rho = np.abs(diff) * (q_arr[None, :] * (diff >= 0) + (1 - q_arr[None, :]) * (diff < 0))
-    pin = rho.mean(axis=1)
-    crps_items = 2 * _trapezoid(rho, q_arr, axis=1)
-    y_low, y_high = yp[:, 0], yp[:, -1]
-    coverage = float(((yt >= y_low) & (yt <= y_high)).mean())
-    interval_width = float((y_high - y_low).mean())
-    crossing = float(np.any(yp[:, :-1] > yp[:, 1:], axis=1).mean())
+    coverage, interval_width = result["coverage"], result["interval_width"]
     emp_cov_per_q = (yt[:, None] <= yp).mean(axis=0)
     result.update(
-        pinball_loss=float(pin.mean()), pinball_loss_std=_std(pin),
-        crps=float(crps_items.mean()), crps_std=_std(crps_items),
-        coverage=coverage, interval_width=interval_width, crossing_rate=crossing,
         picp=coverage,
-        mpiw=interval_width if np.all(y_high >= y_low) else float("nan"),
-        quantile_crossing_rate=crossing,
+        mpiw=interval_width if np.all(yp[:, -1] >= yp[:, 0]) else float("nan"),
+        quantile_crossing_rate=result["crossing_rate"],
         calibration_error=float(abs(coverage - (q_arr[-1] - q_arr[0]))),
         quantile_calibration_error=float(np.mean(np.abs(emp_cov_per_q - q_arr))),
     )
-    # WIS del piano: mediana e intervallo centrale 80%. Non si ridefinisce per altre griglie.
+    # WIS del piano (mediana + intervallo 80%) = 2 * pinball medio ufficiale.
     if np.array_equal(q_arr, WIS_QUANTILES):
-        result["wis"] = float(2.0 * pin.mean())
+        result["wis"] = float(2.0 * result["pinball_loss"])
     for idx_q, q in enumerate(q_arr):
-        mean_q = float(rho[:, idx_q].mean())
-        result[f"pinball_q{q:.2f}"] = mean_q
-        result[f"pinball_q{q:.2f}_std"] = _std(rho[:, idx_q])
-        result[f"pinball_q{int(round(q * 100)):02d}"] = mean_q
+        result[f"pinball_q{int(round(q * 100)):02d}"] = result[f"pinball_q{q:.2f}"]
         result[f"empirical_coverage_q{int(round(q * 100)):02d}"] = float(emp_cov_per_q[idx_q])
     return result
 

@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from src.Eval.metrics import compute_all_metrics, compute_metrics_slice
+from src.Eval.report_metrics import compute_all_metrics, compute_metrics_slice
 
 Q = (0.1, 0.5, 0.9)
 VIS = ("NDVI", "GNDVI", "EVI")
@@ -18,11 +18,14 @@ VIS = ("NDVI", "GNDVI", "EVI")
 @pytest.fixture(scope="session")
 def teacher():
     """Oracolo esterno immutato; non importare il modulo candidato per riferimento."""
+    # Default: metrics.py dei docenti in radice (verificato via SHA-256 da src.Eval.official).
     path = os.environ.get("TEACHER_METRICS_PATH")
     if path is None:
-        pytest.skip("Impostare TEACHER_METRICS_PATH sul metrics.py originale dei docenti.")
+        from src.Eval import official
+        official.load()
+        path = official.OFFICIAL_METRICS_PATH
     path = Path(path).resolve()
-    if path == (Path(__file__).resolve().parents[1] / "src/Eval/metrics.py").resolve():
+    if path == (Path(__file__).resolve().parents[1] / "src/Eval/report_metrics.py").resolve():
         pytest.fail("L'oracolo non puo' essere il candidato.")
     spec = importlib.util.spec_from_file_location("teacher_metrics_e32", path)
     assert spec is not None and spec.loader is not None

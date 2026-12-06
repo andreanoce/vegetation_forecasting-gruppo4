@@ -18,7 +18,7 @@ import seaborn as sns
 
 from src.Eval.evaluator import _sanitize_prefix, build_comparison_table, load_evaluation_report
 from src.Eval.report_schema import METRIC_SCHEMA, report_schema, metric_inputs
-from src.Eval.metrics import (
+from src.Eval.report_metrics import (
     CLIMATE_CLASSES,
     QUANTILES,
     TARGET_NAMES,

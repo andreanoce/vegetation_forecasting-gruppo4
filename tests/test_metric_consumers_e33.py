@@ -184,7 +184,7 @@ def test_e33_raw_anchor_real_preprocessor_ridge_and_oracle():
     from src.Eval.ridge import window_features
     from scripts.run_advanced_evaluation import population_from_dataset
 
-    teacher_path = Path(os.environ["TEACHER_METRICS_PATH"]).resolve()
+    teacher_path = Path(os.environ.get("TEACHER_METRICS_PATH", Path(__file__).resolve().parents[1] / "metrics.py")).resolve()
     assert hashlib.sha256(teacher_path.read_bytes()).hexdigest() == (
         "c22102d45fff2e384181b17fc8e943b216e120d2193acd3b41f52dee5bc8f9ad"
     )

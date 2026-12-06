@@ -17,7 +17,7 @@ try:
 except ImportError:
     tqdm = None
 
-from src.Eval.metrics import (
+from src.Eval.report_metrics import (
     CLIMATE_CLASSES,
     QUANTILES,
     TARGET_NAMES,

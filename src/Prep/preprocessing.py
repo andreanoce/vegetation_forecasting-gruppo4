@@ -5,7 +5,7 @@ from typing import Any
 import numpy as np
 
 from src.config import (
-    CLIMATE_TO_IDX, COV_COLS, HIST_TARGET_COLS, WEATHER_COLS, WEATHER_FFILL_COLS,
+    CLIMATE_TO_IDX, COV_COLS, FEATURE_NAMES, HIST_TARGET_COLS, WEATHER_COLS, WEATHER_FFILL_COLS,
     HISTORY_CLEAR_SKY_STEPS, FORECAST_CLEAR_SKY_STEPS,
 )
 from src.Prep.raw_data import checked_arrays
@@ -41,14 +41,10 @@ def _safe_nanmean_axis0(arr: np.ndarray) -> np.ndarray:
     return np.divide(sums, counts, out=np.zeros_like(sums, dtype=np.float32), where=counts > 0)
 
 
-def _last_observed_indices_raw(history: np.ndarray) -> np.ndarray:
-    values = history[:, HIST_TARGET_COLS]
-    result = np.full(_N_TARGETS, np.nan, dtype=np.float32)
-    for j in range(_N_TARGETS):
-        days = np.flatnonzero(np.isfinite(values[:, j]))
-        if len(days):
-            result[j] = values[days[-1], j]
-    return result
+def _last_observed_indices_raw(history: np.ndarray, history_mask: np.ndarray) -> np.ndarray:
+    """Ancora della persistenza: `last_observation()` dello script ufficiale dei docenti."""
+    from src.Eval import official  # import locale: src.Eval importa a sua volta il dataset
+    return official.last_observation([history], [history_mask], FEATURE_NAMES)[0]
 
 
 def apply_weather_sensor_dropout(item: dict[str, Any], drop_mask: np.ndarray) -> dict[str, Any]:
@@ -100,7 +96,7 @@ def preprocess_window(
     target_raw = np.where(target_valid, t, 0.0).astype(np.float32)
     target_norm = np.where(target_valid, scaler.transform_target(np.where(target_valid, t, np.nan)),
                            0.0).astype(np.float32)
-    last_raw = _last_observed_indices_raw(h)
+    last_raw = _last_observed_indices_raw(h, hm)
     last_norm = np.where(np.isfinite(last_raw), scaler.transform_target(last_raw), 0.0).astype(np.float32)
 
     hist_norm = scaler.transform_features(h)

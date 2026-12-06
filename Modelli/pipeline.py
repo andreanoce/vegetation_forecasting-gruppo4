@@ -179,60 +179,50 @@ def load_fixed_checkpoint(path):
 
 
 def _independent_metrics(y, p, mask, last, kind):
-    """Oracolo locale indipendente dal nucleo: solo statistiche di evaluation raw."""
+    """Ricalcolo delle metriche dalle predizioni salvate.
+
+    Le chiavi ufficiali vengono dallo script dei docenti (metrics.py), chiamato direttamente;
+    le diagnostiche interne sono ricalcolate qui con formule indipendenti dal nucleo.
+    """
+    import warnings
     import numpy as np
+    from src.Eval import official
     y = np.asarray(y, dtype=np.float64)
+    point = kind == 'point_only'
+    q_list = [.5] if point else [.1, .5, .9]
+    target = np.where(mask.astype(bool), y, np.nan)
+    with np.errstate(all='ignore'), warnings.catch_warnings():  # slice vuote: lo script restituisce NaN
+        warnings.simplefilter('ignore', RuntimeWarning)
+        out = official.metrics(np.asarray(p, dtype=np.float64).reshape(-1, 1, p.shape[-1]),
+                               target.reshape(-1, 1), np.asarray(last, dtype=np.float64).reshape(-1), q_list)
+    out['n_windows'] = len(y)
+
     m = mask.astype(bool) & np.isfinite(y) & (np.abs(y) <= 1.0)
     yt, yp = y[m], p[m]
-    n = len(yt)
-    point = kind == 'point_only'
-    e = yp[:, 0 if point else 1] - yt
-    ae, sq = np.abs(e), e**2
     nan = float('nan')
 
     def mean(v):
         return float(np.mean(v)) if len(v) else nan
 
-    def std(v):
-        return float(np.std(v)) if len(v) > 1 else nan
-
-    mse, mae = mean(sq), mean(ae)
-    rmse = float(np.sqrt(mse))
-    sum_y = float(np.abs(yt).sum())
+    ae = np.abs(yp[:, 0 if point else 1] - yt)
     anchor = last[m]
     has_anchor = np.isfinite(anchor)
-    naive_err = np.abs(yt[has_anchor] - anchor[has_anchor])
-    den = float(naive_err.sum())
-    naive_mae = mean(naive_err) if den > 0 else nan
-    out = dict(n_items=n, n_valid=n, n_windows=len(y), n_mase_valid=int(has_anchor.sum()),
-               mse=mse, mse_std=std(sq), mae=mae, mae_std=std(ae), rmse=rmse,
-               rmse_std=0.5*std(sq)/rmse if rmse > 0 else nan,
-               wmape=float(ae.sum())/sum_y if sum_y > 0 else nan,
-               wmape_std=std(ae)*n/sum_y if sum_y > 0 else nan,
-               naive_mae=naive_mae,
-               mase=mae/naive_mae if den > 0 else nan,
-               mase_std=std(ae)/naive_mae if den > 0 else nan,
+    den = float(np.abs(yt[has_anchor] - anchor[has_anchor]).sum())
+    out.update(n_valid=len(yt), n_mase_valid=int(has_anchor.sum()),
                relmae_persistence=float(ae[has_anchor].sum())/den if den > 1e-12 else nan)
     if point:
         return out
 
-    # Formula indipendente per quantile, integrale trapezoidale a due intervalli.
-    q = np.array([.1, .5, .9])
+    q = np.array(q_list)
     err = yt[:, None] - yp
     rho = np.maximum(q*err, (q-1)*err)
-    pin = rho.mean(axis=1)
-    crps = (rho[:, 0]+rho[:, 1])*(q[1]-q[0]) + (rho[:, 1]+rho[:, 2])*(q[2]-q[1])
     coverage = mean((yt >= yp[:, 0]) & (yt <= yp[:, 2]))
     width = mean(yp[:, 2]-yp[:, 0])
-    crossing = mean((np.diff(yp, axis=-1)<0).any(axis=-1))
     emp = np.array([mean(yt <= yp[:, j]) for j in range(3)])
-    out.update(pinball_loss=mean(pin), pinball_loss_std=std(pin), crps=mean(crps), crps_std=std(crps),
-               wis=mean((2/3)*rho.sum(axis=1)), coverage=coverage, picp=coverage,
-               interval_width=width, mpiw=width, crossing_rate=crossing, quantile_crossing_rate=crossing,
+    out.update(wis=mean((2/3)*rho.sum(axis=1)), picp=coverage, mpiw=width,
+               quantile_crossing_rate=mean((np.diff(yp, axis=-1)<0).any(axis=-1)),
                calibration_error=abs(coverage-.8), quantile_calibration_error=float(np.mean(np.abs(emp-q))))
     for j, v in enumerate(q):
-        out[f'pinball_q{v:.2f}'] = mean(rho[:, j])
-        out[f'pinball_q{v:.2f}_std'] = std(rho[:, j])
         out[f'pinball_q{int(round(v*100)):02d}'] = mean(rho[:, j])
         out[f'empirical_coverage_q{int(round(v*100)):02d}'] = float(emp[j])
     return out

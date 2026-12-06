@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import numpy as np
-from src.Eval.metrics import compute_metrics_slice, METRIC_EPS
+from src.Eval.report_metrics import compute_metrics_slice, METRIC_EPS
 
 INDEX = ('NDVI', 'GNDVI', 'EVI')
 BOUNDS = np.array([5, 10, 15, 20, 25, 30])

@@ -6,13 +6,13 @@ import numpy as np
 import torch
 from torch import nn
 
-from src.Eval.metrics import QUANTILES
+from src.Eval.report_metrics import QUANTILES
 
 
 class MaskedPinballLoss(nn.Module):
     """
     Pinball Loss (Quantile Loss) differenziabile e mascherata per il training multi-orizzonte
-    e multi-output su GreenEarthNet, pienamente coerente con `src.Eval.metrics`.
+    e multi-output su GreenEarthNet, pienamente coerente con `src.Eval.report_metrics`.
 
     Caratteristiche principali:
       - Contratto shape: `y_pred` di shape (B, H, C, Q), `y_true` e `target_valid` di shape (B, H, C).

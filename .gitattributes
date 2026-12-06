@@ -1,3 +1,6 @@
 # I file di configurazione sono verificati tramite SHA256:
 # nessuna conversione dei fine riga (LF/CRLF) su Windows.
 configs/*.json -text
+
+# Script ufficiale delle metriche dei docenti: deve restare byte per byte identico.
+/metrics.py -text
