@@ -9,11 +9,11 @@ from types import SimpleNamespace
 import numpy as np
 import pandas as pd
 from src.Eval.advanced_metrics import (summarize, lead_bins, paired_area_bootstrap, PROB_KEYS)
-from src.Eval.report_schema import METRIC_SCHEMA
+from src.Eval.report_schema import METRIC_SCHEMA, WINDOW_COUNT_FIELDS, WINDOW_COUNTS_SCHEMA
 from scripts.run_advanced_evaluation import (build_tables, verify_record, validation_rows, execute, source_sessions, population_from_dataset, TABLES, SCHEMA,
                                             RIDGE_NAMES, POINT_ONLY)
 from scripts.verify_advanced_evaluation import verify
-from Modelli.pipeline import MODELS, INTERNAL, BASELINES, sha256, write_json
+from Modelli.pipeline import MODELS, INTERNAL, BASELINES, read_json, sha256, write_json
 
 
 def population(split='train_val'):
@@ -170,6 +170,19 @@ class TestAdvancedEvaluationP54(unittest.TestCase):
                 pd.DataFrame(rows).to_csv(root/file,index=False);out[file]=dict(sha256=sha256(root/file),rows=len(rows))
             write_json(root/'session.json',dict(schema=SCHEMA,metric_schema=METRIC_SCHEMA,status='completed',scope='internal_only',outputs=out,inputs={},selection={s:p['provenance'] for s,p in pops.items()},bootstrap_seed=2026,bootstrap_reps=2000))
             verify(root)
+            bootstrap_path = root / 'paired_area_bootstrap.csv'
+            original = bootstrap_path.read_bytes()
+            changed = pd.read_csv(bootstrap_path)
+            changed.loc[0, 'absolute_p025'] = -999
+            changed.to_csv(bootstrap_path, index=False)
+            state = read_json(root / 'session.json')
+            state['outputs'][bootstrap_path.name]['sha256'] = sha256(bootstrap_path)
+            write_json(root / 'session.json', state)
+            with self.assertRaisesRegex(ValueError, 'Bootstrap advanced evaluation'):
+                verify(root)
+            bootstrap_path.write_bytes(original)
+            state['outputs'][bootstrap_path.name]['sha256'] = sha256(bootstrap_path)
+            write_json(root / 'session.json', state)
             with (root/'metrics.csv').open('a') as f:f.write('tamper\n')
             with self.assertRaises(ValueError):verify(root)
 
@@ -194,7 +207,7 @@ class TestAdvancedEvaluationP54(unittest.TestCase):
     def test_complete_session_ingestion_and_repeat(self):
         import torch
         from Modelli.experiment_manifest import MANIFEST_PATH, MANIFEST_SHA256
-        from scripts import run_advanced_evaluation as runner
+        from src.evaluation import advanced_runner as runner
         pops={s:population(s) for s in INTERNAL}; scaler={'source':'fit_only'}; fit={'split':'train','n_windows':6,'ids_sha256':'fit'}
         code={'code_sha256':'historical-p52','commit':'old','dirty':False}; rcode={'code_sha256':'historical-p53','commit':'old2','dirty':False}
         with tempfile.TemporaryDirectory() as d:
@@ -239,12 +252,33 @@ class TestAdvancedEvaluationP54(unittest.TestCase):
                 pd.DataFrame([{'split':s,'model':n} for s in INTERNAL for n in RIDGE_NAMES]).to_csv(ridge/file,index=False)
             # Test di integrazione del formato: i dataset e code_identity sono fixture;
             # checkpoint, report, predizioni, hash e verificatore Ridge sono reali.
-            with patch('src.config.DATA_DIR',root/'DATA'), patch('Modelli.training.code_identity',return_value={'code_sha256':'current-p54'}), \
+            with patch('src.config.DATA_DIR',root/'DATA'), patch('src.core.identity.code_identity',return_value={'code_sha256':'current-p54'}), \
                     patch.object(runner,'load_populations',return_value=(scaler,pops)):
                 execute(neural,ridge,root/'out1');execute(neural,ridge,root/'out2')
                 a=verify(root/'out1');b=verify(root/'out2')
                 self.assertEqual(a['outputs'],b['outputs']);self.assertEqual(a['source_code']['neural'],code)
                 self.assertNotEqual(a['code']['code_sha256'],code['code_sha256'])
+                self.assertEqual(a['window_counts_schema'], WINDOW_COUNTS_SCHEMA)
+
+                # Il verificatore rifiuta conteggi errati anche con un hash coerente.
+                table_file = root / 'out1' / 'metrics.csv'
+                table = pd.read_csv(table_file)
+                table.loc[table.level == 'overall', 'n_windows_population'] += 1
+                table.to_csv(table_file, index=False)
+                a['outputs']['metrics.csv']['sha256'] = sha256(table_file)
+                write_json(root / 'out1' / 'session.json', a)
+                with self.assertRaisesRegex(ValueError, 'Finestre overall'):
+                    verify(root / 'out1')
+
+                # Le tabelle precedenti all'estensione conservano la lettura v2.
+                del b['window_counts_schema']
+                for filename in ('metrics.csv', 'area_stats.csv', 'comparison_validation.csv'):
+                    path = root / 'out2' / filename
+                    frame = pd.read_csv(path).drop(columns=[*WINDOW_COUNT_FIELDS, 'window_counts_schema'])
+                    frame.to_csv(path, index=False)
+                    b['outputs'][filename]['sha256'] = sha256(path)
+                write_json(root / 'out2' / 'session.json', b)
+                self.assertNotIn('window_counts_schema', verify(root / 'out2'))
                 ns['scope']='official';write_json(neural/'session.json',ns)
                 with self.assertRaises(ValueError):source_sessions(neural,ridge)
                 with self.assertRaises(ValueError):verify(root/'out1')

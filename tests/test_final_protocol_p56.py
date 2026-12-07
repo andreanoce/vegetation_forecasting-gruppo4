@@ -1,6 +1,7 @@
 """Regressioni P.5.6: fixture sintetiche, nessun accesso a DATA ufficiale."""
 from copy import deepcopy
 import json
+import os
 from pathlib import Path
 import shutil
 import tempfile
@@ -15,14 +16,16 @@ from Modelli.calibration import fit_interval_scale, scale_intervals, SCHEME, NOM
 from src.config import TARGET_NAMES, QUANTILES
 from Modelli.experiment_manifest import MANIFEST_PATH
 from Modelli.pipeline import write_json, sha256
-from scripts import final_protocol as cli
+from scripts import final_protocol as final_cli
+from src.protocol import final_workflow as cli
 from src.Eval.ridge import hash_ids
 
 IDENTITY={'code_sha256':'a'*64,'protocol_sha256':'b'*64,'plan_sha256':sha256(f.PLAN),'commit':'x'}
 
 
 def checkpoint(manifest,model='cnn_grud',seed=42,debug=False):
-    args=dict(model=model,limit=128 if debug else 0,seed=seed,fixed_manifest=True,manifest_sha256=f.MANIFEST_SHA256,
+    args=dict(model=model,limit=128 if debug else 0,seed=seed,fixed_manifest=True,
+              run_scope='exploratory' if debug else 'campaign',manifest_sha256=f.MANIFEST_SHA256,
               subset_seed=f.SUBSET_SEED,calibration_fraction=0,epochs=20,patience=5,lr_patience=2,lr_factor=.5,
               fixed_budget=False,val_reduction='equal',lr=.001,wd=.0001,dropout=.1,batch=256,val_batch=128,
               num_workers=0,device='cpu',ablation='none',hidden=128,channels=64,kernel=5)
@@ -52,6 +55,10 @@ class TestFinalProtocolP56(unittest.TestCase):
     def test_full_checkpoint_provenance_and_seed(self):
         ck=checkpoint(self.manifest)
         f.validate_full_checkpoint(ck,self.manifest,IDENTITY,ck['scaler'],'cnn_grud',42,256,'cpu')
+        exploratory = deepcopy(ck)
+        exploratory['args']['run_scope'] = 'exploratory'
+        with self.assertRaisesRegex(ValueError, 'Ricetta'):
+            f.validate_full_checkpoint(exploratory,self.manifest,IDENTITY,ck['scaler'],'cnn_grud',42,256,'cpu')
         for key in ('train','validation','calibration_reserved'):
             bad=deepcopy(ck);bad['provenance'][key]={}
             with self.assertRaises(ValueError):f.validate_full_checkpoint(bad,self.manifest,IDENTITY,ck['scaler'],'cnn_grud',42,256,'cpu')
@@ -75,6 +82,9 @@ class TestFinalProtocolP56(unittest.TestCase):
         with self.assertRaises(ValueError):f.validate_history(ck,history[:2],self.manifest,256)
         bad=deepcopy(history);bad[1]['train']['optimizer_steps']=157
         with self.assertRaises(ValueError):f.validate_history(ck,bad,self.manifest,256)
+        bad=deepcopy(history);bad[1]['train']['n_valid']-=1
+        with self.assertRaisesRegex(ValueError, "Supporto fit incompleto"):
+            f.validate_history(ck,bad,self.manifest,256)
 
     def approval(self):
         evidence=self.root/'evidence.json';write_json(evidence,{'ok':True})
@@ -145,6 +155,14 @@ class TestFinalProtocolP56(unittest.TestCase):
             write_json(sp/name,{'fixture':True})
         write_json(sp/'ridge.json',dict(history={},oof=dict(offsets=np.broadcast_to([-.1,0.,.1],(3,3,3)).tolist())))
         shutil.copyfile(MANIFEST_PATH,sp/'split_manifest.json');shutil.copyfile(f.PLAN,sp/'experiment_plan.json')
+        if legacy:
+            historical = deepcopy(m)
+            historical['schema'] = 'greenearthnet.experiment_split.v1'
+            for role in roles:
+                old = historical['partitions'].pop(role)
+                historical['partitions'][role+'_s'] = old
+                historical['partitions'][role+'_t'] = old
+            write_json(sp/'split_manifest.json', historical)
         finalists={}
         for model in families:
             torch.save(checkpoint(m,model),sp/(model+'.pt'))
@@ -152,7 +170,7 @@ class TestFinalProtocolP56(unittest.TestCase):
                                        checkpoint_sha256=sha256(sp/(model+'.pt')),recipe={}) for seed in f.SEEDS}
         identity=dict(conventions=f.LEGACY_CONVENTIONS) if legacy else dict(approval_path=str(ap),**f.frozen_metric_identity())
         s=dict(schema=f.LEGACY_SELECTION_SCHEMA if legacy else f.SELECTION_SCHEMA,
-               scope='internal_only',debug=False,identity=IDENTITY,manifest_sha256=f.MANIFEST_SHA256,
+               scope='internal_only',debug=False,identity=IDENTITY,manifest_sha256=sha256(sp/'split_manifest.json'),
                finalists=finalists,device='cpu',batch=256,val_batch=128,designated_endpoint='cnn_grud_calibrated',
                endpoints=f.expected_endpoints(families),source_evidence={**f.pin_external([ap,cp]),**c['inputs']},
                artifacts=f.pin_local(sp,[p.name for p in sp.iterdir()]),**identity)
@@ -208,7 +226,7 @@ class TestFinalProtocolP56(unittest.TestCase):
         write_json(sp/'calibration_started.json',dict(selection_sha256=sd,calibration_dir=str(fp)))
         identity={} if legacy else f.frozen_metric_identity()
         final=dict(schema=f.LEGACY_FINAL_SCHEMA if legacy else f.FINAL_SCHEMA,
-                   scope='official_frozen',debug=False,identity=IDENTITY,manifest_sha256=f.MANIFEST_SHA256,
+                   scope='official_frozen',debug=False,identity=IDENTITY,manifest_sha256=s['manifest_sha256'],
                    selection_path=str(sp/'selection.json'),selection_sha256=sd,endpoints=s['endpoints'],designated_endpoint=s['designated_endpoint'],
                    splits=list(f.OFFICIAL),device='cpu',val_batch=128,artifacts=f.pin_local(fp,[p.name for p in fp.iterdir()]),**identity)
         write_json(fp/'final.json',final);fd=sha256(fp/'final.json')
@@ -243,17 +261,21 @@ class TestFinalProtocolP56(unittest.TestCase):
 
     def test_simulated_official_report_path(self):
         import pandas as pd
+        from scripts.verify_official_evaluation import verify
         path,digest,m,final=self.fixture_final()
-        original=f.read_final
         families=final['endpoints']
         def make_pop(split):
             y=np.full((2,3,3),.4,dtype=np.float32)
             y[0,0,0]=1.25
             return dict(ids=np.array([split+'1',split+'2']),y=y,valid=np.ones(y.shape,bool),
                         last=np.full((2,3),.3,dtype=np.float32),area=np.array(['a','b']),climate=np.array(['Csa','Csa']),
-                        climate_idx=np.array([1,1]),days=np.array([[5,10,20],[5,10,25]]),provenance={'split':split,'n_windows':2})
+                        climate_idx=np.array([4,4]),days=np.array([[5,10,20],[5,10,25]]),
+                        provenance={'split':split,'n_windows':2,'ids_sha256':hash_ids([split+'1',split+'2'])})
         class FixtureDataset:
-            def __init__(self,split,**kw):self.split=split
+            def __init__(self,split,*,allow_official_evaluation,**kw):
+                if allow_official_evaluation is not True:
+                    raise AssertionError('Accesso ufficiale privo del gate.')
+                self.split=split
             def __len__(self):return 2
         def predictions(ds,pop,*args):
             result={}
@@ -261,13 +283,22 @@ class TestFinalProtocolP56(unittest.TestCase):
                 y=pop['y']+.03
                 result[name]=np.stack([y,y,y],axis=-1) if name in f.POINT_ONLY else np.stack([y-.1,y,y+.1],axis=-1)
             return result
-        def checked(p,d):return original(p,d,current=IDENTITY)
-        with patch.object(f,'load_manifest',return_value=m),patch.object(f,'read_final',side_effect=checked), \
+        with patch.object(f,'load_manifest',return_value=m),patch.object(f,'protocol_identity',return_value=IDENTITY), \
              patch.object(f,'OFFICIAL_COUNTS',{s:2 for s in f.OFFICIAL}),patch.object(cli,'load_manifest',return_value=m), \
              patch.object(cli,'verify_metadata_snapshot'),patch.object(cli,'load_endpoints',return_value=(None,'cpu',{},None,None)), \
              patch('src.Prep.dataset.GreenEarthNetDataset',FixtureDataset),patch.object(cli,'population',side_effect=lambda ds,_:make_pop(ds.split)), \
              patch.object(cli,'final_predictions',side_effect=predictions):
             out=cli.evaluate_official(path,digest,execute=True)
+            with patch('src.Prep.dataset.GreenEarthNetDataset', side_effect=AssertionError('Accesso ai dataset')):
+                verified = verify(path, digest, out, session_sha256=sha256(out/'session.json'))
+                csv = out/'paired_area_bootstrap.csv'
+                altered = pd.read_csv(csv)
+                altered.loc[0, 'absolute_p975'] = 999
+                altered.to_csv(csv, index=False)
+                verified['artifacts'][csv.name] = sha256(csv)
+                write_json(out/'session.json', verified)
+                with self.assertRaisesRegex(ValueError, 'Bootstrap ufficiale'):
+                    verify(path, digest, out)
             rows=pd.read_csv(out/'comparison.csv')
             self.assertEqual(len(rows),30)
             point=rows[rows.kind=='point_only']
@@ -288,6 +319,25 @@ class TestFinalProtocolP56(unittest.TestCase):
             self.assertEqual(session['metric_schema'],f.METRIC_SCHEMA)
             with self.assertRaises(ValueError):cli.evaluate_official(path,digest,execute=True,retry_reason='retry')
 
+    @unittest.skipUnless(os.name == "posix", "Recovery del PID POSIX")
+    def test_official_interruption_preserves_running_record(self):
+        from Modelli import session_recovery as recovery
+
+        attempt = cli.official_dir(self.root, 'digest', None)
+        state = attempt / 'session.json'
+        write_json(state, dict(schema=f.OFFICIAL_SESSION_SCHEMA, status='running',
+                               final_sha256='digest', **f.frozen_metric_identity()))
+        original = sha256(state)
+        with self.assertRaisesRegex(ValueError, 'recovery richiesto'):
+            cli.official_dir(self.root, 'digest', 'fixture')
+        with recovery.exclusive(self.root, lock_name='.official.lock'):
+            with patch.object(recovery, 'process_is_alive', return_value=False):
+                recovery.recover_lock(self.root, '.official.lock', reason='fixture', workers_stopped=True,
+                                      interrupted=[state])
+        next_attempt = cli.official_dir(self.root, 'digest', 'fixture')
+        self.assertEqual(next_attempt.name, 'official_attempt_002')
+        self.assertEqual(sha256(state), original)
+
     def test_retry_technical_only(self):
         p=cli.official_dir(self.root,'hash',None);write_json(p/'session.json',dict(schema=f.OFFICIAL_SESSION_SCHEMA,status='failed',final_sha256='hash',**f.frozen_metric_identity()))
         with self.assertRaises(ValueError):cli.official_dir(self.root,'hash',None)
@@ -300,7 +350,7 @@ class TestFinalProtocolP56(unittest.TestCase):
         a['wis_support_ratified']=False;write_json(ap,a)
         with (patch.object(f,'protocol_identity',return_value=IDENTITY),
               patch.object(cli,'verify_metadata_snapshot') as metadata,
-              patch('scripts.run_advanced_evaluation.load_populations') as data):
+              patch('src.evaluation.advanced_sessions.load_populations') as data):
             with self.assertRaisesRegex(ValueError,'Ratifica'):
                 cli.freeze(ap,self.root/'unused')
             metadata.assert_not_called();data.assert_not_called()
@@ -341,7 +391,7 @@ class TestFinalProtocolP56(unittest.TestCase):
               patch.object(f,'load_manifest',return_value=m),
               patch.object(cli,'load_manifest',return_value=m),
               patch.object(cli,'verify_metadata_snapshot'),
-              patch('Modelli.main.select_device',return_value='cpu'),
+              patch.object(cli,'select_device',return_value='cpu'),
               patch('src.Prep.scaler.ArcsinhScaler.from_json',return_value=scaler),
               patch('Modelli.training.load_checkpoint',side_effect=load),
               patch.object(cli,'internal_datasets',return_value={r:r for r in roles}),
@@ -442,7 +492,9 @@ class TestFinalProtocolP56(unittest.TestCase):
         path,digest,m,final=self.fixture_final(legacy=True)
         sp=Path(final['selection_path']);sd=final['selection_sha256']
         before={str(p):sha256(p) for p in self.root.rglob('*') if p.is_file()}
-        with patch.object(f,'load_manifest',return_value=m):
+        self.assertNotEqual(final['manifest_sha256'], f.MANIFEST_SHA256)
+        with patch.object(f,'load_manifest',side_effect=AssertionError('Consultato il manifest corrente')), \
+             patch('torch.load',side_effect=AssertionError('Deserializzato un checkpoint storico')):
             f.inspect_legacy_selection(sp,sd)
             f.inspect_legacy_final(path,digest)
         with self.assertRaises(ValueError):f.read_selection(sp,sd,current=IDENTITY)
@@ -456,13 +508,23 @@ class TestFinalProtocolP56(unittest.TestCase):
         self.assertEqual(before,after)
         self.assertFalse((self.root/'unused').exists())
 
+    def test_legacy_inspection_accepts_relocated_frozen_copies(self):
+        path, digest, _, old = self.fixture_final(legacy=True)
+        selection = Path(old['selection_path'])
+        moved = selection.parent.rename(self.root / 'archived-selection') / 'selection.json'
+        relocated = path.parent.rename(self.root / 'archived-final') / 'final.json'
+        f.inspect_legacy_final(relocated, digest, selection_path=moved)
+        (moved.parent / 'split_manifest.json').write_text('{}', encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, 'artefatti congelati'):
+            f.inspect_legacy_final(relocated, digest, selection_path=moved)
+
     def test_legacy_flag_only_on_inspection(self):
-        args=cli.parse_args(['check-selection','--manifest','x','--sha256','y','--legacy-readonly'])
+        args=final_cli.parse_args(['check-selection','--manifest','x','--sha256','y','--legacy-readonly'])
         self.assertTrue(args.legacy_readonly)
         for command,extra in (('calibrate',['--run-dir','x']),('evaluate',['--execute-official']),
                               ('predict-hidden',['--data-dir','x','--run-dir','y','--execute-hidden'])):
             with self.assertRaises(SystemExit):
-                cli.parse_args([command,'--manifest','x','--sha256','y','--legacy-readonly',*extra])
+                final_cli.parse_args([command,'--manifest','x','--sha256','y','--legacy-readonly',*extra])
 
     def test_legacy_gates_remain_closed(self):
         from types import SimpleNamespace

@@ -4,139 +4,92 @@
 
 Gianluca Addorisio · Gabriele Di Marzio · Andrea Nocera
 
-## Il progetto
+## Obiettivo
 
-L'obiettivo è prevedere l'evoluzione della vegetazione a partire da osservazioni satellitari e informazioni meteorologiche. Il progetto utilizza un dataset derivato da GreenEarthNet e confronta modelli statistici e reti neurali per serie temporali.
+Prevedere NDVI, GNDVI ed EVI alle prossime tre acquisizioni satellitari clear-sky, a partire dalle tre acquisizioni storiche, dal meteo osservato e dalle covariate future perturbate fornite dal benchmark derivato da GreenEarthNet. Le acquisizioni sono irregolari: i tre orizzonti non rappresentano tre giorni consecutivi. Ogni rete produce quantili 0.1, 0.5 e 0.9 per ciascun indice e step; l'intervallo q10-q90 ha copertura nominale dell'80%, non garantita a priori.
 
-La sfida è prevedere tre indici vegetativi (NDVI, GNDVI ed EVI) alle prossime tre acquisizioni satellitari senza nubi, utilizzando le tre acquisizioni precedenti, il meteo storico e le informazioni meteorologiche future fornite dal benchmark (già perturbate). Le acquisizioni non sono necessariamente equidistanti nel tempo.
+## Modelli e protocollo
 
-Per ogni indice e orizzonte il modello restituisce tre quantili: il 10°, il 50° e il 90° percentile. Oltre alla previsione centrale, otteniamo così un intervallo predittivo nominale dell'80%, con cui valutare l'incertezza della previsione.
+| Famiglia | Rappresentazione | Ruolo nel piano corrente |
+|---|---|---|
+| CNN-GRU-D (`cnn_grud`) | Giornaliera | C |
+| TFT (`tft`) | Giornaliera | T |
+| GRU Compact (`gru_compact`) | Compatta, per acquisizione | G |
+| TSMixer (`tsmixer`) | Compatta, mixing causale | M |
+| TCN-Delay (`tcn_delay`) | Giornaliera, ritardi apprendibili | Disponibile, fuori da M0-M4 |
 
-## Metodologia
+Le baseline sono Persistence puntuale e probabilistica, Ridge History puntuale e OOF probabilistica, e Ridge Weather Future puntuale (diagnostica). L'eventuale Ridge calibrata appartiene al Final Protocol. Nessun modello vincitore è stato ancora determinato.
 
-Il progetto si articola in quattro componenti:
+Il train ufficiale contiene 104.699 finestre: 55.298 appartengono alle 31 aree crop60. Il protocollo usa 40.408 finestre fit, 5.491 selection e 5.520 calibration; 3.879 sono escluse dal taglio temporale e 49.401 sono fuori crop60. Scaler e pesi sono stimati solo sul fit. Gli split ID/OOD-S/OOD-T sono riservati alla valutazione dopo il doppio freeze. Il piano corrente prevede quattro pilot M0, 18 training M1-M4 (al massimo 264 epoche) e M5 opzionale. Le famiglie ammesse definitivamente, il supporto WIS e M5 richiedono decisione collegiale.
 
-1. **Preprocessing:** gestione delle osservazioni mancanti, normalizzazione e costruzione delle sequenze temporali a partire dai dati satellitari e meteorologici.
-2. **Analisi esplorativa:** studio delle dinamiche vegetative, della stagionalità, delle informazioni meteorologiche, delle differenze geografiche e della prevedibilità degli indici.
-3. **Modeling:** confronto tra architetture neurali e baseline statistiche, con esperimenti controllati sul contributo delle singole componenti.
-4. **Evaluation:** valutazione dell'accuratezza, della qualità degli intervalli predittivi e della capacità di generalizzare a nuove aree geografiche e periodi temporali.
+## Installazione e quick start senza dati reali
 
-## Modelli
-
-| Modello | Descrizione |
-| --- | --- |
-| Persistence | Utilizza l'ultima osservazione vegetativa come riferimento, anche in versione probabilistica. |
-| Ridge Regression | Baseline statistica basata sulla storia degli indici; include una variante probabilistica e un confronto con il meteo futuro. |
-| CNN-GRU-D | Combina convoluzioni temporali e unità ricorrenti con decadimento per gestire sequenze irregolari. |
-| TFT | Temporal Fusion Transformer semplificato, con selezione delle variabili, LSTM e attention. |
-| GRU Compact | Architettura ricorrente più leggera, basata sulle acquisizioni satellitari e su feature meteorologiche aggregate. |
-
-Il confronto mira a capire se la maggiore complessità delle reti neurali produca un vantaggio effettivo rispetto a modelli più semplici. Gli esperimenti di ablation, ossia confronti in cui si rimuove una componente alla volta, studiano il contributo del decadimento temporale, dell'attention, delle informazioni stagionali e del meteo futuro.
-
-## Dataset e valutazione
-
-Il training set distribuito contiene 104.699 finestre temporali. Come indicato dai docenti, si usano solo le finestre delle 31 aree con terreno coltivabile pari o superiore al 60% ([`configs/train_tiles_crop60.txt`](configs/train_tiles_crop60.txt)) e circa il 20% di queste finestre è la validation interna. La validation è temporale: le finestre più recenti (dal 13 maggio 2019), separate dal fit (finestre concluse prima del 6 maggio 2019); è divisa a metà fra selezione e calibrazione.
-
-| Partizione interna | Finestre |
-| --- | ---: |
-| Addestramento (fit) | 40.408 |
-| Selezione (early stopping e iperparametri) | 5.491 |
-| Calibrazione | 5.520 |
-| Escluse (aree fuori elenco o finestre a cavallo del taglio) | 53.280 |
-
-Gli split ufficiali ID, OOD-S e OOD-T sono riservati alla valutazione finale. La normalizzazione è stimata soltanto sul fit; la calibrazione degli intervalli avviene dopo il congelamento dei modelli selezionati.
-
-La valutazione misura sia l'errore delle previsioni centrali (ad esempio MAE e RMSE), sia la qualità degli intervalli predittivi (ad esempio WIS, copertura e ampiezza). I risultati sono analizzati per indice, orizzonte in giorni, area geografica e classe climatica. L'elenco completo delle metriche è nel [protocollo sperimentale](docs/experiments.md).
-
-## Analisi esplorativa
-
-L'analisi esplorativa dei dati (EDA) comprende 44 evidenze documentate. Tra i principali risultati preliminari, la persistenza costituisce un riferimento competitivo, la storia degli indici è informativa e il contributo del meteo futuro e della stagionalità varia tra contesti spaziali e temporali.
-
-Queste osservazioni motivano le baseline, la GRU Compact e gli esperimenti di ablation. Non costituiscono una graduatoria finale dei modelli.
-
-[Consulta l'analisi esplorativa completa](docs/eda.md).
-
-## Installazione e utilizzo
-
-### Ambiente e dati
-
-Dalla root del repository, con Python 3.13 (versione verificata: 3.13.7):
+Dalla root del repository, con Python 3.13 (3.13.7 nell'ambiente R.4 su macOS arm64):
 
 ```bash
 python3.13 -m venv .venv
 source .venv/bin/activate
-python -m pip install -r requirements.txt
+python -m pip install -r requirements-dev.txt
+python -m pip check
 ```
 
-Su Windows, creare l'ambiente con `py -3.13 -m venv .venv` e attivarlo con `.\.venv\Scripts\Activate.ps1` in PowerShell.
+Su Windows, usare `py -3.13 -m venv .venv` e `.\.venv\Scripts\Activate.ps1` in PowerShell. `requirements-dev.txt` include i requisiti runtime e pytest; per il solo runtime usare `python -m pip install -r requirements.txt`.
 
-Il dataset ufficiale, non incluso nel repository, deve essere estratto nella directory `DATA/` oppure indicato mediante la variabile d'ambiente:
+Controllo sintetico isolato (shell POSIX/macOS/Linux):
 
 ```bash
-export GREENEARTHNET_DATA_DIR="/percorso/locale/DATA"
+SYNTH=$(mktemp -d)
+mkdir -p "$SYNTH/data" "$SYNTH/mpl"
+export GREENEARTHNET_DATA_DIR="$SYNTH/data"
+export A51_TEST_DEVICE=cpu PYTORCH_ENABLE_MPS_FALLBACK=0
+export MPLBACKEND=Agg MPLCONFIGDIR="$SYNTH/mpl"
+python -m pytest -q
+python -m src.cli.campaign plan
+python -m src.cli.pipeline --mode pipeline --device cpu \
+    --run-dir "$SYNTH/dry-run-only" --dry-run
 ```
 
-In PowerShell: `$env:GREENEARTHNET_DATA_DIR = "C:\percorso\DATA"`.
+La suite usa fixture sintetiche; il dry-run stampa comandi senza avviare training o creare il run. `all` nella CLI pipeline conserva il significato storico CNN-GRU-D + TFT, non l'intera campagna. L'oracolo originale è [src/Eval/metrics.py](src/Eval/metrics.py); i test E.3 accettano `TEACHER_METRICS_PATH` solo per una copia conforme alla sua impronta. Non impostare quella variabile per sostituire arbitrariamente l'oracolo.
 
-### Verifica della pipeline
+### Dati reali e campagne (solo dopo autorizzazione)
 
-I test automatici si possono eseguire anche senza il dataset ufficiale:
+Il dataset non è incluso. Estrarlo nella directory `DATA/` o impostare `GREENEARTHNET_DATA_DIR` sulla root autorizzata (dopo il quick start, sostituire il percorso sintetico). In PowerShell: `$env:GREENEARTHNET_DATA_DIR = "C:\percorso\DATA"`.
 
-```bash
-python -m unittest discover -s tests -v
-```
+Le istruzioni per verificare lo snapshot, preparare lo scaler, eseguire il pilot, la campagna M0-M5 e il Final Protocol sono nella [guida agli esperimenti](docs/experiments.md). Anche lo smoke su subset reali richiede autorizzazione: non è la suite sintetica. La campagna non-debug e il freeze richiedono un worktree committato e pulito. Il candidato R.4/R.5 non autorizza queste operazioni.
 
-Con i dati disponibili, stimare e salvare lo scaler sulle finestre di addestramento e verificare il preprocessing:
-
-```bash
-python -m scripts.orchestrator --mode check --save-scaler runs/scaler_fit_only.json --batch-size 8
-```
-
-Se lo scaler esiste già, utilizzare `--scaler-path` al posto di `--save-scaler`.
-
-### Esperimento diagnostico
-
-Per verificare il flusso completo su un piccolo sottoinsieme, senza avviare gli esperimenti scientifici:
-
-```bash
-python run_campaign.py init --run-dir runs/smoke \
-    --scaler-path runs/scaler_fit_only.json --device mps --batch 8 --smoke
-python run_campaign.py run --run-dir runs/smoke --stage M0
-python run_campaign.py verify --run-dir runs/smoke
-```
-
-L'esempio usa Apple Silicon; su altri dispositivi scegliere un backend supportato (CPU o CUDA). Utilizzare una nuova directory per ogni sessione. Il test esegue le tre architetture neurali e Ridge e salva predizioni, checkpoint e report in `runs/`.
-
-Per gli esperimenti completi, la calibrazione e la valutazione finale consultare la [guida agli esperimenti](docs/experiments.md).
-
-## Struttura del repository
+## Struttura software
 
 ```text
-.
-├── Modelli/         # Architetture, training e calibrazione
-├── src/
-│   ├── Prep/       # Preprocessing e DataLoader
-│   └── Eval/       # Baseline, loss e metriche
-├── configs/         # Partizioni e piano sperimentale
-├── scripts/         # Orchestrator, runner, diagnostiche e analisi esplorative
-├── tests/           # Test automatici
-├── docs/            # Documentazione tecnica e scientifica
-├── run_campaign.py  # Punto di ingresso unico della pipeline
-└── requirements.txt
+src/
+  core/          # identita, runtime, artifact I/O, percorsi
+  data/          # split, dataset, scaler, Data Contract
+  modeling/      # registry, reti, loss, training, checkpoint
+  evaluation/    # baseline, Ridge, metriche, report, grafici
+  protocol/      # manifest, campagna, gate, freeze, recovery
+  cli/           # parser e dispatch
+  Eval/metrics.py # oracolo fisico originale dei docenti
+Modelli/, src/Prep/, src/Eval/, scripts/  # compatibilita storica e diagnostiche
+configs/         # piano, manifest e lista crop60
+scripts/eda/     # analisi storiche
+tests/          # suite sintetica
+docs/           # documentazione
 ```
 
-Dati grezzi, ambienti virtuali, checkpoint e risultati delle esecuzioni restano locali.
+Gli ingressi storici `run_campaign.py`, `main_interattivo.py`, `Modelli.main`, `Modelli.pipeline` e `scripts.final_protocol` sono compatibili con le implementazioni canoniche. Dettagli: [architettura software](docs/architecture.md).
 
-## Stato del progetto
+## Stato delle evidenze
 
-La pipeline integrata, i modelli, le baseline e il runner sperimentale sono implementati. La verifica da ambiente pulito su macOS con Python 3.13.7 e PyTorch 2.15.0 ha superato **123 test automatici**; gli esperimenti diagnostici su Apple Silicon hanno verificato il funzionamento end-to-end delle tre architetture.
+R.4 ratificata il 7 dicembre 2026: **222 test e 65 sottotest** sintetici CPU, 52/52 ingressi migrati verificati per import, rendering e artefatti sintetici verificati. Le cinque reti hanno superato forward, backward, aggiornamento AdamW e ripetizione a seed fissato su CPU e Apple MPS (fallback disabilitato). Determinismo globale non garantito; CUDA, training full-scale, attestazione numerica dello snapshot reale e valutazione ufficiale non ancora certificati.
 
-La campagna scientifica completa, la calibrazione definitiva e la valutazione ufficiale sono ancora da eseguire. Non sono pertanto disponibili risultati previsionali conclusivi.
+La [EDA storica](docs/eda.md) conserva 44 evidenze raccolte sul precedente split; non rappresenta una valutazione sul protocollo crop60 attuale. Le sue popolazioni, metriche e risultati non vanno trasferiti direttamente alla nuova campagna. Le convenzioni E.3 sono conservate nel [protocollo](docs/experiments.md) e nel [Decision Log](decision_log.md). Restano aperte la dipendenza selection/calibration, le coincidenze TRAIN/ID e le altre decisioni scientifiche elencate nella guida.
 
 ## Documentazione
 
-- [Dataset e preprocessing](docs/data.md)
-- [Analisi esplorativa del dataset](docs/eda.md)
-- [Modelli e architetture](docs/models.md)
-- [Esperimenti e valutazione](docs/experiments.md)
-- [Decisioni progettuali](decision_log.md) · cronologia dello sviluppo
+- [Architettura software e ingressi](docs/architecture.md)
+- [Dataset, preprocessing e partizioni correnti](docs/data.md)
+- [Modelli e baseline](docs/models.md)
+- [Campagna, metriche, validazione e Final Protocol](docs/experiments.md)
+- [Analisi esplorativa storica (EDA)](docs/eda.md)
+- [Decision Log e registro cumulativo dei rilievi](decision_log.md)
+
+Dati grezzi, checkpoint, ambienti virtuali e risultati rimangono locali. Il Decision Log conserva la cronologia: i passaggi storici non sono istruzioni operative correnti.

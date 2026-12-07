@@ -16,8 +16,9 @@ from src.Eval import (DeterministicPersistenceBaseline, ProbabilisticPersistence
                       MaskedPinballLoss, compute_all_metrics, evaluate_model,
                       save_evaluation_results, build_comparison_table)
 from src.Eval.plots import _plot_grouped_bars
-from Modelli import cnn_grud, tft
-from Modelli.training import run_epoch, load_checkpoint
+from Modelli import cnn_grud, tcn_delay, tft, tsmixer
+from Modelli.training import run_epoch, load_checkpoint, save_checkpoint
+from src.Prep.splitting import SplitPolicy
 
 
 def synthetic(scaler, length=7, future_len=5, has_target=True, never_observed=False):
@@ -58,35 +59,17 @@ class TestA51(unittest.TestCase):
 
     def models(self):
         return (cnn_grud.build_model(FEATURE_NAMES, self.scaler, {"hidden": 16, "channels": 8, "dropout": 0.}),
-                tft.build_model(FEATURE_NAMES, self.scaler, {"hidden": 16, "heads": 1, "dropout": 0.}))
+                tft.build_model(FEATURE_NAMES, self.scaler, {"hidden": 16, "heads": 1, "dropout": 0.}),
+                tsmixer.build_model(FEATURE_NAMES, self.scaler,
+                                    {"hidden": 16, "n_blocks": 2, "ff_dim": 24, "dropout": 0.}),
+                tcn_delay.build_model(FEATURE_NAMES, self.scaler,
+                                      {"hidden": 16, "n_blocks": 2, "ff_dim": 24, "max_delay": 4, "dropout": 0.}))
 
     def test_cli_mode_parsing(self):
         from unittest.mock import patch
         from Modelli.main import parse_args
 
-        for model in ("cnn_grud", "tft"):
-            for mode in ("train", "eval", "predict"):
-                with self.subTest(model=model, mode=mode):
-                    argv = [
-                        "main.py", "--mode", mode,
-                        "--model", model,
-                        "--run-dir", "runs/test_cli"
-                    ]
-                    if mode != "train":
-                        argv += [
-                            "--split", "train_val",
-                            "--ckpt", "dummy.pt"
-                        ]
-                    with patch("sys.argv", argv):
-                        args = parse_args()
-                    self.assertEqual(args.model, model)
-                    self.assertEqual(args.mode, mode)
-
-    def test_cli_mode_parsing(self):
-        from unittest.mock import patch
-        from Modelli.main import parse_args
-
-        for model in ("cnn_grud", "tft"):
+        for model in ("cnn_grud", "tft", "tsmixer", "tcn_delay"):
             for mode in ("train", "eval", "predict"):
                 with self.subTest(model=model, mode=mode):
                     argv = [
@@ -150,6 +133,9 @@ class TestA51(unittest.TestCase):
     def test_padding_and_causality(self):
         b = self.batch()
         one = collate_greenearthnet([self.samples[0]])
+        padded = dict(b)
+        for prefix in ("history", "future"):
+            padded[f"{prefix}_seq"] = b[f"{prefix}_seq"].masked_fill(~b[f"{prefix}_valid_mask"][..., None], 1000)
         modified = dict(b)
         modified["future_seq"] = b["future_seq"].clone()
         for i, pos in enumerate(b["future_target_positions"][:, 0]):
@@ -163,6 +149,108 @@ class TestA51(unittest.TestCase):
                     changed = model(model_inputs(modified, self.device)).cpu()
                     torch.testing.assert_close(p[:1], p1, atol=2e-5, rtol=2e-5)
                     torch.testing.assert_close(p[:, 0], changed[:, 0], atol=2e-5, rtol=2e-5)
+                    if model.name in ("tsmixer", "tcn_delay"):
+                        torch.testing.assert_close(p, model(model_inputs(padded, self.device)).cpu())
+
+    def test_new_models_causal_gradient(self):
+        batch = self.batch()
+        for model, future_key in zip(self.models()[2:], ("future_step_features", "future_seq")):
+            with self.subTest(model=model.name):
+                inputs = model_inputs(batch)
+                future = inputs[future_key].clone().requires_grad_()
+                inputs[future_key] = future
+                pred = model.eval()(inputs)
+                for lead in (0, 1):
+                    gradient, = torch.autograd.grad(pred[:, lead, :, 1].sum(), future, retain_graph=lead == 0)
+                    for i, sample in enumerate(gradient):
+                        end = lead + 1 if model.name == "tsmixer" else int(batch["future_target_positions"][i, lead]) + 1
+                        self.assertGreater(torch.count_nonzero(sample[:end]).item(), 0)
+                        self.assertEqual(torch.count_nonzero(sample[end:]).item(), 0)
+
+    def test_new_models_synthetic_optimizer_step_and_checkpoint(self):
+        """Un solo passo unitario su tensori sintetici e reload del checkpoint."""
+        batch = self.batch()
+        valid = batch["target_valid"].bool()
+        target = batch["target_norm"].masked_fill(~valid, float("nan"))
+        policy = SplitPolicy().to_dict()
+        scaler = ArcsinhScaler.from_dict(dict(
+            self.scaler.to_dict(), source="fit_only",
+            provenance=dict(split_policy=policy, fit_windows=2, fit_id_sha256="0" * 64),
+        ))
+        provenance = {"train": {"split": "train", "split_policy": policy, "scaler_source": "fit_only"}}
+        cases = ((tsmixer, "no_future_weather"), (tcn_delay, "fixed_delays"))
+        for module, ablation in cases:
+            with self.subTest(model=module.NAME), tempfile.TemporaryDirectory() as out:
+                hp = dict(hidden=8, n_blocks=2, ff_dim=12, max_delay=4, dropout=0.,
+                          ablation=ablation, run_scope="exploratory")
+                model = module.build_model(FEATURE_NAMES, scaler, hp)
+                active = [p for p in model.parameters() if p.requires_grad]
+                before = [p.detach().clone() for p in active]
+                optimizer = torch.optim.AdamW(active)
+                inputs = model_inputs(batch)
+                pred = model(inputs)
+                validate_output(pred, len(target))
+                pred.retain_grad()
+                loss = MaskedPinballLoss()(pred, target, valid)
+                self.assertTrue(torch.isfinite(loss).item())
+                loss.backward()
+                self.assertTrue(all(p.grad is not None and torch.isfinite(p.grad).all() for p in active))
+                self.assertEqual(torch.count_nonzero(pred.grad[~valid]).item(), 0)
+                if module is tsmixer:
+                    for block in model.blocks:
+                        self.assertEqual(torch.count_nonzero(block.time_w1.grad[block.mask_t1 == 0]).item(), 0)
+                        self.assertEqual(torch.count_nonzero(block.time_w2.grad[block.mask_t2 == 0]).item(), 0)
+                optimizer.step()
+                self.assertTrue(all(torch.isfinite(p).all() for p in active))
+                self.assertTrue(any(not torch.equal(p, old) for p, old in zip(active, before)))
+
+                path = Path(out) / "best.pt"
+                save_checkpoint(path, model, module.NAME, hp, scaler, provenance, 1, {}, debug=True)
+                loaded, loaded_scaler, record = load_checkpoint(path, "cpu")
+                self.assertEqual(loaded_scaler.to_dict(), scaler.to_dict())
+                self.assertEqual(record["args"]["ablation"], ablation)
+                self.assertEqual(loaded.ablation, ablation)
+                if module is tcn_delay:
+                    self.assertTrue(all(not p.requires_grad and p.grad is None for p in model.delay_parameters()))
+                    self.assertTrue(all(not p.requires_grad for p in loaded.delay_parameters()))
+                    self.assertEqual(model.learned_delays(), loaded.learned_delays())
+                with torch.no_grad():
+                    torch.testing.assert_close(model.eval()(inputs), loaded(inputs), rtol=0, atol=0)
+
+    def test_replay_neural_forward_checks_exported_values(self):
+        from run_campaign import verify_neural_forward
+        from src.Prep.dataset import GreenEarthNetDataset
+
+        class SyntheticSelection(GreenEarthNetDataset):
+            def __init__(self, examples):
+                self.examples = examples
+                self.sample_ids = [f"synthetic:{i}" for i in range(len(examples))]
+
+            def __len__(self):
+                return len(self.examples)
+
+            def __getitem__(self, index):
+                return self.examples[index]
+
+        batch = self.batch()
+        dataset = SyntheticSelection(self.samples)
+        model = self.models()[2].eval()
+        with torch.no_grad():
+            normalized = model(model_inputs(batch))
+            raw = self.scaler.inverse_transform_target(normalized, target_axis=-2).numpy()
+        verify_neural_forward(model, self.scaler, dataset, "cpu", 2, batch["sample_ids"], raw)
+        with self.assertRaisesRegex(ValueError, "predizioni diverse"):
+            verify_neural_forward(model, self.scaler, dataset, "cpu", 2, batch["sample_ids"], raw + .1)
+
+    def test_tcn_rejects_malformed_timeline(self):
+        model = self.models()[-1]
+        batch = model_inputs(self.batch())
+        with self.assertRaisesRegex(ValueError, "Shape daily"):
+            model(dict(batch, history_seq=batch["history_seq"][0, 0]))
+        with self.assertRaisesRegex(ValueError, "Lunghezze daily"):
+            model(dict(batch, history_lengths=batch["history_lengths"] + batch["history_seq"].shape[1]))
+        with self.assertRaisesRegex(ValueError, "Posizioni target"):
+            model(dict(batch, future_target_positions=batch["future_lengths"][:, None].expand(-1, 3)))
 
     def test_loss_nonfinite_and_mask(self):
         criterion = MaskedPinballLoss()

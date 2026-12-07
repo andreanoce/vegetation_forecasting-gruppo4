@@ -238,7 +238,7 @@ def test_e33_raw_anchor_real_preprocessor_ridge_and_oracle():
 
 
 def test_e33_campaign_version_gate(tmp_path):
-    import run_campaign as runner
+    from src.protocol import campaign as runner
     from Modelli.pipeline import write_json
     from Modelli import final_protocol as final
     write_json(tmp_path/"campaign.json",{"schema":"greenearthnet.campaign.v1"})

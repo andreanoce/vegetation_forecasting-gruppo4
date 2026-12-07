@@ -47,7 +47,7 @@
     "mps_fallback": false,
     "optimizer": "AdamW",
     "scaler": "fit_only",
-    "scaler_fit_id_sha256": "a42b45ceea9f9b8f584f59926e42d0cdd6e50f8c3eb67b2d22d99c99b636c320",
+    "scaler_fit_id_sha256": "d48586f508c726ce334598dcaa81f2c4955a9b41d84f122d1e32e7e0e7ba9e1c",
     "seeds": [
       42,
       43,

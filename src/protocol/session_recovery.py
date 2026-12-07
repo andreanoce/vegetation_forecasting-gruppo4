@@ -1,0 +1,128 @@
+"""Lock di esecuzione e ricevute immutabili per interruzioni tecniche."""
+from contextlib import contextmanager
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import socket
+import time
+from uuid import uuid4
+
+from src.core.artifacts import sha256
+
+LOCKS = (".campaign.lock", ".selection-order.lock", ".calibration.lock", ".official.lock")
+OWNER_SCHEMA = "greenearthnet.lock_owner.v1"
+RECOVERY_SCHEMA = "greenearthnet.interruption.v1"
+
+
+@contextmanager
+def exclusive(root, *, lock_name=".campaign.lock"):
+    if lock_name not in LOCKS:
+        raise ValueError(f"Lock sconosciuto: {lock_name}")
+    lock = Path(root) / lock_name
+    owner = dict(schema=OWNER_SCHEMA, host=socket.gethostname(), pid=os.getpid(), token=uuid4().hex)
+    raw = (json.dumps(owner, sort_keys=True) + "\n").encode()
+    try:
+        with lock.open("xb") as stream:
+            stream.write(raw)
+    except FileExistsError as exc:
+        raise ValueError(f"Sessione occupata o interrotta. Verificare il lock {lock}.") from exc
+    try:
+        yield
+    finally:
+        if lock.is_file() and lock.read_bytes() == raw:
+            lock.unlink()
+
+
+def process_is_alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+@contextmanager
+def recovery_guard(path):
+    """Serializza due recovery concorrenti. Il sistema rilascia il lock al termine del processo."""
+    if path.is_symlink():
+        raise ValueError("Percorso di coordinamento recovery tramite link.")
+    import fcntl
+
+    with path.open("a+b") as stream:
+        fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+
+
+def file_digest(path):
+    return sha256(path) if path.is_file() else None
+
+
+def recover_lock(root, lock_name, *, reason, workers_stopped=False, interrupted=()):
+    """Archivia un lock orfano dello stesso host e attesta gli stati interrotti dichiarati."""
+    if lock_name not in LOCKS or not isinstance(reason, str) or not reason.strip() or workers_stopped is not True:
+        raise ValueError("Serve un lock valido, una motivazione e la verifica dei processi figli.")
+    if os.name != "posix":
+        raise ValueError("Il recovery automatico richiede la verifica del PID su POSIX.")
+    root = Path(root).resolve(strict=True)
+    journal = root / "recovery"
+    if journal.is_symlink():
+        raise ValueError("Directory recovery tramite link.")
+    journal.mkdir(exist_ok=True)
+    with recovery_guard(journal / ".guard"):
+        lock = root / lock_name
+        if not lock.is_file() or lock.is_symlink():
+            raise ValueError("Lock assente o tramite link.")
+        raw = lock.read_bytes()
+        try:
+            owner = json.loads(raw)
+        except (ValueError, UnicodeError) as exc:
+            raise ValueError("Lock storico o illeggibile: proprietario non verificabile.") from exc
+        if (not isinstance(owner, dict) or owner.get("schema") != OWNER_SCHEMA
+                or owner.get("host") != socket.gethostname() or type(owner.get("pid")) is not int
+                or owner["pid"] < 1 or process_is_alive(owner["pid"])):
+            raise ValueError("Processo attivo, host diverso o proprietario non verificabile.")
+        inputs = {}
+        for candidate in interrupted:
+            path = Path(candidate).expanduser().absolute()
+            parent = path.parent
+            expected = (".campaign.lock" if path.name == "attempt.json" and re.fullmatch(r"attempt_[0-9]{3}", parent.name)
+                        else ".official.lock" if path.name == "session.json" and re.fullmatch(r"official_attempt_[0-9]{3}", parent.name)
+                        else None)
+            if (not parent.is_dir() or path.resolve() != path or not path.is_relative_to(root)
+                    or expected != lock_name):
+                raise ValueError(f"Registro di tentativo non conforme al lock: {path}")
+            if path.exists() and json.loads(path.read_bytes()).get("status") != "running":
+                raise ValueError(f"Lo stato del tentativo non è running: {path}")
+            inputs[str(path)] = file_digest(path)
+        out = journal / f"{time.time_ns()}-{uuid4().hex}"
+        out.mkdir()
+        (out / lock_name).write_bytes(raw)
+        receipt = dict(schema=RECOVERY_SCHEMA, lock_name=lock_name, lock_sha256=hashlib.sha256(raw).hexdigest(),
+                       reason=reason.strip(), attempts=inputs)
+        (out / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+        if lock.read_bytes() != raw:
+            raise ValueError("Il lock è cambiato durante il recovery.")
+        lock.unlink()
+        return out / "receipt.json"
+
+
+def interruption_evidence(root, state_path, lock_name):
+    """Accetta soltanto la ricevuta legata ai byte dello stato lasciato dal crash."""
+    root, state_path = Path(root).resolve(), Path(state_path).resolve()
+    for path in sorted((root / "recovery").glob("*/receipt.json")):
+        if path.resolve() != path:
+            raise ValueError("Ricevuta recovery tramite link.")
+        record = json.loads(path.read_bytes())
+        attempts = record.get("attempts", {})
+        if record.get("schema") != RECOVERY_SCHEMA or record.get("lock_name") != lock_name or str(state_path) not in attempts:
+            continue
+        archive = path.parent / lock_name
+        if (archive.resolve() != archive or not archive.is_file() or file_digest(archive) != record.get("lock_sha256")
+                or attempts[str(state_path)] != file_digest(state_path)):
+            raise ValueError(f"Evidenza recovery alterata: {state_path}")
+        return {str(path): file_digest(path), str(archive): file_digest(archive)}
+    return {}

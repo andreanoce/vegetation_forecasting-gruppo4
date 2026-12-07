@@ -16,6 +16,7 @@ from src.Eval.contracts import model_inputs, validate_output
 from Modelli.ablations import mask_features, validate_ablation
 from Modelli.training import load_model_module
 from Modelli.gru_compact import GRUCompact
+from Modelli.tcn_delay import DelayConv1d
 
 
 def fixture():
@@ -93,7 +94,7 @@ class TestVariantsP55(unittest.TestCase):
                 for i,j in spans:
                     if v.dtype==torch.bool:v[...,i:j]=~v[...,i:j]
                     else:v[...,i:j]+=17
-            for family in ('cnn_grud','tft','gru_compact'):
+            for family in ('cnn_grud','tft','gru_compact','tsmixer','tcn_delay'):
                 with self.subTest(family=family,ablation=ab):
                     m=model(family,ab).to(self.device).eval()
                     with torch.no_grad():torch.testing.assert_close(m(b),m(x),rtol=0,atol=0)
@@ -122,6 +123,35 @@ class TestVariantsP55(unittest.TestCase):
         self.assertNotIn('attention',m.interp);self.assertIn('past_weights',m.interp)
         m.train();m(b).sum().backward();self.assertIsNotNone(m.encoder.weight_ih_l0.grad)
 
+    def test_delay_kernel_matches_the_gaussian_definition(self):
+        conv = DelayConv1d(2, 1, 3, 5, 1.0)
+        with torch.no_grad():
+            conv.delay_frac.copy_(torch.tensor([[0., .23, .95], [.14, .57, 1.]]))
+            conv.weight.copy_(torch.tensor([[.2, -.3, .7], [.8, -.2, .4]]))
+        delays = conv.delays().detach().double()[..., None]
+        days = torch.arange(6, dtype=torch.float64)
+        gaussian = torch.exp(-((days - delays) ** 2) / 2)
+        reference = (conv.weight.detach().double()[..., None] * gaussian / gaussian.sum(-1, keepdim=True)).sum(1)
+        torch.testing.assert_close(conv.kernel(), reference.float(), atol=1e-7, rtol=1e-6)
+
+    def test_narrow_delay_kernel_between_days_has_finite_gradient(self):
+        conv = DelayConv1d(1, 1, 1, 2, .01)
+        with torch.no_grad():
+            conv.delay_frac.fill_(.25)  # Centro a metà tra due giorni, entrambi exp(-1250).
+            conv.weight.fill_(1.)
+        kernel = conv.kernel()
+        torch.testing.assert_close(kernel, torch.tensor([[.5, .5, 0.]]), rtol=0, atol=0)
+        kernel[0, 1].backward()
+        torch.testing.assert_close(conv.delay_frac.grad, torch.tensor([[5000.]]))
+        self.assertTrue(torch.isfinite(conv.weight.grad).all())
+
+    def test_delay_kernel_rejects_nonrepresentable_sigma(self):
+        for sigma in (float("nan"), float("inf")):
+            with self.subTest(sigma=sigma), self.assertRaises(ValueError):
+                DelayConv1d(1, 1, 1, 2, sigma)
+        with self.assertRaisesRegex(ValueError, "troppo piccola"):
+            DelayConv1d(1, 1, 1, 2, 1e-22).kernel()
+
     def test_variants_roundtrip(self):
         for family,ab in (('cnn_grud','no_decay'),('tft','no_attention'),('gru_compact','none'),('gru_compact','no_calendar'),('gru_compact','no_future_weather')):
             a=model(family,ab).to(self.device).eval();b=model(family,ab).to(self.device).eval();b.load_state_dict(a.state_dict(),strict=True)
@@ -141,7 +171,8 @@ class TestVariantsP55(unittest.TestCase):
         from src.Prep.splitting import SplitPolicy
         scaler=ArcsinhScaler(); policy=SplitPolicy().to_dict()
         class Loader:
-            def __init__(self, split):self.dataset=SimpleNamespace(split=split,scaler=scaler)
+            def __init__(self, split):
+                self.dataset=SimpleNamespace(split=split,scaler=scaler,partitions=['selection'])
             def __len__(self):return 2
         tr=Loader('train'); va={s:Loader(s) for s in ('train_val',)}
         def info(ds,*a,**kw):return {'split':ds.split,'split_policy':policy,'scaler_source':'fit_only','n_windows':4}
@@ -160,7 +191,9 @@ class TestVariantsP55(unittest.TestCase):
                 stack.enter_context(patch.object(training,name,side_effect=fn))
             stack.enter_context(patch('Modelli.experiment_manifest.check_training_roles',return_value={'sha256':'fixture'}))
             stack.enter_context(patch('torch.optim.lr_scheduler.ReduceLROnPlateau',side_effect=AssertionError('Scheduler attivato')))
-            result=training.fit_model(load_model_module('gru_compact'),args,tr,va,scaler,torch.device('cpu'),Path(td))
+            reserved = {'train_val': info(va['train_val'].dataset)}
+            result=training.fit_model(load_model_module('gru_compact'),args,tr,va,scaler,
+                                      torch.device('cpu'),Path(td),calibration_reserved=reserved)
             h=json.loads((Path(td)/'history.json').read_text())
         self.assertEqual(result,'loaded');self.assertEqual(saved,[1]);self.assertEqual(len(h),3)
         self.assertTrue(all(r['fixed_budget'] and r['lr']==r['lr_used']==.001 and r['train']['optimizer_steps']==2 for r in h))

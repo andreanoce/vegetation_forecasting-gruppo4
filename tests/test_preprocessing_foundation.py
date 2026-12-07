@@ -18,74 +18,7 @@ from src.Prep.raw_data import RawArea, find_npz_files
 from src.Prep.scaler import ArcsinhScaler
 from src.Prep.splitting import SplitPolicy, classify_train_window
 from scripts.orchestrator import verify_batch
-
-
-def example(n_history=5, n_future=4, value=2.0):
-    """Tre osservazioni storiche, tre giorni target e un buco meteo."""
-    h = np.full((n_history, 21), value, dtype=np.float32)
-    f = np.full((n_future, 21), value + 1, dtype=np.float32)
-    h[:, 18:] = np.nan
-    h[[0, 2, n_history - 1], 18:] = np.array([.2, .4, .1], dtype=np.float32)
-    f[:, 18:] = np.nan
-    h[1, 0] = np.nan
-    h[1, 3] = np.nan
-    f[0, 0] = np.nan
-    t = np.tile(np.array([.3, .5, .2], dtype=np.float32), (3, 1))
-    pos = np.array([0, 1, n_future - 1], dtype=np.int64)
-    return h, f, t, pos
-
-
-def object_array(items):
-    out = np.empty(len(items), dtype=object)
-    for i, x in enumerate(items):
-        out[i] = x
-    return out
-
-
-def write_area(root: Path, area: str, dates, *, include_target=True, include_meta=True):
-    root.mkdir(parents=True, exist_ok=True)
-    hs, fs, ts, pos, hds, fds, tds, records = [], [], [], [], [], [], [], []
-    for i, start in enumerate(dates):
-        h, f, t, po = example(value=float(i + 2))
-        hd = np.datetime64(start) + np.arange(len(h)).astype('timedelta64[D]')
-        fd = hd[-1] + np.arange(1, len(f) + 1).astype('timedelta64[D]')
-        td = fd[po]
-        hs.append(h); fs.append(f); ts.append(t); pos.append(po)
-        hds.append(hd.astype(str)); fds.append(fd.astype(str)); tds.append(td.astype(str))
-        records.append(dict(area=area, csv=f'{area}_{i}.csv', climate='Csa',
-                            history_start=str(hd[0]), history_end=str(hd[-1]),
-                            future_start=str(td[0]), future_end=str(td[-1])))
-    payload = dict(history=object_array(hs), future=object_array(fs),
-                   history_mask=object_array([~np.isfinite(x) for x in hs]),
-                   future_mask=object_array([~np.isfinite(x) for x in fs]),
-                   history_timestamps=object_array(hds), future_timestamps=object_array(fds),
-                   target_timestamps=np.stack(tds), climate=np.array(['Csa'] * len(hs)),
-                   future_target_positions=np.stack(pos))
-    if include_target:
-        payload.update(target=np.stack(ts), target_mask=~np.isfinite(np.stack(ts)))
-    np.savez(root / f'{area}.npz', **payload)
-    if include_meta:
-        (root / f'{area}.json').write_text(json.dumps(dict(area=area, feature_names=config.FEATURE_NAMES,
-            target_names=config.TARGET_NAMES, metadata_records=records)), encoding='utf-8')
-    return payload
-
-
-def synthetic_policy(train_dir, areas, *, cutoff, val_start, counts=None, pattern=None):
-    """Policy temporale per i dati sintetici gia' scritti in train_dir: primo seed per cui la
-    divisione selection/calibration produce i conteggi (fit, selection, calibration) voluti
-    oppure, se indicata, la sequenza esatta di partizioni `pattern` (aree in ordine alfabetico)."""
-    records = [(f"{a}.npz" if not a.endswith(".npz") else a, i, r)
-               for a in sorted(areas)
-               for i, r in enumerate(json.loads((Path(train_dir) / f"{Path(a).stem}.json").read_text())["metadata_records"])]
-    for seed in range(10000):
-        policy = SplitPolicy(frozenset(areas), cutoff, val_start, seed=seed)
-        parts = [policy.classify(a, i, r["history_start"], r["future_end"]) for a, i, r in records]
-        if pattern is not None:
-            if parts[:len(pattern)] == list(pattern):
-                return policy
-        elif tuple(parts.count(p) for p in ("fit", "selection", "calibration")) == tuple(counts):
-            return policy
-    raise AssertionError("Nessun seed con i conteggi richiesti.")
+from fixtures_preprocessing import example, object_array, synthetic_policy, write_area
 
 
 class TestCore(unittest.TestCase):
@@ -292,7 +225,10 @@ class TestDataIntegration(unittest.TestCase):
     def test_hidden_unlabeled(self):
         hidden = Path(self.temp.name)/'hidden'
         write_area(hidden, 'H', ['2024-05-01'], include_target=False, include_meta=False)
-        ds = GreenEarthNetDataset(data_dir=hidden, scaler=ArcsinhScaler(stats_dict=config.OFFICIAL_TRAIN_SCALER_STATS))
+        scaler = ArcsinhScaler(stats_dict=config.OFFICIAL_TRAIN_SCALER_STATS)
+        with self.assertRaisesRegex(ValueError, 'NPZ fidata'):
+            GreenEarthNetDataset(data_dir=hidden, scaler=scaler)
+        ds = GreenEarthNetDataset(data_dir=hidden, scaler=scaler, trusted_custom_npz=True)
         self.assertFalse(ds.is_training)
         batch = collate_greenearthnet([ds[0]])
         verify_batch(batch)
@@ -311,18 +247,65 @@ class TestDataIntegration(unittest.TestCase):
         p.write_text(json.dumps(meta))
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter('always')
-            ds = GreenEarthNetDataset('val_id', scaler=ArcsinhScaler(stats_dict=config.OFFICIAL_TRAIN_SCALER_STATS))
+            ds = GreenEarthNetDataset('val_id', scaler=ArcsinhScaler(stats_dict=config.OFFICIAL_TRAIN_SCALER_STATS),
+                                      allow_official_evaluation=True)
         self.assertEqual(len(ds), 2)
         self.assertEqual(ds.semantic_collisions, 1)
         self.assertEqual(len(set(ds.sample_ids)), 2)
         self.assertTrue(caught)
+
+    def test_official_splits_and_aliases_blocked_before_npz(self):
+        scaler = ArcsinhScaler(stats_dict=config.OFFICIAL_TRAIN_SCALER_STATS)
+        custom = Path(self.temp.name) / "external"
+        custom.mkdir()
+        (custom / 'alias.npz').symlink_to(self.val / 'VAL.npz')
+        with patch("src.Prep.dataset.RawArea") as reader:
+            for split in ("val_id", "id", "ood_s", "ood-t"):
+                with self.subTest(split=split), self.assertRaisesRegex(ValueError, "doppio freeze"):
+                    GreenEarthNetDataset(split, scaler=scaler)
+            for path in (self.val, self.val / "VAL.npz", custom):
+                with self.subTest(path=path), self.assertRaisesRegex(ValueError, "doppio freeze"):
+                    GreenEarthNetDataset("custom", data_dir=path, scaler=scaler)
+            reader.assert_not_called()
+
+    def test_diagnostic_official_is_metadata_only(self):
+        from scripts import dataset_diagnostico
+        with (patch("numpy.load", side_effect=AssertionError("Lettura di array")),
+              patch("sys.argv", ["dataset_diagnostico", "--split", "val_id"])):
+            dataset_diagnostico.main()
+        with (patch("sys.argv", ["dataset_diagnostico", "--split", "val_id", "--transform"]),
+              self.assertRaises(SystemExit)):
+            dataset_diagnostico.main()
+
+    def test_custom_ignores_all_label_members_without_pickle(self):
+        hidden = Path(self.temp.name) / "labelled"
+        payload = write_area(hidden, "H", ["2024-05-01"], include_target=True)
+        for key, value in payload.items():
+            if key in ("target", "target_mask", "target_timestamps"):
+                payload[key] = object_array(value)
+            elif value.dtype == object:
+                payload[key] = np.stack(value)
+        np.savez(hidden / "H.npz", **payload)
+        scaler = ArcsinhScaler(stats_dict=config.OFFICIAL_TRAIN_SCALER_STATS)
+        ds = GreenEarthNetDataset(data_dir=hidden, scaler=scaler)
+        self.assertFalse(ds[0]["has_target"])
+        self.assertFalse(ds[0]["target_valid"].any())
+
+    def test_rejects_sidecar_link_outside_source_before_npz(self):
+        metadata = self.train / "FIT.json"
+        outside = Path(self.temp.name) / "outside.json"
+        metadata.rename(outside)
+        metadata.symlink_to(outside)
+        with patch("numpy.load") as load, self.assertRaisesRegex(ValueError, "fuori dalla sorgente"):
+            RawArea(self.train / "FIT.npz", self.train, trusted_pickle=True)
+        load.assert_not_called()
 
     def test_metadata_mismatch_detected(self):
         p = self.train/'FIT.json'; meta = json.loads(p.read_text())
         meta['feature_names'] = list(reversed(meta['feature_names']))
         p.write_text(json.dumps(meta))
         with self.assertRaises(ValueError):
-            RawArea(self.train/'FIT.npz', self.train)
+            RawArea(self.train/'FIT.npz', self.train, trusted_pickle=True)
 
 
 if __name__ == '__main__':

@@ -1,8 +1,8 @@
-from src.Eval.baselines import (
+from src.evaluation.baselines import (
     DeterministicPersistenceBaseline,
     ProbabilisticPersistenceBaseline,
 )
-from src.Eval.evaluator import (
+from src.evaluation.evaluator import (
     build_comparison_table,
     evaluate_model,
     flatten_metrics_report,
@@ -10,12 +10,12 @@ from src.Eval.evaluator import (
     print_metrics_summary,
     save_evaluation_results,
 )
-from src.Eval.losses import MaskedPinballLoss
-from src.Eval.report_metrics import (
+from src.modeling.losses import MaskedPinballLoss
+from src.evaluation.report_metrics import (
     compute_all_metrics,
     compute_metrics_slice,
 )
-from src.Eval.plots import (
+from src.evaluation.plots import (
     generate_all_report_plots,
     plot_calibration_summary,
     plot_climate_breakdown,

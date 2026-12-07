@@ -2,7 +2,7 @@
 
 **Forecasting Vegetation Health from Satellite Time Series · Gruppo 4**
 
-Il protocollo confronta baseline statistiche e tre architetture neurali sugli stessi dati, con un budget predefinito. Selezione, calibrazione e valutazione ufficiale sono operazioni separate. Il codice e i controlli sono stati validati, ma la campagna scientifica completa non è ancora stata eseguita: nessun modello vincitore o risultato ufficiale è disponibile.
+Il piano corrente confronta baseline statistiche e quattro architetture neurali (C/T/G/M) sugli stessi dati, con un budget predefinito. TCN-Delay è implementata ma non inclusa in M0-M4. L'ammissione definitiva delle famiglie e l'eventuale M5 richiedono una decisione collegiale. Selezione, calibrazione e valutazione ufficiale sono operazioni separate. Il codice e i controlli sono stati validati, ma la campagna scientifica completa non è ancora stata eseguita: nessun modello vincitore o risultato ufficiale è disponibile.
 
 ## 1. Regole comuni
 
@@ -12,29 +12,29 @@ Configurazione comune: AdamW, learning rate 0.001, weight decay 0.0001, dropout 
 
 ## 2. Campagna di training
 
-I nomi M0–M5 corrispondono agli stage effettivamente riconosciuti dal runner, non alle milestone di sviluppo.
+Il runner di campagna riconosce M0-M4; M5 ha una procedura dedicata. Queste sigle non sono le milestone di sviluppo.
 
 | Stage | Scopo | Training neurali | Epoche max per training |
 |---|---|---:|---:|
-| `M0` | Pilot di funzionamento e costo, su 2.048 finestre fit | 3 | 1 |
-| `M1` | Confronto delle tre famiglie di riferimento | 3 | 8 |
+| `M0` | Pilot di funzionamento e costo, su 2.048 finestre fit | 4 | 1 |
+| `M1` | Confronto delle quattro famiglie di riferimento | 4 | 8 |
 | `M2` | Quattro ablation | 4 | 8 |
 | `M3` | Tuning di due famiglie, tre ricette per famiglia | 6 | 20 |
 | `M4` | Repliche delle due finaliste con seed 43 e 44 | 4 | 20 |
 | `M5` | Fine-tuning climatico opzionale e separato | fino a 18 | 3 |
 
-Il pilot usa 512 finestre per ciascuna selection, non produce un ranking. M1 comprende anche Ridge full-fit e OOF; le baseline di persistenza vengono esportate nelle ricette M3. M1 e M2 usano otto epoche fisse, senza scheduler né early stopping, pur conservando il checkpoint con migliore loss interna. M3 e M4 usano al massimo 20 epoche, ReduceLROnPlateau (factor 0.5, patience 2) ed early stopping (patience 5). Budget massimo M1–M4: 17 training, 256 epoche aggregate e 40.448 aggiornamenti con batch 256 (80.896 con batch 128). Pilot, baseline e retry tecnici non rientrano nel cap neurale.
+Il pilot usa 512 finestre della sola selection `train_val`, non produce un ranking. I quattro riferimenti sono C=CNN-GRU-D, T=TFT, G=GRU Compact, M=TSMixer. Il runner M0-M4 non esegue M5; M5 ha un ingresso dedicato. M1 comprende anche Ridge full-fit e OOF; le baseline di persistenza vengono esportate nelle ricette M3. M1 e M2 usano otto epoche fisse, senza scheduler né early stopping, pur conservando il checkpoint con migliore loss interna. M3 e M4 usano al massimo 20 epoche, ReduceLROnPlateau (factor 0.5, patience 2) ed early stopping (patience 5). Budget massimo M1–M4: 18 training, 264 epoche aggregate e 41.712 aggiornamenti con batch 256 (83.424 con batch 128), pari a 264 x ceil(40.408 / batch). Pilot, baseline e retry tecnici non rientrano nel cap neurale.
 
 ### Criterio di scelta
 
-Per selezionare il checkpoint all'interno di un training si usa la pinball loss normalizzata sulla selection. Per confrontare modelli si usa la WIS in scala originale sulla selection, prima della calibrazione:
+Per selezionare il checkpoint all'interno di un training si usa la pinball loss normalizzata sulla selection. Oggi `INTERNAL=(train_val,)`: i riferimenti storici alle due validation spaziale e temporale non si applicano; riduzione equa e pooled fra split coincidono con una sola selection. Per confrontare modelli si usa la WIS in scala originale sulla selection, prima della calibrazione:
 
 $$S=\mathrm{WIS}_{selection}.$$
 
 Il minor valore è preferibile. La distinzione fra loss di checkpoint e score di confronto è intenzionale.
 
-- **Ablation:** confrontare le quattro ricette con i rispettivi riferimenti; calendario e meteo futuro sono rimossi sullo stesso migliore riferimento M1. Promuovere un'ablation soltanto se migliora S almeno dell'1%. Una sola ricetta per famiglia; scegliere le due famiglie migliori, senza combinare ablation.
-- **Tuning:** per ogni famiglia promossa, confrontare la configurazione selezionata con lr 0.001, la stessa con lr 0.0005 e la versione a capacità ridotta con lr 0.001 (CNN hidden 96, channels 48; TFT hidden 48; GRU Compact hidden 32). Conservare l'ablation promossa. Scegliere la configurazione con minore S, seed 42.
+- **Ablation:** confrontare le quattro ricette con i rispettivi riferimenti; calendario e meteo futuro sono rimossi sullo stesso migliore riferimento M1. Promuovere un'ablation soltanto se migliora S almeno dell'1% e rispetta il guardrail del 2% sullo score per split. Nel protocollo corrente la sola selection rende quel guardrail ridondante rispetto al guadagno richiesto. Una sola ricetta per famiglia; scegliere le due famiglie migliori, senza combinare ablation.
+- **Tuning:** per ogni famiglia promossa, confrontare la configurazione selezionata con lr 0.001, la stessa con lr 0.0005 e la versione a capacità ridotta con lr 0.001 (CNN hidden 96, channels 48; TFT hidden 48; GRU Compact hidden 32; TSMixer hidden 32, 3 blocchi, ff_dim 64). Conservare l'ablation promossa. Scegliere la configurazione con minore S, seed 42.
 - **Robustezza:** ripetere le due configurazioni con seed 43 e 44. Confrontare media, deviazione standard, range e score per split dei tre seed. Entro l'1% dal miglior medio e senza peggioramento per split superiore al 2%, preferire meno parametri addestrabili, poi minor tempo medio di training sullo stesso backend e infine ID lessicografico. Le soglie sono regole operative, non test statistici.
 
 Le statistiche multi-seed non sono il risultato del checkpoint finale: il seed 42 è fissato come riferimento. Se Ridge risulta superiore, va riportato esplicitamente; il gruppo può designarla come endpoint probabilistico di consegna. L'interpretazione considera anche errori per indice, area e orizzonte. Non è prevista una selezione automatica dai risultati del test.
@@ -90,8 +90,8 @@ obbligatori, inclusa la finitezza dei target dichiarati validi.
 - `coverage` e `interval_width`: convenzioni dei docenti;
   `picp`, `mpiw` e le altre diagnostiche interne mantengono
   le rispettive definizioni implementate.
-- `n_items` e `n_valid`: conteggi del supporto effettivamente
-  valutato; `n_mase_valid`: supporto della persistenza.
+- `n_items` e `n_valid`: conteggi dei target effettivamente valutati; `n_mase_valid`: supporto della persistenza.
+- `greenearthnet.window_counts.v1`: `n_windows_population` conta le finestre della popolazione/slice; `n_windows_evaluated` conta quelle con almeno un target ammesso dal supporto. Per macro e aggregati le finestre sono contate come unione, non sommando più indici. `n_windows` mantiene il significato storico (popolazione nel report denso, finestre valutate nelle tabelle avanzate). Le proiezioni congelate del protocollo mantengono il proprio schema.
 
 Le aggregazioni macro e i breakdown sono diagnostiche interne
 e non sostituiscono le metriche pooled per VI e split.
@@ -116,7 +116,7 @@ né si anticipa l'approvazione collegiale.
 
 ### Aggregazione e generalizzazione
 
-Le metriche pooled pesano ogni elemento valido allo stesso modo. Macro-index e macro-area sono medie aritmetiche delle metriche definite dei singoli indici e delle singole aree, rispettivamente (anche RMSE è mediata per gruppo, non ricalcolata da un MSE macro). Si esportano supporti e numero di gruppi definiti. Sono disponibili breakdown per indice, step, clima, area e lead effettivo in giorni. Il lead è la differenza tra la data target e l'ultimo giorno della history; fasce inclusive 1–5, 6–10, 11–15, 16–20, 21–25, 26–30 e 31+ giorni.
+Le metriche pooled pesano ogni elemento valido allo stesso modo. Macro-index e macro-area sono medie aritmetiche delle metriche definite dei singoli indici e delle singole aree, rispettivamente (anche RMSE è mediata per gruppo, non ricalcolata da un MSE macro). Si esportano supporti e numero di gruppi definiti. Sono disponibili breakdown per indice, step, clima, area e lead effettivo in giorni. Il lead usato nelle tabelle avanzate e nelle feature Ridge è `target_date - history_end = future_target_positions + 1` giorni; fasce inclusive 1–5, 6–10, 11–15, 16–20, 21–25, 26–30 e 31+ giorni. Non coincide necessariamente con il tempo dall'ultima acquisizione clear-sky: quest'ultimo aggiunge i giorni trascorsi tra l'acquisizione e la fine della history (vedere [Data Contract](data.md)). Il lead del report non viene ridefinito in R.5.
 
 Il bootstrap appaiato campiona con rimpiazzo le aree osservate nello stesso split, 2.000 repliche, seed 2026. Si ricalcolano gli score pooled dalle somme e dai conteggi delle aree campionate, usando la stessa estrazione per entrambi i modelli. Il miglioramento è score del riferimento meno score del modello (relativo in percentuale sul riferimento). Gli intervalli percentile 2.5/97.5% descrivono l'incertezza condizionata alle predizioni e alla popolazione osservata; non misurano la variabilità del training. Con una sola area non si produce un intervallo, sotto dieci aree si segnala fragilità. Non sono test di significatività o garanzie di generalizzazione.
 
@@ -124,7 +124,11 @@ Il bootstrap appaiato campiona con rimpiazzo le aree osservate nello stesso spli
 
 Dopo la campagna interna verificata e l'approvazione del gruppo, un **freeze della selezione** fissa due finaliste neurali (checkpoint seed 42), baseline, scaler, configurazioni, hash delle evidenze e modello designato per la consegna. Nessuna scelta di modello usa la calibration o gli split ufficiali.
 
-La **calibrazione** usa soltanto le 3.801 finestre riservate. Per le reti, in scala originale, si stima un fattore empirico per indice con la statistica d'ordine `ceil(0.8*n)`, correggendo entrambe le semilarghezze rispetto alla mediana. Mediana e pesi neurali rimangono invariati. Per Ridge History si costruisce una nuova banca dei quantili residuali per step/indice sulle reservation, senza ristimare i coefficienti; la mediana può cambiare. La banca OOF originale resta conservata. Nessuna garanzia conformale sulle aree nuove.
+La **calibrazione** userà soltanto le 5.520 finestre riservate dal manifest E.1, dopo il freeze della selezione. Per le reti, in scala originale, si stima un fattore empirico per indice con la statistica d'ordine `ceil(0.8*n)`, correggendo entrambe le semilarghezze rispetto alla mediana. Mediana e pesi neurali rimangono invariati. Per Ridge History si costruisce una nuova banca dei quantili residuali per step/indice sulle reservation, senza ristimare i coefficienti; la mediana può cambiare. La banca OOF originale resta conservata. Nessuna garanzia conformale sulle aree nuove.
+
+**Supporti distinti (R1-025).** In E.3 si è scelto di preservare il fit dei calibratori: `target_valid` e target raw finito (per Ridge anche anchor finita); per le reti le semilarghezze devono essere strettamente positive sui target usati. La soglia `abs(target_raw) <= 1` NON filtra la stima dei fattori o della banca residuale riservata. Le metriche correnti, invece, usano il supporto raw E.3.2 con la soglia inclusiva; WIS usa questa popolazione candidata in attesa di ratifica. Un target dichiarato valido ma fuori intervallo può quindi contribuire al calibratore ma non alle metriche. Questa differenza intenzionale non viene sanata modificando i dati o il metodo. Il nominale 80% è un obiettivo empirico sulla reservation, non una garanzia sulla popolazione valutata, né una prova di indipendenza selection/calibration. La decisione di cambiare il supporto, se necessaria, richiede approvazione scientifica versionata.
+
+Sorgenti: [calibratore neurale](../src/modeling/calibration.py), [banca residuale e gate](../src/protocol/final_protocol.py), [workflow](../src/protocol/final_workflow.py), [schema metriche](../src/evaluation/report_schema.py).
 
 Il **freeze finale** registra checkpoint derivati, fattori, banche residuali, artefatti, schema e hash. Soltanto dopo il secondo freeze è consentita la valutazione sui tre split ufficiali. Gli endpoint sono fissati prima della calibrazione:
 
@@ -136,43 +140,86 @@ Il **freeze finale** registra checkpoint derivati, fattori, banche residuali, ar
 | Due finaliste neurali, raw e calibrate | 4 |
 | **Totale** | **10** |
 
-Sono 30 combinazioni endpoint/split. Nessun tuning o cambio di endpoint dopo aver letto ID/OOD. L'eventuale inferenza Hidden usa solo l'endpoint designato; esporta `sample_ids` e `y_pred` raw `(B,3,3,3)` senza metriche. Il formato di consegna effettivo e i conteggi dello snapshot restano da confermare con i docenti. MASE e CRPS seguono le convenzioni implementate in E.3 sulla base dello script docente. La popolazione WIS candidata richiede ratifica collegiale prima della campagna; rimangono obbligatorie le approvazioni esplicite del doppio freeze. Eventuali modifiche al protocollo richiedono un aggiornamento versionato prima dell'accesso ai test.
+Sono 30 combinazioni endpoint/split. Nessun tuning o cambio di endpoint dopo aver letto ID/OOD. L'eventuale inferenza Hidden usa solo l'endpoint designato; esporta `sample_ids` e `y_pred` raw `(B,3,3,3)` senza metriche. Il formato di consegna effettivo e i conteggi dello snapshot restano da confermare con i docenti. MASE e CRPS seguono le convenzioni implementate in E.3 sulla base dello script docente. La popolazione WIS candidata richiede ratifica collegiale prima di M1. Rimangono obbligatorie le approvazioni esplicite del doppio freeze. Eventuali modifiche al protocollo richiedono un aggiornamento versionato prima dell'accesso ai test.
 
 Le verifiche di integrità e le approvazioni nominali sono controlli di processo, non firme crittografiche né una sandbox. Gli hash rilevano modifiche accidentali, non impediscono la riscrittura deliberata di file, codice e digest.
 
 ## 5. Esecuzione
 
-Seguire l'installazione e il test diagnostico del [README](../README.md). Utilizzare il dataset corretto, lo scaler fit-only e un worktree pulito. Gli output devono essere in directory nuove, fuori dal dataset. Il test `--smoke` usa 128 finestre fit, 32 per selection, una sola epoca e batch 8; non è il pilot scientifico e non può autorizzare il freeze.
+L'esperimento libero e l'orchestratore producono risultati esplorativi su fit e selection. I checkpoint scientifici provengono dalle ricette registrate nella campagna. Il diagnostico degli split ufficiali censisce i file e legge i JSON. L'accesso supervisionato agli split ufficiali passa dal Final Protocol dopo il doppio freeze.
+
+I comandi seguenti sono istruzioni per fasi future, non autorizzazioni ad avviarle ora. Seguire l'installazione e il quick start sintetico del [README](../README.md). La campagna non-debug e il freeze richiedono un worktree committato e pulito; conservare ambiente, identità e scaler. Non usare il candidato dirty R.4/R.5 per una campagna non-debug. Gli output devono essere in directory nuove, fuori dal dataset. `--smoke` usa dati reali su 128 finestre fit, 32 selection, una sola epoca e batch 8; non è la suite sintetica, né il pilot scientifico, e non può autorizzare il freeze.
+
+### Check autorizzato dei dati e smoke diagnostico
+
+Prima del training reale occorrono lo snapshot autorizzato e la verifica numerica prevista (inventario dei file e digest da fonte fidata, supporto fit atteso). Anche tale verifica richiede autorizzazione alla lettura numerica. Il manifest si può verificare dai soli metadati del train autorizzato. Non sovrascrivere quello vincolante:
+
+```bash
+python -m src.cli.build_experiment_manifest --data "$GREENEARTHNET_DATA_DIR" \
+    --verify configs/split_manifest.json
+```
+
+Solo dopo autorizzazione alla lettura numerica, preparare lo scaler fit-only e controllare il primo batch di fit e selection, senza forward neurale né metriche sulla calibration:
+
+```bash
+python -m src.cli.pipeline --mode check \
+    --save-scaler runs/scaler_fit_only.json --batch-size 8
+```
+
+Se lo scaler esiste già usare `--scaler-path` al posto di `--save-scaler`. L'eventuale smoke reale (quattro reti + Ridge) è separato:
+
+```bash
+SMOKE="runs/smoke_$(date +%Y%m%d_%H%M%S)"
+python -m src.cli.campaign init --run-dir "$SMOKE" \
+    --scaler-path runs/scaler_fit_only.json --device mps --batch 8 --smoke
+python -m src.cli.campaign run --run-dir "$SMOKE" --stage M0
+python -m src.cli.campaign verify --run-dir "$SMOKE"
+```
+
+Non utilizzare questi risultati per una scelta scientifica o il freeze. `--device mps` richiede MPS disponibile; CPU è un'alternativa per il collaudo, CUDA non ancora attestata. Il dataset reale non fa parte delle prove sintetiche di R.4.
 
 ### Campagna completa
 
-Solo dopo accordo del gruppo sul piano, da root con l'ambiente attivo. L'esempio usa MPS; scegliere CPU o CUDA se necessario, mantenendo lo stesso backend per tutte le ricette.
+Solo dopo accordo del gruppo sul piano, autorizzazione all'accesso numerico e rilascio del candidato scientifico pulito, da root con l'ambiente attivo. L'esempio usa MPS; scegliere CPU o CUDA se necessario, mantenendo lo stesso backend per tutte le ricette.
 
 ```bash
 CAM="runs/campaign_$(date +%Y%m%d_%H%M%S)"
-python run_campaign.py plan
-python run_campaign.py init --run-dir "$CAM" \
+python -m src.cli.campaign plan
+python -m src.cli.campaign init --run-dir "$CAM" \
     --scaler-path runs/scaler_fit_only.json --device mps --batch 256
-python run_campaign.py run --run-dir "$CAM" --stage M0
-python run_campaign.py verify --run-dir "$CAM"
+python -m src.cli.campaign run --run-dir "$CAM" --stage M0
+python -m src.cli.campaign verify --run-dir "$CAM"
 ```
 
 Il pilot misura throughput e stabilità, non accuratezza conclusiva. In caso di memoria insufficiente, inizializzare una nuova campagna con batch 128 e ripetere il pilot prima di M1; conservare i log. Non stimare il costo full-scale dai micro-smoke. Il picco di memoria non è rilevato in modo portabile (N/A).
 
-Eseguire gli stage seguenti **uno alla volta**, esaminando il risultato del precedente prima di procedere:
+Prima di M1 serve la ratifica collegiale del supporto WIS. La bozza è legata all'identità della campagna e contiene le convenzioni da esaminare.
 
 ```bash
-python run_campaign.py run --run-dir "$CAM" --stage M1 --execute-scientific
-python run_campaign.py run --run-dir "$CAM" --stage M2 --execute-scientific
-python run_campaign.py run --run-dir "$CAM" --stage M3 --execute-scientific
-python run_campaign.py run --run-dir "$CAM" --stage M4 --execute-scientific
-python run_campaign.py verify --run-dir "$CAM"
+WIS="${CAM}_wis.json"
+python -m src.cli.campaign wis-template --run-dir "$CAM" --out "$WIS"
 ```
 
-Per la specializzazione opzionale ammissibile:
+Dopo la decisione collegiale, registrare i tre nominativi, la data e la motivazione in `approved_by`, `approved_on` e `wis_reason`. Impostare `decision` a `ratify_wis_support` e `wis_support_ratified` a `true` solo se il gruppo ha ratificato le convenzioni indicate. Se decide di modificare il supporto, serve un aggiornamento versionato del protocollo prima della campagna.
 
 ```bash
-python -m scripts.run_m5 --campaign "$CAM" \
+python -m src.cli.campaign register-wis --run-dir "$CAM" --ratification "$WIS"
+```
+
+Eseguire gli stage seguenti uno alla volta dopo aver esaminato il risultato del precedente.
+
+```bash
+python -m src.cli.campaign run --run-dir "$CAM" --stage M1 --execute-scientific
+python -m src.cli.campaign run --run-dir "$CAM" --stage M2 --execute-scientific
+python -m src.cli.campaign run --run-dir "$CAM" --stage M3 --execute-scientific
+python -m src.cli.campaign run --run-dir "$CAM" --stage M4 --execute-scientific
+python -m src.cli.campaign verify --run-dir "$CAM"
+```
+
+Se il gruppo approva la specializzazione opzionale, eseguirla dopo M4 e prima di avviare il freeze. Il freeze verifica l'evidenza del completamento di M5 quando M5 è stato registrato per la campagna.
+
+```bash
+python -m src.cli.run_m5 --campaign "$CAM" \
     --run-dir "${CAM}_m5" --execute-m5
 ```
 
@@ -183,14 +230,14 @@ Ogni tentativo è conservato in `M*/<id>/attempt_NNN/run`, con `attempt.json` ed
 Solo dopo M4 verificato (e M5, se approvato):
 
 ```bash
-python run_campaign.py approval-template --run-dir "$CAM" \
+python -m src.cli.campaign approval-template --run-dir "$CAM" \
     --out "${CAM}_approval.json"
 ```
 
 Il template è `pending_group_review`, non costituisce un'approvazione. I tre componenti devono registrare realmente nominativi, data, motivazione, convenzioni confermate e endpoint designato (una finalista calibrata o Ridge History calibrata), prima di valorizzare `decision=approve_selection_freeze`. Il codice verifica il summary completo, le ricette e gli artefatti.
 
 ```bash
-python -m scripts.final_protocol freeze --approval "${CAM}_approval.json" \
+python -m src.cli.final_protocol freeze --approval "${CAM}_approval.json" \
     --run-dir "${CAM}_selection_freeze"
 ```
 
@@ -199,30 +246,53 @@ Conservare il digest SHA256 emesso dal comando di freeze e sostituire i segnapos
 ```bash
 SELECTION="${CAM}_selection_freeze/selection.json"
 SELECTION_SHA="DIGEST_SHA256_SELECTION"
-python -m scripts.final_protocol check-selection --manifest "$SELECTION" --sha256 "$SELECTION_SHA"
-python -m scripts.final_protocol calibrate --manifest "$SELECTION" --sha256 "$SELECTION_SHA" \
+python -m src.cli.final_protocol check-selection --manifest "$SELECTION" --sha256 "$SELECTION_SHA"
+python -m src.cli.final_protocol calibrate --manifest "$SELECTION" --sha256 "$SELECTION_SHA" \
     --run-dir "${CAM}_final_freeze"
 FINAL="${CAM}_final_freeze/final.json"
 FINAL_SHA="DIGEST_SHA256_FINAL"
-python -m scripts.final_protocol check-final --manifest "$FINAL" --sha256 "$FINAL_SHA"
+python -m src.cli.final_protocol check-final --manifest "$FINAL" --sha256 "$FINAL_SHA"
 ```
 
 Soltanto dopo accordo esplicito per aprire i test ufficiali:
 
 ```bash
-python -m scripts.final_protocol evaluate --manifest "$FINAL" \
+python -m src.cli.final_protocol evaluate --manifest "$FINAL" \
     --sha256 "$FINAL_SHA" --execute-official
 ```
 
 Quando disponibile l'Hidden Test, dopo verifica del formato con i docenti:
 
 ```bash
-python -m scripts.final_protocol predict-hidden --manifest "$FINAL" \
+python -m src.cli.final_protocol predict-hidden --manifest "$FINAL" \
     --sha256 "$FINAL_SHA" --data-dir /percorso/hidden_test \
     --run-dir "${CAM}_hidden" --execute-hidden
 ```
 
-I vecchi ingressi di calibrazione/evaluation non sono autorizzati per il protocollo definitivo. Il nuovo runner impedisce freeze di checkpoint debug e accessi ufficiali prima dei controlli. Un fallimento della calibrazione o della valutazione richiede revisione tecnica documentata; nessun retry dopo una campagna ufficiale completata.
+Gli ingressi legacy di calibrazione diretta/evaluation non aggirano il Final Protocol; il wrapper `scripts.final_protocol` resta invece il suo ingresso storico compatibile. Il nuovo runner impedisce freeze di checkpoint debug e accessi ufficiali prima dei controlli. Un fallimento della calibrazione o della valutazione richiede revisione tecnica documentata; nessun retry dopo una campagna ufficiale completata.
+
+### Verifica degli output e recovery tecnico
+
+Dopo un'evaluation autorizzata, il verificatore ricostruisce le tabelle e gli intervalli dai file esportati nella sessione ufficiale. Usa le due copie congelate e gli artefatti della sessione. L'opzione `--session-sha256` consente di confrontare la sessione con un'impronta registrata indipendentemente.
+
+```bash
+python -m src.cli.verify_official_evaluation --manifest "$FINAL" \
+    --sha256 "$FINAL_SHA" --run-dir "$OFFICIAL_ATTEMPT" \
+    --session-sha256 "$OFFICIAL_SESSION_SHA"
+```
+
+Per una sessione interna già autorizzata, `python -m src.cli.campaign verify --run-dir "$CAM" --replay-neural` confronta il forward dei checkpoint ricaricati con le predizioni di selection esportate. Usa il backend registrato, senza ottimizzazione.
+
+Per ispezionare copie legacy, usare `check-selection --legacy-readonly` o `check-final --legacy-readonly`. Il secondo accetta `--legacy-selection` se la selezione è stata spostata. Le verifiche storiche usano gli hash delle copie e i legami tra gli artefatti congelati v1.
+
+Per inferenza custom e Hidden, gli NPZ numerici usano pickle disabilitato. `--trusted-npz` va usato soltanto quando la provenienza dell'archivio a dtype object è stata verificata. L'inferenza legge solo i membri necessari alla previsione.
+
+Se un processo viene interrotto, verificare sullo stesso host che siano terminati sia il proprietario del lock sia i processi figli. Su POSIX il recovery archivia il lock e registra lo SHA-256 dello stato interrotto. Il tentativo successivo richiede `--retry-reason` e riceve una nuova directory. Per una sessione V usare `--lock .official.lock` e il suo `session.json`. Calibrazioni interrotte e lock storici privi dell'identità del proprietario richiedono revisione tecnica.
+
+```bash
+python -m src.cli.recover_session --root "$CAM" --lock .campaign.lock \
+    --reason "$RETRY_REASON" --workers-stopped --interrupted "$ATTEMPT/attempt.json"
+```
 
 ### Artefatti prodotti
 
@@ -236,11 +306,19 @@ I vecchi ingressi di calibrazione/evaluation non sono autorizzati per il protoco
 | `campaign_summary.json` | Summary non-debug completo, prodotto dopo M4 verificato |
 | `selection.json`, `final.json` | Manifest dei due freeze |
 
-I tempi, il learning rate, gli optimizer step, i parametri e la provenienza sono registrati e verificati. Il replay del verificatore ricostruisce ricette, popolazioni e score dagli artefatti, non riaddestra i modelli. Per output e sintassi aggiuntiva consultare `python run_campaign.py --help` e `python -m scripts.final_protocol --help`.
+I tempi, il learning rate, gli optimizer step, i parametri e la provenienza sono registrati e verificati. Il replay del verificatore ricostruisce ricette, popolazioni e score dagli artefatti, non riaddestra i modelli. Per output e sintassi aggiuntiva consultare `python -m src.cli.campaign --help` e `python -m src.cli.final_protocol --help`.
 
 ## 6. Validazione e riproducibilità
 
-**Stato al 1 dicembre 2026.** Le verifiche sono tecniche e non dimostrano superiorità scientifica. La suite contiene fixture sintetiche e test di integrazione; i test su dati reali sono riportati separatamente.
+**Stato corrente al 7 dicembre 2026: R.4 ratificata.** La suite sintetica CPU finale ha superato 222 test e 65 sottotest (22,38 s), con `pip check` e raccolta pytest verificati. 52/52 ingressi compatibili per import; piano e dry-run storico/canonico verificati (dry-run corretto con regressione dedicata). L'oracolo docente, le configurazioni e i documenti personali sono rimasti integri.
+
+Nell'ambiente macOS arm64, Python 3.13.7, PyTorch 2.15.0, NumPy 2.5.5, tutte le cinque reti hanno superato forward, backward, AdamW e ripetizione a seed 42 su CPU e MPS senza fallback. Ripetizioni CPU esatte; MPS verificate con `rtol=1e-5`, `atol=1e-6`. Scarti massimi assoluti CPU/MPS in inferenza sintetica: C 5,96e-8, T 5,96e-7, G 1,19e-7, M 3,58e-7, TCN 3,58e-7. Il determinismo globale PyTorch era disabilitato. Non si garantiscono ripetibilità full-scale, equivalenza fra backend o CUDA.
+
+R.4 ha verificato sei grafici diagnostici e un comparativo mediante lettura delle immagini, non mediante audit estetico manuale; export JSON/CSV/NPZ e segnalazione RuntimeWarning per errori di rendering climatico e reliability. Le prove backend sono quelle del candidato precedente alle sole correzioni di wrapper e grafici; il codice dei modelli e del runtime è identico. Nessun training scientifico o accesso a dati reali in R.4.
+
+### Evidenze storiche, non attestazioni del candidato corrente
+
+Le verifiche precedenti al consolidamento, registrate al 1 dicembre 2026, riguardano il codice e le popolazioni allora in uso. Non sostituiscono le evidenze R.4 o una nuova verifica del dataset crop60.
 
 | Controllo effettivamente eseguito | Esito |
 |---|---|
@@ -253,15 +331,14 @@ I tempi, il learning rate, gli optimizer step, i parametri e la provenienza sono
 | Runner | Smoke su MPS (tre architetture e Ridge); campagna M0–M4 simulata nei test |
 | Rilascio da copia Git pulita (`bbf8d3d`) | Python 3.13.7, PyTorch 2.15.0, 121 dipendenze compatibili, 123/123 test superati; piano e primo batch delle tre popolazioni interne verificati |
 
-La verifica finale usa dataset e scaler esterni, non certifica un rilascio interamente autonomo senza dati. Il consolidamento completo è verificato su macOS; non è stata ripetuta l'intera campagna su Linux/Windows. Gli audit esplorativi sono documentati in [EDA](eda.md). La precedente verifica esaustiva del preprocessing ha incluso gli split ufficiali come controllo strutturale, non come valutazione dei modelli. Nessun risultato ufficiale ha guidato la progettazione.
+La verifica storica da copia Git pulita usava dataset e scaler esterni; non certificava un rilascio interamente autonomo senza dati. Le verifiche storiche non attestano una campagna completa su Linux/Windows. Gli audit esplorativi sono documentati in [EDA](eda.md). La precedente verifica esaustiva del preprocessing ha incluso gli split ufficiali come controllo strutturale, non come valutazione dei modelli. Nessun risultato ufficiale ha guidato la progettazione.
 
-Per ripetere i controlli correnti (test senza dati reali; check con dataset e scaler):
+### Questioni scientifiche e verifiche ancora pendenti
 
-```bash
-python -m pip check
-python -m unittest discover -s tests -v
-python run_campaign.py plan
-python -m scripts.orchestrator --mode check --scaler-path runs/scaler_fit_only.json --batch-size 8
-```
+- Ratifica collegiale del supporto WIS (non implicita nella validazione tecnica).
+- Dipendenza selection/calibration e coincidenze TRAIN/ID: evidenze strutturali, non attestazione numerica di leakage; vedere [dati](data.md).
+- Attestazione numerica dello snapshot reale, supporto effettivo dei target fit e verifica dei conteggi del benchmark con i docenti.
+- Scelta definitiva delle architetture ammesse e decisione su M5; nessuna promozione da smoke o EDA.
+- Pilot non-smoke, training scientifico, calibrazione operativa, valutazione ufficiale, formato Hidden, attestazione CUDA e budget full-scale.
 
-Rimangono da eseguire il pilot non-smoke, la campagna scientifica, la calibrazione definitiva e la valutazione ufficiale. Le prove sintetiche non sostituiscono il training full-scale. Il fine-tuning opzionale è verificato nelle regole di ammissibilità, non nell'intera campagna reale. Le decisioni storiche e i riferimenti ai commit sono conservati nel [Decision Log](../decision_log.md).
+Il piano `configs/experiment_plan.json` resta invariato, SHA-256 `f0accc2f843bd05d0ec08672ce72072907f8e9af3529b15874fdd2cd0c451395`; il suo campo `status` conserva lo stato di proposta. Non sostituire le questioni aperte nel JSON con approvazioni documentali. Il fine-tuning opzionale è verificato nelle regole di ammissibilità, non nell'intera campagna reale. Le decisioni storiche e i riferimenti ai commit sono conservati nel [Decision Log](../decision_log.md).

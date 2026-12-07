@@ -15,7 +15,8 @@ from unittest.mock import patch
 
 import numpy as np
 import torch
-from Modelli import pipeline as p
+from src.cli import pipeline as pipeline_cli
+from src.protocol import pipeline as p
 
 DIGEST = '335468d026872812d60d5e30150b0d6f5215d0f892afb30cbc9630bca1fc66f5'
 CODE = {'code_sha256': 'fixture-code', 'commit': None, 'dirty': False}
@@ -23,7 +24,7 @@ SCALER = {'source': 'fit_only', 'mean': [0.]}
 
 
 def args_for(root):
-    return p.parse_args(['--mode', 'pipeline', '--run-dir', str(root), '--batch', '8', '--val-batch', '8', '--device', 'cpu'])
+    return pipeline_cli.parse_args(['--mode', 'pipeline', '--run-dir', str(root), '--batch', '8', '--val-batch', '8', '--device', 'cpu'])
 
 
 def synthetic_metrics(pred, y):
@@ -85,16 +86,15 @@ def fixture(folder, model, args):
 
 
 def fake_modules():
-    manifest = types.ModuleType('Modelli.experiment_manifest'); manifest.MANIFEST_SHA256=DIGEST; manifest.SUBSET_SEED=2026
-    training = types.ModuleType('Modelli.training'); training.code_identity=lambda:CODE.copy()
-    evaluator = types.ModuleType('src.Eval')
+    manifest = types.ModuleType('src.protocol.experiment_manifest'); manifest.MANIFEST_SHA256=DIGEST; manifest.SUBSET_SEED=2026
+    evaluator = types.ModuleType('src.evaluation.evaluator')
     def compare(reports, section='overall', save_csv_path=None):
         with Path(save_csv_path).open('w', newline='') as f:
             w=csv.DictWriter(f, fieldnames=['model','split','mae','rmse','picp','mpiw']);w.writeheader()
             for r in reports:
                 w.writerow({'model':r['metadata']['model_name'],'split':r['metadata']['split'], **{k:r[section][k] for k in ('mae','rmse','picp','mpiw')}})
     evaluator.build_comparison_table = compare
-    return {'Modelli.experiment_manifest':manifest, 'Modelli.training':training,'src.Eval':evaluator}
+    return {'src.protocol.experiment_manifest':manifest,'src.evaluation.evaluator':evaluator}
 
 
 def fake_sha(original):
@@ -123,7 +123,7 @@ class TestPipelineP52(unittest.TestCase):
                       ['--mode','predict','--split','custom','--ckpt','x','--run-dir','r'],
                       ['--mode','check','--split','ood_s'] ]:
             with self.subTest(argv=argv),redirect_stderr(io.StringIO()),self.assertRaises(SystemExit):
-                p.parse_args(argv)
+                pipeline_cli.parse_args(argv)
 
     def test_output_path(self):
         with tempfile.TemporaryDirectory() as d:
@@ -135,7 +135,7 @@ class TestPipelineP52(unittest.TestCase):
             with self.assertRaises(ValueError):p.output_path(root/'run',data)
 
     def test_reload_dispatch(self):
-        a=p.parse_args(['--mode','eval','--split','train_val','--ckpt','a.pt','--run-dir','r'])
+        a=pipeline_cli.parse_args(['--mode','eval','--split','train_val','--ckpt','a.pt','--run-dir','r'])
         cmd=p.inference_command(a,Path('r'))
         self.assertNotIn('--scaler-path',cmd);self.assertNotIn('--limit',cmd)
         self.assertEqual(cmd[cmd.index('--split')+1],'train_val')
@@ -143,7 +143,7 @@ class TestPipelineP52(unittest.TestCase):
     def test_dry_run_no_output(self):
         with tempfile.TemporaryDirectory() as d:
             path=Path(d)/'run'
-            with patch('sys.stdout',new=io.StringIO()):p.main(['--mode','pipeline','--run-dir',str(path),'--dry-run'])
+            with patch('sys.stdout',new=io.StringIO()):pipeline_cli.main(['--mode','pipeline','--run-dir',str(path),'--dry-run'])
             self.assertFalse(path.exists())
 
     def test_check_prediction_rejects_tamper(self):
@@ -162,7 +162,9 @@ class TestPipelineP52(unittest.TestCase):
     def test_paired_runs_and_dedup(self):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d);a=args_for(root)
-            with patch.dict(sys.modules,fake_modules()),patch.object(p,'sha256',side_effect=fake_sha(p.sha256)):
+            with (patch.dict(sys.modules, fake_modules()),
+                  patch.object(p, 'code_identity', return_value=CODE),
+                  patch.object(p, 'sha256', side_effect=fake_sha(p.sha256))):
                 results={}
                 for name in p.MODELS:
                     fixture(root/name,name,a);results[name]=p.verify_run(root/name,name,a,SCALER)
@@ -179,7 +181,8 @@ class TestPipelineP52(unittest.TestCase):
                 def to_dict(self):return SCALER
             def child(cmd, cwd):
                 fixture(Path(cmd[cmd.index('--run-dir')+1]), cmd[cmd.index('--model')+1], a)
-            with patch.dict(sys.modules,fake_modules()),patch.object(p,'prepare_scaler',return_value=(Scaler(),{})), \
+            with patch.dict(sys.modules,fake_modules()),patch.object(p,'code_identity',return_value=CODE), \
+                    patch.object(p,'prepare_scaler',return_value=(Scaler(),{})), \
                     patch.object(p,'run_child',side_effect=child),patch.object(p,'sha256',side_effect=fake_sha(p.sha256)):
                 p.execute_pipeline(a,root,Path(d))
             state=p.read_json(root/'session.json')
@@ -197,6 +200,7 @@ class TestPipelineP52(unittest.TestCase):
             def child(cmd, cwd):
                 fixture(Path(cmd[cmd.index('--run-dir')+1]), cmd[cmd.index('--model')+1], a)
             with (patch.dict(sys.modules,fake_modules()),
+                  patch.object(p,'code_identity',return_value=CODE),
                   patch.object(p,'prepare_scaler',return_value=(Scaler(),{})),
                   patch.object(p,'run_child',side_effect=child),
                   patch.object(p,'sha256',side_effect=fake_sha(p.sha256))):
@@ -218,7 +222,8 @@ class TestPipelineP52(unittest.TestCase):
             class Scaler:
                 def to_json(self,path):p.write_json(path,SCALER)
                 def to_dict(self):return SCALER
-            with patch.dict(sys.modules,fake_modules()),patch.object(p,'prepare_scaler',return_value=(Scaler(),{})), \
+            with patch.dict(sys.modules,fake_modules()),patch.object(p,'code_identity',return_value=CODE), \
+                    patch.object(p,'prepare_scaler',return_value=(Scaler(),{})), \
                     patch.object(p,'run_child',side_effect=subprocess.CalledProcessError(1,['test'])):
                 with self.assertRaises(subprocess.CalledProcessError):p.execute_pipeline(a,root,Path(d))
             state=p.read_json(root/'session.json')

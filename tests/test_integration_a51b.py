@@ -25,7 +25,7 @@ from Modelli.calibration import (fit_interval_scale, scale_intervals, Calibrated
 from Modelli.training import fit_model, load_checkpoint
 from Modelli.finetune import freeze_encoder, train_variant
 from Modelli import cnn_grud
-from test_preprocessing_foundation import write_area
+from fixtures_preprocessing import write_area
 
 
 class TestCalibrationMath(unittest.TestCase):
@@ -134,6 +134,10 @@ class TestAdvancedIntegration(unittest.TestCase):
         again, cal = reconstruct_validation(self.scaler, recipe, expected, reserved)
         self.assertEqual({s: dataset_provenance(ds) for s, ds in again.items()}, expected)
         self.assertEqual({s: provenance_with_areas(ds) for s, ds in cal.items()}, reserved)
+        with patch("Modelli.advanced_protocol.GreenEarthNetDataset") as loader:
+            with self.assertRaisesRegex(ValueError, "senza reservation"):
+                reconstruct_validation(self.scaler, recipe, expected, None)
+            loader.assert_not_called()
         bad = copy.deepcopy(reserved); bad["train_val"]["ids_sha256"] = "bad"
         with self.assertRaises(ValueError):
             reconstruct_validation(self.scaler, recipe, expected, bad)
@@ -162,6 +166,9 @@ class TestAdvancedIntegration(unittest.TestCase):
         fit = sample_subset(self.train, args.limit, args.seed)
         selected, reserved = self.reservations()
         base_dir = self.root / "base"; base_dir.mkdir()
+        with self.assertRaisesRegex(ValueError, "calibration obbligatoria"):
+            fit_model(cnn_grud, args, make_loader(fit, 2, shuffle=True),
+                {s: make_loader(ds, 2) for s, ds in self.val.items()}, self.scaler, self.device, base_dir)
         base, scaler, parent = fit_model(cnn_grud, args, make_loader(fit, 2, shuffle=True),
             {s: make_loader(ds, 2) for s, ds in selected.items()}, self.scaler, self.device,
             base_dir, calibration_reserved=reserved)

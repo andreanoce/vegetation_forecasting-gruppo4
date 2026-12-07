@@ -549,3 +549,349 @@ per evitare riferimenti hash circolari.
 Nessun commit, staging, push o merge autorizzato.
 Nessun M0, training, run a pagamento, freeze operativo,
 calibration ufficiale, valutazione ID/OOD o hidden prediction.
+
+---
+
+## 7 dicembre 2026 — R.2-A: piano, identità del codice e provenienza
+
+**Stato:** verificato nel perimetro R.2-A. Gianluca ha eseguito il controllo
+del piano, `pip check`, la raccolta completa di 187 test e le regressioni
+mirate su cinque file. Esito 93 test e 9 sottotest superati in 7,79 s,
+ambiente di progetto macOS arm64 con PyTorch 2.15.0 e pytest 9.0.2.
+Le impronte dei file del candidato, dei file protetti e dei tre documenti
+personali sono risultate conformi. SHA-256 dell'output di verifica
+`2f7aa255f9b706854861c06f32227e0692aaa2a04081c9d324b336dbea4ee80a`.
+
+- **R1-001.** Il piano usa l'hash degli ID delle 40.408 finestre fit del
+  manifest E.1, `d48586f508c726ce334598dcaa81f2c4955a9b41d84f122d1e32e7e0e7ba9e1c`.
+  Il nuovo SHA-256 del piano è
+  `f0accc2f843bd05d0ec08672ce72072907f8e9af3529b15874fdd2cd0c451395`.
+  Runner e Final Protocol verificano lo stesso piano, con controllo di hash,
+  schema, manifest, tipo di scaler, numero di finestre e hash degli ID di fit.
+- **R1-008.** L'identità dei checkpoint e della campagna copre tutto il Python
+  sotto `src/`, `Modelli/` e `scripts/`, i due ingressi
+  `main_interattivo.py` e `run_campaign.py`, i JSON direttamente sotto
+  `configs/` e la lista crop60. Il digest usa i path relativi POSIX ordinati
+  e i byte dei file. L'identità del protocollo aggiunge i requisiti runtime.
+  I confronti d'identità operativi rifiutano gli artefatti con hash precedenti.
+  Conservare tali artefatti con la base e le impronte originali.
+- **R1-006.** I verificatori conservano l'invariante attesa di tre indici
+  per tre lead per finestra fit. Il trainer continua a contare i target
+  ammessi dalla maschera. Per attestare lo snapshot prima di una futura
+  campagna, misurare su autorizzazione il supporto effettivo del solo fit
+  canonico contando i target validi su batch senza augmentation né optimizer,
+  dopo aver verificato gli ID. Il supporto totale atteso è 363.672.
+  Registrare anche i conteggi per indice e lead e il numero di finestre con
+  supporto parziale. Un esito diverso richiede un chiarimento prima del
+  training. Il supporto effettivo dello snapshot resta da verificare.
+- **R1-018.** Proposta per la futura attestazione dello snapshot. Una fonte
+  fidata pubblica, per uno scope esplicitamente autorizzato, un inventario con
+  versione di schema, identificativo del rilascio, scope, hash del manifest
+  E.1 e, per ogni NPZ atteso, path relativo POSIX, dimensione in byte e SHA-256
+  dei byte originali. Ordinare i record per path, serializzare in JSON
+  UTF-8 canonico (chiavi ordinate, separatori compatti, LF finale) e
+  pubblicare lo SHA-256 dell'inventario nel registro delle evidenze.
+  Il controllo futuro verifica l'elenco dei file e i digest in streaming,
+  rifiutando percorsi fuori dalla root autorizzata. La lettura va autorizzata
+  anche quando un archivio contiene finestre assegnate a più ruoli.
+  Gli hash dei metadati e degli ID attestano le partizioni. L'inventario
+  degli NPZ attesterebbe i byte del rilascio. Una ricompressione richiede una
+  nuova attestazione dei byte. Lo snapshot numerico resta da attestare.
+- **R1-033.** La procedura di test usa `python -m pytest -q`. La dipendenza
+  di sviluppo è separata dai requisiti runtime. Le regressioni di questo
+  blocco usano fixture sintetiche e l'oracolo E.3 resta quello dei docenti.
+
+---
+
+## 7 dicembre 2026 — R.2-B: reservation e gate sperimentali
+
+**Stato:** verificato nel perimetro R.2-B. Gianluca ha verificato il piano,
+le impronte cumulative e quelle dei tre documenti personali. L'intera
+suite sintetica ha superato 191 test e 42 sottotest in 7,71 s.
+Evidenze in `~/Downloads/R2B.ukKwnf/`. SHA-256 di `pytest.log`
+`ac5e78cdbdba1052cad62dca371e3a3aa09f798b177beb235ba26e53fa62ee22`.
+
+- **R1-002 e R1-032.** Il trainer verifica la reservation del manifest o
+  del debug canonico prima di costruire il modello. Valutazione interna e
+  fine-tuning ricostruiscono una selection appaiata al checkpoint. La
+  calibrazione supervisionata passa dal freeze della selezione. Gli NPZ
+  misti vengono materializzati dal loader, e la divisione canonica produce
+  i subset prima che il trainer o i diagnostici numerici iterino i campioni.
+  L'isolamento qui riguarda il consumo scientifico delle osservazioni.
+- **R1-005.** M1–M4 richiedono un record collegiale legato ai byte di
+  `campaign.json`, controllato prima di entrare nello stage e pin-nato
+  nelle evidenze della campagna. Il template è una richiesta di ratifica.
+  Supporto WIS e sua ratifica effettiva restano una decisione del gruppo.
+- **R1-009.** Scope esplorativo esplicito nei checkpoint e nelle sessioni.
+  La verifica delle ricette e il freeze richiedono l'identità di campagna.
+- **R1-017 e R1-031.** I diagnostici degli split ufficiali leggono i JSON.
+  I loader numerici rifiutano gli split ufficiali fuori dal Final Protocol.
+  Il launcher mostra i passaggi di ratifica e approvazione usati dal backend.
+- **R1-039.** M5 resta facoltativo. Quando viene avviato, il runner lega le
+  evidenze della sua conclusione alla campagna. M5 e il freeze condividono
+  un lock sulla campagna. L'avvio del freeze viene registrato prima di
+  scrivere le copie dei suoi artefatti, e chiude l'ingresso di M5.
+- **R1-010.** Selection e calibration rimangono disgiunte per identificativo.
+  La loro dipendenza statistica e il modo di dichiararla restano decisioni
+  metodologiche. R.2-B preserva popolazioni, metriche e doppio freeze.
+
+---
+
+## 7 dicembre 2026 — R.2-C: regressioni dei modelli e stabilità del kernel
+
+**Stato:** verificato nel perimetro R.2-C. Gianluca ha verificato il piano,
+le impronte cumulative e quelle dei tre documenti personali. Su CPU, la
+suite sintetica ha superato 199 test e 62 sottotest in 8,13 s.
+Evidenze in `~/Downloads/R2C.ver29k/`. SHA-256 di `pytest.log`
+`72529d643f9c33f95a82f38c72c320d9ac86113be0e8a9321528c72155075978`.
+
+- **R1-013.** Le fixture esercitano TSMixer e TCN-Delay con batch sintetici
+  preprocessati, padding variabile, gradienti causali, loss mascherata,
+  ablation e reload. I due optimizer step sono test unitari, uno per
+  modello. Il replay sintetico applica la ricetta vigente e porta TSMixer
+  attraverso M2, M3 e M4 con tutti e tre i seed. Le famiglie ammesse e
+  il piano restano quelli del manifest già verificato.
+- **R1-014.** Una sola fixture CLI conserva i casi precedenti e aggiunge
+  TSMixer e TCN-Delay.
+- **R1-015.** Con ritardo a 0,5 giorni e sigma 0,01, i logaritmi dei pesi
+  più grandi sono -1250. In float32 i pesi diventano zero e la divisione
+  per la loro somma produce NaN. Centrare le distanze al quadrato sul
+  tap più vicino prima della softmax conserva la normalizzazione gaussiana.
+  La fixture verifica i valori e il gradiente analitico del caso limite,
+  e confronta il kernel ordinario con la formula diretta in float64.
+  Il modello rifiuta lunghezze giornaliere oltre i tensori del batch.
+- **R1-033.** La procedura canonica è pytest anche per i casi unittest.
+  L'oracolo E.3 verifica la stessa impronta per il file dei docenti nel
+  checkout o per una copia esterna. Il file originale viene preservato.
+
+---
+
+## 7 dicembre 2026 — R.2-D: verifica indipendente e recovery tecnico
+
+**Stato:** R.2-D verificata su CPU e R.2 conclusa nel perimetro autorizzato.
+
+La seconda suite eseguita da Gianluca ha superato **206 test e 62
+sottotest in 8,55 s**. Verificate le 42 impronte del candidato (39 file
+interessati e 3 file protetti), i tre documenti personali, l'applicabilità
+inversa della correzione e la pulizia del diff. Evidenze del rerun in
+`~/Downloads/R2D-fix.VuJqbF/`. SHA-256 di `pytest.log`
+`42ce515e57f89d17b9bee5ebeb018ff38ac8f2e3af177bca3977ab3dd94b5867`.
+
+Il collaudo ha usato fixture sintetiche. Restano aperti il conteggio
+numerico del supporto fit, l'identificazione numerica dello snapshot e le
+decisioni collegiali su WIS, indipendenza selection/calibration, coincidenze
+TRAIN/ID, famiglie ammesse ed eventuale M5. R.3 richiede il riscontro
+della 05.0 sulla struttura proposta.
+
+La prima suite R.2-D ha registrato 205 test e 62 sottotest superati, un
+test fallito in 8,04 s. Il verificatore costruiva il confronto ufficiale
+dalle sole righe overall e perdeva le colonne macro che il produttore
+conserva nel CSV. Ora ricostruisce la tabella completa prima del filtro,
+mantenendo lo schema pubblicato. La lettura CSV usa la precisione
+predefinita di pandas, come indicato dall'avviso di deprecazione.
+Evidenze del primo tentativo in `~/Downloads/R2D.tAe6Sa/`. SHA-256
+di `pytest.log` `0a085a6ab14dd6a885c83a6756ac4b226526713c1b3202e906cc3e585b74162e`.
+
+- **R1-004.** Ispezione legacy v1 in sola lettura. Usa il manifest e le
+  copie congelate dell'epoca, verifica gli hash e i legami, accetta una
+  copia della selezione spostata. I gate operativi conservano la v2.
+- **R1-011 e R1-037.** Il loader custom è inference-only già in lettura:
+  ignora i membri del target, verifica i file risolti e i sidecar, e
+  disabilita pickle per default. Gli archivi originali distribuiti e
+  quelli custom esplicitamente dichiarati fidati possono contenere array
+  object. Questo controllo di provenienza non certifica i byte numerici
+  dello snapshot reale.
+- **R1-020 e R1-036.** Replay opzionale del forward neurale appaiato sulla
+  selection autorizzata. Ricalcolo indipendente di statistiche e intervalli
+  bootstrap. Verificatore offline delle sessioni V con metriche e tabelle
+  ricostruite dagli artefatti NPZ, inclusi ID, maschere, lead e clima.
+  Le prove di questo blocco usano fixture sintetiche.
+- **R1-021.** Lock con proprietario, recovery POSIX sullo stesso host e
+  archivio delle prove dell'interruzione. Campagna e valutazione possono
+  riprovare con motivazione tecnica in un nuovo tentativo. Il launcher
+  indirizza al recovery senza eliminare direttamente i lock. La
+  calibrazione conserva il gate di tentativo unico e la revisione tecnica
+  dopo un'interruzione. Il resume dell'optimizer resta fuori perimetro.
+
+## R.3 · Blocco 1 · Core e utility condivise
+
+- Il preflight ha confermato il branch `gianluca` su `bf196da8`, lo staging vuoto,
+  i sei head remoti, le 42 impronte finali di R.2 e le tre impronte personali.
+  La chiusura del Decision Log era già applicata.
+- Hash dei file e JSON atomico confluiscono in `src/core/artifacts.py`. Il JSON
+  conserva codifica, formattazione e rifiuto dei valori non finiti. Ogni
+  scrittore usa un temporaneo proprio. Il recovery conserva lock, ricevute
+  e regole di convalida, usando la stessa funzione SHA-256 per i file.
+- `src/core/paths.py` conserva le due politiche. La pipeline esclude output
+  sovrapposti alle sorgenti in entrambe le direzioni. Il trainer continua
+  a escludere l'output dentro DATA o nella directory di un archivio custom.
+- `src/core/runtime.py` conserva seed globale, priorità CUDA/MPS/CPU, errori
+  del dispositivo esplicito e fallback MPS disattivato per i processi
+  interessati. Il controllo strutturale dei batch va in
+  `src/data/batch_validation.py`; gli import utilitari storici delegano.
+- L'identità operativa confluisce in `src/core/identity.py`. Algoritmo, campi
+  e perimetro di R.2 restano gli stessi. I nuovi moduli ricadono in
+  `src/**/*.py` e cambiano il digest operativo. Restano validi i gate
+  che rifiutano un'identità diversa nei flussi operativi.
+- Il collaudo di questo blocco è registrato a parte dopo l'esecuzione locale
+  su fixture sintetiche CPU. R1-008 prosegue con la verifica del perimetro
+  dopo la migrazione dei pacchetti e R1-022 con la separazione dei servizi.
+
+Collaudo locale di Gianluca per il blocco 1, con fixture sintetiche CPU.
+Impronte e controlli Git conformi. Il dry-run storico con `all` ha
+prodotto i comandi CNN-GRU-D e TFT senza creare la directory di output.
+Suite mirata: 97 test e 25 sottotest in 8,35 s. Suite completa: 210 test
+e 64 sottotest in 8,54 s. Identità del codice
+`d47cb7968692543f2268e6b475897d9652d8d1b8de01b6ee87bfcaa258effff4`.
+Evidenze in `~/Downloads/R3-1.WRurLS/`. SHA-256 di `pytest.log`
+`0dc5fd954af7a22d3a5ff108cbb791a617722dabc86b9d46de335fdb0d339757`.
+
+## R.3 · Blocco 2 · Registry e servizi
+
+- **R1-016.** `src/modeling/registry.py` risolve le cinque architetture
+  disponibili. `all` nella pipeline P.5.2 espande CNN-GRU-D e TFT.
+  La campagna ammette CNN-GRU-D, TFT, GRU compatta e TSMixer, con
+  associazioni C/T/G/M confrontate con il piano congelato. TCN-Delay
+  resta disponibile per l'esplorazione e per i checkpoint compatibili.
+- **R1-022.** Il trainer integrato, l'I/O dei checkpoint e la produzione
+  del report hanno ingressi applicativi. Il builder del manifest, il
+  controllo degli artefatti P.5.2 e Ridge e la verifica degli abbinamenti
+  P.5.4 sono richiamabili senza importare i rispettivi ingressi CLI.
+- Campagna e workflow del Final Protocol sono in `src/protocol/`.
+  Gli ingressi storici conservano parser, comandi e deleghe. Nomi degli
+  endpoint, argomenti e campi dei checkpoint, gate e verifiche in sola
+  lettura conservano le convenzioni dei candidati precedenti.
+- Le impronte operative cambiano per i file spostati e aggiunti. Il
+  piano e il manifest E.1 conservano le impronte ratificate. Il collaudo
+  del blocco 2 è da registrare dopo l'esecuzione di Gianluca.
+
+Primo collaudo locale del blocco 2. Impronte, identità, piano e CLI
+storiche conformi. La suite mirata ha riportato un test fallito, 111 test
+e 42 sottotest superati in 8,17 s. La fixture di `test_metadata_subset`
+sostituiva `rows` nel wrapper storico e lasciava attiva la lettura del
+builder canonico sulla directory sintetica vuota. Il log è in
+`~/Downloads/R3-2.AV7euI/pytest-mirate.log`, SHA-256
+`7f02fe181e89787f1d92d01d36b663b60c04359926f356fd5c8697043ef26d61`.
+
+La correzione collega la fixture al builder canonico e il test E.3.3 di
+approvazione al servizio di campagna che applica il gate. Entrambi
+continuano a usare fixture sintetiche. L'identità operativa del blocco
+resta `5a25d683cadeb2248a4cf31651b0cb722c7f1578919f3f59b6d0bf5732a6c7d0`.
+
+Riesecuzione di Gianluca dopo la correzione, su fixture sintetiche CPU.
+Suite mirata: 121 test e 42 sottotest in 7,87 s. Suite completa: 213 test
+e 64 sottotest in 8,55 s. Identità e 95 impronte conformi, piano e CLI
+storiche verificati. Evidenze in `~/Downloads/R3-2-fix.JCyzck/`.
+SHA-256 di `pytest.log`
+`a6c92bef7d1a3e97a8381983b7c0ddb920cd22d1678bae5da9bd7bcd0fe68a2b`.
+
+## R.3 · Blocco 3 · Migrazione dei pacchetti
+
+- Preprocessing, dataset, scaler, split e Data Contract sono in `src/data/`.
+  Valutazione, report e verificatori condivisi sono in `src/evaluation/`.
+  I modelli, il training, le loss e la calibrazione sono in `src/modeling/`.
+  Manifest, pipeline e servizi del protocollo sono in `src/protocol/`.
+- Gli ingressi eseguibili sono in `src/cli/`. Gli ingressi storici
+  conservano gli argomenti e delegano. Gli import storici dei moduli
+  applicativi risolvono agli oggetti canonici. La CLI storica di
+  calibrazione conserva il gate del Final Protocol.
+- Il loader dell'oracolo punta ancora al file fisico
+  `src/Eval/metrics.py`. Il manifest, la lista crop60, lo script docente
+  e l'EDA conservano le impronte. I percorsi predefiniti dei checkpoint
+  CNN-GRU-D e TFT restano in `Modelli/checkpoints/`.
+- L'identità operativa include implementazioni canoniche e wrapper.
+  Il pin del runner Ridge per nuove sessioni, campagna e freeze usa
+  `src/evaluation/ridge_runner.py`. L'ispezione delle sessioni storiche
+  mantiene le impronte memorizzate e i gate che richiedono identità
+  correnti continuano ad applicarli.
+- Il collaudo del blocco 3 è da registrare dopo l'esecuzione di Gianluca.
+
+Collaudo locale di Gianluca per il blocco 3, con fixture sintetiche CPU.
+173 impronte conformi, piano e dry-run storici e canonici identici.
+Suite mirata: 104 test e 34 sottotest in 7,74 s. Suite completa: 216 test
+e 65 sottotest in 8,12 s. SHA-256 di `~/Downloads/R3-3.FqOnmd/pytest.log`
+`6910ce2b0919c5101705a316488e927c4b159a760ea8a7963581629b2e27cd87`.
+
+## R.3 · Blocco 4 · Quantili, report e fixture
+
+- **R1-023.** Le cinque teste neurali riusano la somma del delta
+  all'anchor e le due semilarghezze softplus in `src/modeling/quantiles.py`.
+  I livelli parametrizzati e le chiavi dello state dict conservano
+  struttura e posizione.
+- **R1-034.** `greenearthnet.window_counts.v1` esplicita le finestre
+  della popolazione e quelle con almeno un target che supera la maschera
+  e la soglia raw. `n_valid` conta i target. Il campo storico
+  `n_windows` conserva la popolazione nei report densi e le finestre
+  valutate nelle tabelle avanzate. I macro contano l'unione delle
+  finestre, evitando la doppia somma. Il ricalcolo dei report salvati
+  riconosce le due versioni. Le tabelle congelate della campagna e
+  ufficiali conservano la proiezione storica.
+- **R1-035.** Il launcher ordina le righe per selection, run ed endpoint.
+  Il riepilogo lega ciascun run addestrato alla ricetta, agli ID di fit e
+  selection, allo scaler e al checkpoint. Due run con la stessa ricetta
+  conservano identità distinte. Le aggregazioni scientifiche M0–M4
+  seguono le ricette e le regole del piano.
+- Le fixture NPZ condivise sono in `tests/fixtures_preprocessing.py`.
+  Il collaudo del blocco è da registrare dopo l'esecuzione di Gianluca.
+
+
+## R.4 - Validazione integrata (7 dicembre 2026)
+
+- R1-019: tutti e cinque i modelli verificati su CPU e MPS con
+  fixture sintetiche, seed fissato, forward, backward e AdamW.
+  Fallback MPS disabilitato. Determinismo globale non garantito.
+  CUDA rinviata alla validazione Colab.
+- R1-038: verificati rendering effettivo, esportazione JSON/CSV/NPZ
+  e segnalazione esplicita dei fallimenti di rendering climatico
+  e reliability.
+- Ripristinata la compatibilita CLI di Modelli.pipeline.
+- Aggiunti tre casi di regressione. Suite cumulativa finale:
+  222 test e 65 sottotest superati.
+- Nessuna modifica alle architetture, alle metriche scientifiche,
+  al preprocessing, allo scaler o al protocollo sperimentale.
+- Nessun accesso ai dataset ufficiali e nessuna campagna scientifica.
+- Evidenze iniziali R.4: ~/Downloads/R4.GTVPZ4.
+- Chiusura tecnica subordinata alla ratifica della 05.0.
+
+Evidenze del collaudo finale: `/Users/gianlucaaddorisio/Downloads/R4-fix.JLvktv`.
+
+
+## R.5 - Allineamento documentale (7 dicembre 2026)
+
+**Contesto e stato:** R.3 e R.4 ratificate dalla madre operativa. R.3.4: 219 test e 65 sottotest sintetici CPU, 177 impronte; R.4: 222 test e 65 sottotest CPU, 178 impronte, 52/52 ingressi per import e cinque architetture verificate sinteticamente su CPU/MPS. Il presente aggiornamento documentale non costituisce una nuova validazione funzionale o una ratifica scientifica. La chiusura R.5 resta subordinata all'applicazione e alla verifica locale della patch e al riscontro della 05.0.
+
+La cronologia precedente conserva i nomi dei file, i digest, le popolazioni e le evidenze delle rispettive epoche; riferimenti a documenti poi accorpati (come `docs/validation.md` e `docs/data_contract.md`) sono storici. Le istruzioni correnti sono nel [README](README.md), nelle guide [architettura](docs/architecture.md), [dati](docs/data.md), [modelli](docs/models.md) ed [esperimenti](docs/experiments.md). L'EDA originaria rimane byte per byte invariata, insieme ai sorgenti, alle configurazioni, ai test, ai requisiti e ai documenti personali.
+
+- Identita operativa R.4 da preservare: `2beb68e66c4423efae026babf8db4720e8ef5ee2d279ac5856ecada14fd80a73`.
+- Piano da preservare: `f0accc2f843bd05d0ec08672ce72072907f8e9af3529b15874fdd2cd0c451395`.
+- Protocollo corrente: crop60, fit 40.408, selection 5.491, calibration 5.520; quattro riferimenti C/T/G/M nel piano, TCN-Delay disponibile fuori M0-M4, 18 training e massimo 264 epoche M1-M4; M5 opzionale.
+- R1-024: fallback probabilistici differenti esplicitati; non modificati, incidenza reale non certificata.
+- R1-025: supporto dei calibratori distinto dal supporto raw delle metriche; scelta E.3 conservata, nessuna nuova ratifica WIS.
+- R1-026: confronto daily/compact non identifica la sola architettura; limite interpretativo dichiarato.
+- R1-027: lead da fine history distinto dal tempo dall'ultima acquisizione, senza cambiare la definizione dei report.
+- R1-028: EDA e split precedenti contestualizzati; possibile sovrapposizione con reservation corrente non eliminata.
+- R1-029: ritardi TCN per strato, padding, interpretazione del picco del kernel e fixed_delays documentati; pesi dei kernel ancora addestrabili.
+- R1-030: guide operative, registry, CLI, testing, conteggi, metriche, gate e stato delle verifiche riallineati.
+
+### Registro cumulativo R.1 (39 rilievi)
+
+Stato risultante dal perimetro documentale R.5, con le chiusure documentali da confermare nel collaudo locale. Le ratifiche R.2-R.4 sono conservate; un limite esplicitato non equivale a un problema scientifico risolto.
+
+| Rilievi | Stato | Destinazione / evidenza |
+|---|---|---|
+| R1-001, 002, 004, 008, 011, 013, 014, 015, 017, 031, 033, 036 | Risolti | R.2 ratificata |
+| R1-016, 022, 023, 034, 035 | Risolti | R.3 ratificata; correzione CLI in R.4 |
+| R1-038 | Risolto nel perimetro verificato | R.4 ratificata: rendering, export, warning |
+| R1-027, 029, 030 | Risolti documentali, verifica locale R.5 richiesta | Definizioni lead, TCN e documentazione corrente |
+| R1-005, 009, 039 | Mitigati/condizionati | WIS, scope campagna, M5 e approvazioni |
+| R1-006, 018 | Mitigati; attestazione numerica pendente | Supporto fit e inventario NPZ da fonte fidata |
+| R1-019 | Mitigato | CPU/MPS attestati; CUDA rinviata a R.7, determinismo globale non garantito |
+| R1-020, 021, 032, 037 | Mitigati/condizionati | Replay, recovery, materializzazione vs consumo, pickle e provenienza |
+| R1-024, 025, 026, 028 | Limiti scientifici esplicitati, non eliminati | Fallback, supporti, confronto rappresentazioni, EDA storica |
+| R1-010 | Aperto, decisione metodologica | Dipendenza selection/calibration e questioni connesse |
+| R1-003 | Rinviato | R.6, checkout scientifico pulito con salvaguardia dei documenti personali |
+| R1-007, 012 | Rinviati | R.7, portabilita Colab, RAM/VRAM e CUDA |
+
+Bilancio dopo esito positivo R.5: 21 risolti (di cui tre documentali), 14 mitigati/condizionati o limiti esplicitati, 1 decisione metodologica aperta, 3 rinviati. Totale 39.
+
+Restano esplicitamente pendenti: ratifica supporto WIS, dipendenza selection/calibration, coincidenze TRAIN/ID, attestazione numerica dello snapshot reale e supporto fit, scelta definitiva delle architetture ammesse, eventuale M5. Non si introducono nuove scelte di metodologia. La procedura di verifica R.5 controlla la patch, tutte le impronte del candidato (incluse quelle dei documenti personali in locale), i link interni, il piano e i comandi in modalita non operativa; riutilizza le evidenze R.4 senza rieseguire la suite completa per sole modifiche documentali. Nessun training, freeze operativo, calibration, valutazione ufficiale, commit, push o merge. R.6 non autorizzata da questo aggiornamento.

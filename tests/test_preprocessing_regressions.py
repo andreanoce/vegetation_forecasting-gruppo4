@@ -14,7 +14,7 @@ from src.Prep.preprocessing import preprocess_window
 from src.Prep.raw_data import RawArea
 from src.Prep.scaler import ArcsinhScaler
 from src.Prep.splitting import SplitPolicy
-from test_preprocessing_foundation import example, write_area, object_array, synthetic_policy
+from fixtures_preprocessing import example, write_area, object_array, synthetic_policy
 
 
 class TestRegressions(unittest.TestCase):
@@ -62,12 +62,12 @@ class TestRegressions(unittest.TestCase):
 
     def test_future_noise_ignored(self):
         p = self.train / "FIT.npz"
-        area = RawArea(p, self.train)
+        area = RawArea(p, self.train, trusted_pickle=True)
         before = area.window(0)
         # Un campo non utilizzabile come covariata: il loader non deve leggerlo.
         self.fit_payload["future_noise"] = np.full((9, 3), 1e9)
         np.savez(p, **self.fit_payload)
-        after = RawArea(p, self.train).window(0)
+        after = RawArea(p, self.train, trusted_pickle=True).window(0)
         np.testing.assert_array_equal(before.history, after.history)
         np.testing.assert_array_equal(before.future, after.future)
 
@@ -85,7 +85,7 @@ class TestRegressions(unittest.TestCase):
         self.fit_payload["history_timestamps"][0][1] = "2019-05-09"
         np.savez(self.train / "FIT.npz", **self.fit_payload)
         with self.assertRaises(ValueError):
-            RawArea(self.train / "FIT.npz", self.train).window(0)
+            RawArea(self.train / "FIT.npz", self.train, trusted_pickle=True).window(0)
 
     def test_custom_18_features_unlabeled(self):
         folder = Path(self.temp.name) / "hidden"
@@ -95,14 +95,14 @@ class TestRegressions(unittest.TestCase):
         payload.pop("history_mask")
         payload.pop("target_timestamps")
         np.savez(folder / "H.npz", **payload)
-        ds = GreenEarthNetDataset(data_dir=folder, scaler=self.scaler)
+        ds = GreenEarthNetDataset(data_dir=folder, scaler=self.scaler, trusted_custom_npz=True)
         x = ds[0]
         self.assertFalse(x["has_target"])
         self.assertFalse(x["target_valid"].any())
         self.assertEqual(x["future_observed_mask"].shape[1], 18)
 
     def test_eval_disables_augmentation(self):
-        ds = GreenEarthNetDataset("val_id", scaler=self.scaler,
+        ds = GreenEarthNetDataset("val_id", scaler=self.scaler, allow_official_evaluation=True,
                                    climate_dropout_prob=1., weather_dropout_prob=1.)
         self.assertEqual(ds.weather_dropout_prob, 0.)
         self.assertEqual(ds.climate_dropout_prob, 0.)

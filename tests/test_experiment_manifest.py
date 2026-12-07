@@ -151,9 +151,9 @@ class TestExperimentManifest(unittest.TestCase):
             em.guard_stage(SimpleNamespace(mode='predict',split='custom',data_dir=Path(config.DATA_DIR)/'ood_s'))
         with self.assertRaises(ValueError):
             em.check_training_roles(SimpleNamespace(limit=0),None,{},None)
-        for ck in ({'debug':False,'args':{}},{'debug':True,'args':self.recipe()}):
-            with self.assertRaises(ValueError):em.guard_calibration_stage(ck)
-        em.guard_calibration_stage({'debug':True,'args':{}})
+        for ck in ({'debug':False,'args':{}},{'debug':True,'args':self.recipe()},{'debug':True,'args':{}}):
+            with self.assertRaisesRegex(ValueError, 'dopo il freeze'):
+                em.guard_calibration_stage(ck)
         with self.assertRaises(ValueError):em.guard_stage(SimpleNamespace(mode='eval',split='train_val',limit=1),{'debug':True,'args':self.recipe()})
 
 

@@ -1,6 +1,7 @@
 """Conformita' E.3.2: solo fixture sintetiche, nessun dataset o modello."""
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import os
 import warnings
@@ -9,29 +10,38 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from src.Eval.official import OFFICIAL_METRICS_PATH, OFFICIAL_SHA256
 from src.Eval.report_metrics import compute_all_metrics, compute_metrics_slice
 
 Q = (0.1, 0.5, 0.9)
 VIS = ("NDVI", "GNDVI", "EVI")
 
 
-@pytest.fixture(scope="session")
-def teacher():
-    """Oracolo esterno immutato; non importare il modulo candidato per riferimento."""
-    # Default: src/Eval/metrics.py dei docenti (verificato via SHA-256 da src.Eval.official).
-    path = os.environ.get("TEACHER_METRICS_PATH")
-    if path is None:
-        from src.Eval import official
-        official.load()
-        path = official.OFFICIAL_METRICS_PATH
+def load_teacher_oracle(path):
+    """Verifica i byte originali anche quando il file dei docenti è esterno al checkout."""
     path = Path(path).resolve()
-    if path == (Path(__file__).resolve().parents[1] / "src/Eval/report_metrics.py").resolve():
-        pytest.fail("L'oracolo non puo' essere il candidato.")
+    if hashlib.sha256(path.read_bytes()).hexdigest() != OFFICIAL_SHA256:
+        pytest.fail(f"SHA-256 dello script dei docenti non conforme: {path}")
     spec = importlib.util.spec_from_file_location("teacher_metrics_e32", path)
     assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
+
+
+@pytest.fixture(scope="session")
+def teacher():
+    return load_teacher_oracle(os.environ.get("TEACHER_METRICS_PATH", OFFICIAL_METRICS_PATH))
+
+
+def test_external_teacher_oracle_requires_original_bytes(tmp_path):
+    copy = tmp_path / "teacher_metrics.py"
+    original = OFFICIAL_METRICS_PATH.read_bytes()
+    copy.write_bytes(original)
+    assert callable(load_teacher_oracle(copy).metrics)
+    copy.write_bytes(original + b"\n")
+    with pytest.raises(pytest.fail.Exception, match="SHA-256"):
+        load_teacher_oracle(copy)
 
 
 def assert_teacher_equal(got, expected):
