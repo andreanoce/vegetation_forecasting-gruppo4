@@ -318,14 +318,54 @@ def configura_iperparametri(nome, dati, device, run_dir):
     return args
 
 
-def addestra(nome, dati, device, sessione, baseline_reports, chiedi_hp=True):
+def chiedi_confronto_contrastivo(args):
+    """TCN-Delay: offre di addestrare anche la variante contrastive_aux con la stessa ricetta."""
+    if args.model != "tcn_delay" or args.ablation != "none":
+        return False  # un solo intervento per ricetta: niente combinazioni con fixed_delays
+    from src.modeling.models.tcn_delay import CONTRASTIVE_LAMBDA, CONTRASTIVE_DIM, CONTRASTIVE_TAU
+    print("\n  Variante contrastive_aux (ricetta A5 di M2): stessa rete, stessi iperparametri e seed,\n"
+          f"  loss = pinball + {CONTRASTIVE_LAMBDA} * InfoNCE (meteo ai giorni target <-> variazione degli indici,\n"
+          f"  spazio comune {CONTRASTIVE_DIM}, temperatura iniziale {CONTRASTIVE_TAU}; non sono negativi le finestre\n"
+          "  della stessa area con periodo sovrapposto).\n"
+          "  I target entrano solo nella loss di training; la validation resta la sola pinball.")
+    return si_no("  Vuoi addestrare anche la variante e confrontarla con il riferimento?", False)
+
+
+def confronta_varianti(sessione, reports, runs):
+    """Stampa riferimento vs contrastive_aux sulla selection interna (WIS piu' basso e' meglio)."""
+    df = comparison_by_run(reports, runs, section="overall", metrics=METRICHE)
+    df = df[df["run_id"].isin([r["run_id"] for r in runs])]
+    cols = [c for c in ("run_id", "model", "split", "mae", "rmse", "wis", "crps", "picp", "mpiw") if c in df.columns]
+    titolo("CONFRONTO TCN-Delay: riferimento vs contrastive_aux (selection interna)")
+    import pandas as pd
+    with pd.option_context("display.width", 140, "display.max_columns", 20, "display.float_format", "{:.4f}".format):
+        print(df[cols].to_string(index=False))
+    if "wis" in df.columns and len(df) == 2:
+        ref, var = (df[df["run_id"] == r["run_id"]]["wis"].iloc[0] for r in runs)
+        gain = (ref - var) / ref if ref > 0 else float("nan")
+        esito = ("supera" if gain >= 0.01 else "NON supera")
+        print(f"\n  WIS riferimento {ref:.4f}, variante {var:.4f}: guadagno relativo {100*gain:+.2f}%"
+              f" -> {esito} la soglia di promozione M2 (1%).")
+        print("  Indicativo: nel protocollo completo decide M2 sul fit intero, con budget fisso di 8 epoche.")
+    df.to_csv(sessione / "confronto_tcn_contrastive.csv", index=False)
+    print(f"  Salvato in {sessione / 'confronto_tcn_contrastive.csv'}")
+
+
+def nuova_cartella(sessione, nome):
     run_dir = sessione / nome
     k = 2
     while run_dir.exists():  # stesso modello addestrato piu' volte nella sessione
         run_dir = sessione / f"{nome}_{k}"
         k += 1
-    args = (configura_iperparametri(nome, dati, device, run_dir) if chiedi_hp
-            else argomenti(nome, dati, str(device), run_dir))
+    return run_dir
+
+
+def addestra(nome, dati, device, sessione, baseline_reports, chiedi_hp=True, args=None):
+    if args is None:
+        run_dir = nuova_cartella(sessione, nome)
+        args = (configura_iperparametri(nome, dati, device, run_dir) if chiedi_hp
+                else argomenti(nome, dati, str(device), run_dir))
+    run_dir = Path(args.run_dir)
     run_dir.mkdir()
     dati["scaler"].to_json(run_dir / "scaler.json")
     (run_dir / "split_manifest.json").write_bytes(MANIFEST_PATH.read_bytes())
@@ -347,7 +387,7 @@ def addestra(nome, dati, device, sessione, baseline_reports, chiedi_hp=True):
                            save_csv_path=run_dir / "comparison_macro.csv")
     if hasattr(model, "learned_delays"):
         salva_ritardi(model, run_dir)
-    print(f"\n  {nome}: best epoch {ck['epoch']}, training {secondi:.0f}s. File in {run_dir}")
+    print(f"\n  {etichetta}: best epoch {ck['epoch']}, training {secondi:.0f}s. File in {run_dir}")
     run = run_recipe(run_dir.name, ck["args"], fit=ck["provenance"]["train"],
                      selection=ck["provenance"]["validation"], scaler_sha256=sha256(run_dir / "scaler.json"),
                      checkpoint_sha256=info["sha256"])
@@ -466,7 +506,20 @@ def esperimento_libero():
             try:
                 if scelta < len(modelli_ok):
                     nome = modelli_ok[scelta]
-                    esegui(nome, lambda: addestra(nome, dati, device, sessione, baseline_reports))
+                    args = configura_iperparametri(nome, dati, device, nuova_cartella(sessione, nome))
+                    if chiedi_confronto_contrastivo(args):
+                        # Stessa ricetta e seed: cambia solo l'intervento (pinball vs pinball + InfoNCE).
+                        variante = argparse.Namespace(**vars(args))
+                        variante.ablation = "contrastive_aux"
+                        variante.run_dir = str(nuova_cartella(sessione, f"{nome}_contrastive_aux"))
+                        prima = len(runs)
+                        ok = (esegui(nome, lambda: addestra(nome, dati, device, sessione, baseline_reports, args=args))
+                              and esegui(f"{nome}_contrastive_aux", lambda: addestra(
+                                  nome, dati, device, sessione, baseline_reports, args=variante)))
+                        if ok:
+                            confronta_varianti(sessione, reports, runs[prima:])
+                    else:
+                        esegui(nome, lambda: addestra(nome, dati, device, sessione, baseline_reports, args=args))
                 elif scelta == len(modelli_ok):
                     falliti = [nome for nome in modelli_ok if not esegui(
                         nome, lambda nome=nome: addestra(nome, dati, device, sessione, baseline_reports, chiedi_hp=False))]
@@ -498,7 +551,7 @@ STAGES = ("M0", "M1", "M2", "M3", "M4")
 DESCRIZIONI_STAGE = {
     "M0": "pilota: i 5 modelli (cnn_grud, tft, gru_compact, tsmixer, tcn_delay) su un sottoinsieme, per misurare i tempi",
     "M1": "i 5 modelli sul fit completo + baseline Ridge",
-    "M2": "4 ablation (no_decay, no_attention, no_calendar, no_future_weather)",
+    "M2": "5 interventi: 4 ablation (no_decay, no_attention, no_calendar, no_future_weather) + contrastive_aux sulla TCN-Delay",
     "M3": "le 2 famiglie migliori x 3 varianti di iperparametri, con early stopping",
     "M4": "i 2 vincitori di M3 ripetuti con i seed 43 e 44 -> campaign_summary.json",
 }

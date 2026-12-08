@@ -18,12 +18,12 @@ Il runner di campagna riconosce M0-M4; M5 ha una procedura dedicata. Queste sigl
 |---|---|---:|---:|
 | `M0` | Pilot di funzionamento e costo, su 2.048 finestre fit | 5 | 1 |
 | `M1` | Confronto delle cinque famiglie di riferimento | 5 | 8 |
-| `M2` | Quattro ablation | 4 | 8 |
+| `M2` | Quattro ablation e la variante `contrastive_aux` di TCN-Delay | 5 | 8 |
 | `M3` | Tuning di due famiglie, tre ricette per famiglia | 6 | 20 |
 | `M4` | Repliche delle due finaliste con seed 43 e 44 | 4 | 20 |
 | `M5` | Fine-tuning climatico opzionale e separato | fino a 18 | 3 |
 
-Il pilot usa 512 finestre della sola selection `train_val`, non produce un ranking. I cinque riferimenti sono C=CNN-GRU-D, T=TFT, G=GRU Compact, M=TSMixer, D=TCN-Delay. Il runner M0-M4 non esegue M5; M5 ha un ingresso dedicato. M1 comprende anche Ridge full-fit e OOF; le baseline di persistenza vengono esportate nelle ricette M3. M1 e M2 usano otto epoche fisse, senza scheduler né early stopping, pur conservando il checkpoint con migliore loss interna. M3 e M4 usano al massimo 20 epoche, ReduceLROnPlateau (factor 0.5, patience 2) ed early stopping (patience 5). Budget massimo M1–M4: 19 training, 272 epoche aggregate e 42.976 aggiornamenti con batch 256 (85.952 con batch 128), pari a 272 x ceil(40.408 / batch). Pilot, baseline e retry tecnici non rientrano nel cap neurale.
+Il pilot usa 512 finestre della sola selection `train_val`, non produce un ranking. I cinque riferimenti sono C=CNN-GRU-D, T=TFT, G=GRU Compact, M=TSMixer, D=TCN-Delay. Il runner M0-M4 non esegue M5; M5 ha un ingresso dedicato. M1 comprende anche Ridge full-fit e OOF; le baseline di persistenza vengono esportate nelle ricette M3. M1 e M2 usano otto epoche fisse, senza scheduler né early stopping, pur conservando il checkpoint con migliore loss interna. M3 e M4 usano al massimo 20 epoche, ReduceLROnPlateau (factor 0.5, patience 2) ed early stopping (patience 5). Budget massimo M1–M4: 20 training, 280 epoche aggregate e 44.240 aggiornamenti con batch 256 (88.480 con batch 128), pari a 280 x ceil(40.408 / batch). Pilot, baseline e retry tecnici non rientrano nel cap neurale.
 
 ### Criterio di scelta
 
@@ -33,7 +33,7 @@ $$S=\mathrm{WIS}_{selection}.$$
 
 Il minor valore è preferibile. La distinzione fra loss di checkpoint e score di confronto è intenzionale.
 
-- **Ablation:** confrontare le quattro ricette con i rispettivi riferimenti; calendario e meteo futuro sono rimossi sullo stesso migliore riferimento M1. Promuovere un'ablation soltanto se migliora S almeno dell'1% e rispetta il guardrail del 2% sullo score per split. Nel protocollo corrente la sola selection rende quel guardrail ridondante rispetto al guadagno richiesto. Una sola ricetta per famiglia; scegliere le due famiglie migliori, senza combinare ablation.
+- **Ablation:** confrontare le cinque ricette con i rispettivi riferimenti; calendario e meteo futuro sono rimossi sullo stesso migliore riferimento M1. La ricetta A5 (`contrastive_aux`) aggiunge invece un termine alla loss di TCN-Delay e si confronta con il riferimento D di M1 (vedi [Modelli](models.md#3-ablation-study)); se è promossa, nel report la versione con λ=0 diventa l'ablation del modello finale. Promuovere un'ablation soltanto se migliora S almeno dell'1% e rispetta il guardrail del 2% sullo score per split. Nel protocollo corrente la sola selection rende quel guardrail ridondante rispetto al guadagno richiesto. Una sola ricetta per famiglia; scegliere le due famiglie migliori, senza combinare ablation.
 - **Tuning:** per ogni famiglia promossa, confrontare la configurazione selezionata con lr 0.001, la stessa con lr 0.0005 e la versione a capacità ridotta con lr 0.001 (CNN hidden 96, channels 48; TFT hidden 48; GRU Compact hidden 32; TSMixer hidden 32, 3 blocchi, ff_dim 64; TCN-Delay hidden 32, ff_dim 64). Conservare l'ablation promossa. Scegliere la configurazione con minore S, seed 42.
 - **Robustezza:** ripetere le due configurazioni con seed 43 e 44. Confrontare media, deviazione standard, range e score per split dei tre seed. Entro l'1% dal miglior medio e senza peggioramento per split superiore al 2%, preferire meno parametri addestrabili, poi minor tempo medio di training sullo stesso backend e infine ID lessicografico. Le soglie sono regole operative, non test statistici.
 
@@ -341,4 +341,4 @@ La verifica storica da copia Git pulita usava dataset e scaler esterni; non cert
 - Scelta definitiva delle architetture ammesse e decisione su M5; nessuna promozione da smoke o EDA.
 - Pilot non-smoke, training scientifico, calibrazione operativa, valutazione ufficiale, formato Hidden, attestazione CUDA e budget full-scale.
 
-Il piano `configs/experiment_plan.json`, dopo l'amendment A.1 (aggiunta di TCN-Delay come famiglia D), ha SHA-256 `8764c0ce7d4a199dbfec10e8158883aa45d371f4f0b9eb13430da0bd96b37684`; il suo campo `status` conserva lo stato di proposta. Non sostituire le questioni aperte nel JSON con approvazioni documentali. Il fine-tuning opzionale è verificato nelle regole di ammissibilità, non nell'intera campagna reale. Le decisioni storiche e i riferimenti ai commit sono conservati nel [Decision Log](../decision_log.md).
+Il piano `configs/experiment_plan.json`, dopo gli amendment A.1 (aggiunta di TCN-Delay come famiglia D) e A.2 (ricetta A5 `contrastive_aux` in M2), ha SHA-256 `f92d990b077e47b69a3f0c896f256cf2ecb4527cb0549180834775f382d9116a`; il suo campo `status` conserva lo stato di proposta. Non sostituire le questioni aperte nel JSON con approvazioni documentali. Il fine-tuning opzionale è verificato nelle regole di ammissibilità, non nell'intera campagna reale. Le decisioni storiche e i riferimenti ai commit sono conservati nel [Decision Log](../decision_log.md).

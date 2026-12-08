@@ -9,11 +9,11 @@
     "ridge_alpha_per_training_row": 0.001
   },
   "budget": {
-    "general_epochs_max": 272,
-    "general_runs_max": 19,
+    "general_epochs_max": 280,
+    "general_runs_max": 20,
     "general_steps_max": {
-      "128": 85952,
-      "256": 42976
+      "128": 88480,
+      "256": 44240
     },
     "optional_ft_runs_max": 18,
     "optional_ft_steps_max": {
@@ -181,7 +181,7 @@
       "epochs": 8,
       "id": "M2",
       "lr_schedule": "constant",
-      "max_runs": 4,
+      "max_runs": 5,
       "seeds": [
         42
       ],
@@ -214,6 +214,19 @@
           },
           "id": "A4",
           "parent": "best_M1_reference"
+        },
+        {
+          "flags": {
+            "contrastive_aux_infonce": {
+              "embed_dim": 32,
+              "lambda": 0.1,
+              "negatives": "exclude_same_window_and_same_area_overlapping_period",
+              "tau_init": 0.07,
+              "vi_input": "delta_from_last_observed"
+            }
+          },
+          "id": "A5",
+          "parent": "D"
         }
       ]
     },

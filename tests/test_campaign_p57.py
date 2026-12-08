@@ -37,16 +37,16 @@ class TestCampaignP57(unittest.TestCase):
     def previous(self):
         prev={'M0':[]}
         prev['M1']=[self.record(r,v) for r,v in zip(d.stage_recipes(self.p,'M1',prev),(.10,.12,.09,.11,.13))]
-        prev['M2']=[self.record(r,v) for r,v in zip(d.stage_recipes(self.p,'M2',prev),(.095,.12,.088,.087))]
+        prev['M2']=[self.record(r,v) for r,v in zip(d.stage_recipes(self.p,'M2',prev),(.095,.12,.088,.087,.105))]
         prev['M3']=[self.record(r,.08 if r['id'].endswith('H2') else .09) for r in d.stage_recipes(self.p,'M3',prev)]
         prev['M4']=[self.record(r,.08) for r in d.stage_recipes(self.p,'M4',prev)]
         return prev
 
     def test_plan_and_budget(self):
-        self.assertEqual(self.p['budget']['general_runs_max'],19)
-        self.assertEqual(sum(s['max_runs']*s['epochs'] for s in self.p['stages'][1:5]),272)
-        self.assertEqual(math.ceil(self.p['common']['train_windows']/256)*272,self.p['budget']['general_steps_max']['256'])
-        self.assertEqual(math.ceil(self.p['common']['train_windows']/128)*272,self.p['budget']['general_steps_max']['128'])
+        self.assertEqual(self.p['budget']['general_runs_max'],20)
+        self.assertEqual(sum(s['max_runs']*s['epochs'] for s in self.p['stages'][1:5]),280)
+        self.assertEqual(math.ceil(self.p['common']['train_windows']/256)*280,self.p['budget']['general_steps_max']['256'])
+        self.assertEqual(math.ceil(self.p['common']['train_windows']/128)*280,self.p['budget']['general_steps_max']['128'])
         r=d.stage_recipes(self.p,'M0',{})
         self.assertTrue(all(x['limit']==2048 and x['fixed_budget'] for x in r))
         self.assertTrue(all(x['limit']==128 for x in d.stage_recipes(self.p,'M0',{},smoke=True)))
@@ -58,7 +58,8 @@ class TestCampaignP57(unittest.TestCase):
 
     def test_ablation_parent_and_threshold(self):
         prev=self.previous();r=prev['M2']
-        self.assertEqual([x['recipe']['ref'] for x in r],['C','T','G','G'])
+        self.assertEqual([x['recipe']['ref'] for x in r],['C','T','G','G','D'])
+        self.assertEqual(r[-1]['recipe']['ablation'],'contrastive_aux')
         self.assertEqual([x['recipe']['id'] for x in d.promote_m2(self.p,prev)],['A4','A1'])
         self.assertFalse(d.passes({'wis_val':.103},{'wis_val':.1},.01,.02))
         self.assertFalse(d.passes({'wis_val':.0995},{'wis_val':.1},.01,.02))  # guadagno < 1%
@@ -372,11 +373,11 @@ class TestCampaignP57(unittest.TestCase):
         with patch.object(f,'protocol_identity',return_value=self.c['identity']),patch.object(runner,'open_campaign',return_value=(self.c,self.p)),patch.object(runner,'Evidence',return_value=ev),patch.object(runner,'verify_neural',side_effect=neural),patch.object(runner,'verify_ridge_run',side_effect=ridge),patch.object(runner.subprocess,'run',side_effect=child) as sp:
             for stage in d.STAGES:
                 prev,states=runner.walk(self.root,self.c,self.p,ev,execute_stage=stage)
-            self.assertEqual(sp.call_count,25)
+            self.assertEqual(sp.call_count,26)
             summary=runner.complete(self.root,self.c,self.p,ev,prev,states,write=True)
-            self.assertEqual(summary['scientific_runs'],19);self.assertEqual(summary['scientific_epochs'],272);self.assertEqual(summary['scientific_steps'],272*158)
+            self.assertEqual(summary['scientific_runs'],20);self.assertEqual(summary['scientific_epochs'],280);self.assertEqual(summary['scientific_steps'],280*158)
             self.assertEqual(runner.verify_completed_campaign(self.root/runner.SUMMARY),summary)
-            self.assertEqual(sp.call_count,25)
+            self.assertEqual(sp.call_count,26)
             ratification = self.root / gates.WIS_RATIFICATION
             original = self.synthetic_wis_ratification()
             self.assertEqual(summary["inputs"][str(ratification)], sha256(ratification))

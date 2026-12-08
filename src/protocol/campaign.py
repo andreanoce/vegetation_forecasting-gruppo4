@@ -419,7 +419,7 @@ def complete(root,c,p,evidence,previous,states,*,write=False):
     finals,statistics,recommended=finalist_statistics(p,previous)
     runs=[r for s in STAGES[1:] for r in previous[s]]
     epochs=sum(r['epochs'] for r in runs);steps=sum(r['steps'] for r in runs)
-    require(len(runs)==p['budget']['general_runs_max']==19 and epochs<=p['budget']['general_epochs_max'] and steps<=p['budget']['general_steps_max'][str(c['batch'])],'Cap scientifico superato.')
+    require(len(runs)==p['budget']['general_runs_max']==20 and epochs<=p['budget']['general_epochs_max'] and steps<=p['budget']['general_steps_max'][str(c['batch'])],'Cap scientifico superato.')
     stats,pops,_,_=evidence.populations(0)
     data=selection_tables(root,previous,states,stats,pops,finals)
     tables=dict(zip(METRIC_FILES,(data[0],statistics,*data[1:])))

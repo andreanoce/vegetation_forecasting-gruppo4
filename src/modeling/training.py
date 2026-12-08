@@ -38,12 +38,20 @@ def observed_vi_mean(dataset):
 
 
 def run_epoch(model, loader, device, optimizer=None):
-    """Pinball normalizzata, accumulata per target valido; batch senza etichette esclusi."""
+    """Pinball normalizzata, accumulata per target valido; batch senza etichette esclusi.
+
+    Con la ricetta `contrastive_aux` il gradiente di training usa pinball + lambda * InfoNCE;
+    la `loss` riportata resta la sola pinball (anche in training), quindi early stopping,
+    checkpoint e confronto con il riferimento usano la stessa grandezza. La componente
+    ausiliaria e' registrata a parte in `aux_loss`.
+    """
     training = optimizer is not None
     if training:
         require_fit_loader(loader)
     model.train(training)
     criterion = MaskedPinballLoss().to(device)
+    aux_weight = float(getattr(model, "contrastive_weight", 0.0)) if training else 0.0
+    aux_total, aux_batches = 0., 0
     total, count, skipped = 0., 0, 0
     steps = 0
     t0 = time.perf_counter()
@@ -61,8 +69,17 @@ def run_epoch(model, loader, device, optimizer=None):
             loss = criterion(pred, batch["target_norm"].to(device), valid.to(device))
             if not torch.isfinite(loss):
                 raise ValueError("Loss non finita.")
+            objective = loss
+            if aux_weight:
+                aux = model.aux_loss(model_inputs(batch, device) | {k: batch.get(k) for k in ("areas", "periods")},
+                                     batch["target_norm"].to(device), valid.to(device))
+                if not torch.isfinite(aux):
+                    raise ValueError("Loss contrastiva non finita.")
+                objective = loss + aux_weight * aux
+                aux_total += float(aux.detach().item())
+                aux_batches += 1
             if training:
-                loss.backward()
+                objective.backward()
                 torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0, error_if_nonfinite=True)
                 optimizer.step()
                 steps += 1
@@ -70,8 +87,11 @@ def run_epoch(model, loader, device, optimizer=None):
             count += n
     if count == 0:
         raise ValueError("Epoca senza alcun target valido.")
-    return {"loss": total / count, "n_valid": count, "skipped_batches": skipped,
-            "optimizer_steps": steps, "seconds": time.perf_counter() - t0}
+    out = {"loss": total / count, "n_valid": count, "skipped_batches": skipped,
+           "optimizer_steps": steps, "seconds": time.perf_counter() - t0}
+    if aux_weight:
+        out.update(aux_loss=aux_total / max(aux_batches, 1), aux_weight=aux_weight)
+    return out
 
 
 def save_checkpoint(path, model, name, hp, scaler, provenance, epoch, validation, *, debug):

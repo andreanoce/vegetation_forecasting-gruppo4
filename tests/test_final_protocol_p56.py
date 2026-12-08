@@ -90,7 +90,7 @@ class TestFinalProtocolP56(unittest.TestCase):
         evidence=self.root/'evidence.json';write_json(evidence,{'ok':True})
         c=dict(schema=f.CAMPAIGN_SCHEMA,metric_schema=f.METRIC_SCHEMA,status='completed_internal',scope='internal_only',debug=False,
                manifest_sha256=f.MANIFEST_SHA256,identity=IDENTITY,device='cpu',batch=256,val_batch=128,
-               completed_stages=['M0','M1','M2','M3','M4'],scientific_runs=19,scientific_epochs=200,scientific_steps=31600,
+               completed_stages=['M0','M1','M2','M3','M4'],scientific_runs=20,scientific_epochs=200,scientific_steps=31600,
                finalists={m:{s:'/not-used/'+m+s for s in f.SEEDS} for m in ('cnn_grud','gru_compact')},
                inputs=f.pin_external([evidence]))
         cp=self.root/'summary.json';write_json(cp,c)

@@ -42,6 +42,12 @@ INPUT_CHANNELS = (
 )
 N_IN = len(INPUT_CHANNELS)  # 33
 
+# Ricetta `contrastive_aux` (InfoNCE stile CLIP meteo <-> risposta della vegetazione).
+# Valori fissati prima della campagna: nessuna griglia su lambda dentro M2.
+CONTRASTIVE_LAMBDA = 0.1    # peso del termine ausiliario: loss = pinball + lambda * InfoNCE
+CONTRASTIVE_DIM = 32        # dimensione dello spazio comune
+CONTRASTIVE_TAU = 0.07      # temperatura iniziale (apprendibile, come in CLIP)
+
 
 class DelayConv1d(nn.Module):
     """Convoluzione depthwise causale con `taps` ritardi apprendibili per canale di uscita.
@@ -121,6 +127,26 @@ class TCNDelay(nn.Module):
         self.final_norm = nn.LayerNorm(hidden)
         self.drop = nn.Dropout(dropout)
         self.heads = nn.ModuleList(nn.Linear(hidden + N_VI, 3 * N_VI) for _ in range(N_STEPS))
+        self.hidden = hidden
+        self.contrastive_weight = 0.0   # 0 = modello di riferimento; attivato da enable_contrastive()
+        self._aux_z = None
+
+    def enable_contrastive(self):
+        """Aggiunge le proiezioni InfoNCE DOPO tutti i moduli del riferimento.
+
+        A parita' di seed l'inizializzazione della rete principale resta identica al riferimento
+        M1; cambia solo il consumo successivo del generatore (dropout). `proj_vi` e `logit_scale`
+        servono soltanto alla loss di training: in inferenza non si usano e non leggono target.
+        """
+        if self.contrastive_weight:
+            return self
+        self.proj_weather = nn.Sequential(nn.Linear(self.hidden, self.hidden), nn.GELU(),
+                                          nn.Linear(self.hidden, CONTRASTIVE_DIM))
+        # Ingresso: variazione dei 3 indici rispetto all'ultimo valore osservato + 3 flag di validita'.
+        self.proj_vi = nn.Sequential(nn.Linear(2 * N_VI, 64), nn.GELU(), nn.Linear(64, CONTRASTIVE_DIM))
+        self.logit_scale = nn.Parameter(torch.tensor(math.log(1 / CONTRASTIVE_TAU)))
+        self.contrastive_weight = CONTRASTIVE_LAMBDA
+        return self
 
     @staticmethod
     def _timeline(b):
@@ -162,9 +188,50 @@ class TCNDelay(nn.Module):
             z = blk(z)
         z = self.final_norm(z.transpose(1, 2))                                # (B, L, C)
         z = torch.gather(z, 1, target_idx[..., None].expand(-1, -1, z.shape[-1]))
+        # Rappresentazione ai giorni target, conservata solo per il termine InfoNCE in training.
+        self._aux_z = z if (self.training and self.contrastive_weight) else None
         z = torch.cat([self.drop(z), last[:, None, :].expand(-1, N_STEPS, -1)], dim=-1)
         d_med, d_lo, d_hi = torch.stack([head(z[:, s]) for s, head in enumerate(self.heads)], 1).split(N_VI, -1)
         return ordered_quantiles(last, d_med, d_lo, d_hi)
+
+    def aux_loss(self, batch: dict, target_norm: torch.Tensor, valid: torch.Tensor) -> torch.Tensor:
+        """InfoNCE fra lo stato ai giorni target (meteo filtrato dai ritardi) e la variazione osservata.
+
+        Da chiamare subito dopo forward() in training. Una coppia per step con almeno un indice
+        valido; i target entrano solo qui, mai negli input. Si usa la variazione rispetto
+        all'ultimo valore osservato, non il livello, per non premiare la scorciatoia
+        "riconosco stagione e luogo". Non sono negativi gli altri step della stessa finestra e
+        le finestre della stessa area con periodo sovrapposto (quasi duplicati: falsi negativi).
+        Restano negativi la stessa area in periodi diversi e le altre aree: escludere tutta
+        l'area spingerebbe il modello a riconoscere l'area, la scorciatoia da evitare.
+        Senza metadati (Dataset sintetici) si esclude solo la stessa finestra.
+        """
+        from src.modeling.losses import info_nce
+        z = self._aux_z
+        if z is None:
+            raise RuntimeError("aux_loss richiede forward() in training con contrastive_aux attivo.")
+        n = z.shape[0]
+        if target_norm.shape != (n, N_STEPS, N_VI) or valid.shape != (n, N_STEPS, N_VI):
+            raise ValueError("aux_loss: target o maschera con shape non conforme.")
+        last = batch["last_clear_target_norm"]
+        valid = valid.bool()
+        delta = torch.where(valid, target_norm - last[:, None, :], torch.zeros_like(target_norm))
+        e_weather = self.proj_weather(z).reshape(n * N_STEPS, -1)
+        e_vi = self.proj_vi(torch.cat([delta, valid.to(delta.dtype)], dim=-1)).reshape(n * N_STEPS, -1)
+        keep = valid.any(-1).reshape(-1)
+        window = torch.arange(n, device=z.device)
+        excluded = window[:, None] == window[None, :]
+        areas, periods = batch.get("areas"), batch.get("periods")
+        if areas is not None and periods is not None:
+            if len(areas) != n or tuple(periods.shape) != (n, 2):
+                raise ValueError("aux_loss: metadati area/periodo non conformi al batch.")
+            codes = {a: i for i, a in enumerate(dict.fromkeys(areas))}
+            area = torch.tensor([codes[a] for a in areas], device=z.device)
+            start, end = periods.to(z.device).unbind(-1)
+            overlap = (start[:, None] <= end[None, :]) & (start[None, :] <= end[:, None])
+            excluded = excluded | ((area[:, None] == area[None, :]) & overlap)
+        excluded = excluded.repeat_interleave(N_STEPS, 0).repeat_interleave(N_STEPS, 1)[keep][:, keep]
+        return info_nce(e_weather[keep], e_vi[keep], self.logit_scale, excluded)
 
     def delay_parameters(self):
         return [m.delay_frac for m in self.modules() if isinstance(m, DelayConv1d)]

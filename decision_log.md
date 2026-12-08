@@ -913,3 +913,18 @@ Restano esplicitamente pendenti: ratifica supporto WIS, dipendenza selection/cal
 **Codice.** `CAMPAIGN_REFERENCES` nel registry, `PLAN_SHA256`, cap di 19 run in `campaign.complete`, test della campagna, del registry e del final protocol.
 
 **Da ratificare.** Lo `status` del piano resta una proposta: l'amendment va approvato dal gruppo insieme alla scelta definitiva delle famiglie.
+
+## A.2 — Ricetta A5 `contrastive_aux` per TCN-Delay in M2 (8 dicembre 2026)
+
+**Decisione.** M2 aggiunge la ricetta A5: TCN-Delay con loss di training pinball + 0,1 · InfoNCE fra lo stato ai giorni target e la variazione osservata degli indici (allineamento contrastivo stile CLIP), confrontata con il riferimento D di M1.
+
+**Motivazione.** Verificare se una rappresentazione del meteo allineata alla risposta della vegetazione migliora la previsione. È un intervento additivo, non una rimozione: entra nello slot M2 perché applica un solo intervento a una famiglia e segue la stessa regola di promozione (guadagno di S di almeno l'1%). Se viene promossa e D arriva in finale, nel report la versione con λ=0 è l'ablation del modello finale. L'amendment precede qualsiasi training scientifico.
+
+**Modifiche al piano** (`configs/experiment_plan.json`):
+- M2 `max_runs` da 4 a 5; variante A5 con parent D e parametri fissati (λ 0,1, dimensione 32, temperatura iniziale 0,07, input vegetazione = variazione dall'ultimo valore osservato, negativi esclusi = stessa finestra e stessa area con periodo sovrapposto).
+- Budget M1-M4: 20 training, 280 epoche, 44.240 step con batch 256 (88.480 con batch 128).
+- SHA-256 del piano: da `8764c0ce7d4a199dbfec10e8158883aa45d371f4f0b9eb13430da0bd96b37684` a `f92d990b077e47b69a3f0c896f256cf2ecb4527cb0549180834775f382d9116a`.
+
+**Codice.** Ricetta `contrastive_aux` in `ablations.py` (solo `tcn_delay`); `enable_contrastive` e `aux_loss` in `tcn_delay.py`; `info_nce` in `losses.py`; termine ausiliario solo in training in `run_epoch` (validation e checkpoint restano sulla sola pinball); area e periodo come metadati del batch in `contracts.py` (fuori da `MODEL_INPUT_KEYS`); A5 in `campaign_design.py`; cap di 20 run in `campaign.complete`; `PLAN_SHA256`; test dedicati in `tests/test_contrastive_aux.py` e aggiornamento dei test di campagna e final protocol. Nel menu interattivo, scegliendo TCN-Delay, si può addestrare anche la variante con la stessa ricetta e confrontarle sulla selection.
+
+**Da ratificare.** Lo `status` del piano resta una proposta: l'amendment, il budget aggiuntivo (+1 run, +8 epoche) e la scelta di λ vanno approvati dal gruppo.

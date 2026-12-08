@@ -122,24 +122,46 @@ def require_fit_loader(loader):
 
 
 class IndexedDataset(Dataset):
-    """Aggiunge l'ID alla copia del campione, non alla cache del preprocessing."""
+    """Aggiunge ID e area alla copia del campione, non alla cache del preprocessing.
+
+    Sono metadati: restano fuori da MODEL_INPUT_KEYS e non entrano mai nel forward.
+    Area e periodo servono solo a escludere i falsi negativi della loss contrastiva
+    (finestre della stessa area con periodi sovrapposti).
+    """
     def __init__(self, dataset):
         self.dataset = dataset
         root, ids = dataset_indices(dataset)
         self.sample_ids = [root.sample_ids[i] for i in ids]
+        area = getattr(root, "area", None)  # assente solo in Dataset sintetici dei test
+        self.areas = [str(area[i]) for i in ids] if area is not None else [None] * len(ids)
+        windows = getattr(root, "_windows", None)
+        # Periodo coperto (primo giorno di history, ultimo del future) in giorni dal 1970.
+        self.periods = ([(_day(windows[i].history_dates[0]), _day(windows[i].future_dates[-1])) for i in ids]
+                        if windows is not None else [None] * len(ids))
 
     def __len__(self):
         return len(self.dataset)
 
     def __getitem__(self, i):
-        return dict(self.dataset[i], sample_id=self.sample_ids[i])
+        return dict(self.dataset[i], sample_id=self.sample_ids[i], area=self.areas[i], period=self.periods[i])
 
 
 def collate_indexed(samples):
     from src.preprocessing.dataset import collate_greenearthnet
-    batch = collate_greenearthnet([{k: v for k, v in s.items() if k != "sample_id"} for s in samples])
+    meta = ("sample_id", "area", "period")
+    batch = collate_greenearthnet([{k: v for k, v in s.items() if k not in meta} for s in samples])
     batch["sample_ids"] = [s["sample_id"] for s in samples]
+    areas = [s["area"] for s in samples]
+    batch["areas"] = areas if all(a is not None for a in areas) else None
+    periods = [s["period"] for s in samples]
+    batch["periods"] = (torch.tensor(periods, dtype=torch.long) if all(p is not None for p in periods)
+                        else None)
     return batch
+
+
+def _day(value):
+    """Data (stringa ISO o datetime64) -> giorni dal 1970-01-01."""
+    return int(np.datetime64(str(value)[:10], "D").astype(np.int64))
 
 
 def make_loader(dataset, batch_size, *, shuffle=False, seed=42, num_workers=0):

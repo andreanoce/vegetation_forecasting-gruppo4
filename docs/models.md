@@ -95,7 +95,23 @@ Si rimuove una sola componente alla volta, mantenendo partizioni, scaler, seed, 
 | `no_attention` | TFT | Rimozione del blocco attention e del gate relativo, con bypass della query LSTM; VSN, LSTM, feed-forward e teste invariati (341.908 parametri). |
 | `no_calendar` | Migliore riferimento | Giorno dell'anno e sei armoniche azzerati in tutte le viste, con relative maschere costanti. |
 | `no_future_weather` | Stesso riferimento | Otto valori meteo futuri, maschere e aggregati meteo compact azzerati. Il meteo storico rimane. |
+| `contrastive_aux` | TCN-Delay | Intervento additivo, non una rimozione: la loss di training diventa pinball + 0,1 · InfoNCE (ricetta A5 di M2, dettagli sotto). Teste di proiezione aggiunte: 67.971 parametri contro 59.202 del riferimento. |
 | `fixed_delays` | TCN-Delay | Congela solo le posizioni iniziali dei tap (0, 7.5, 15, 22.5, 30 giorni nella configurazione base); i pesi del kernel e gli altri parametri continuano a essere appresi (57.912 parametri addestrabili nella configurazione base). Rimane l'interpolazione gaussiana: non equivale necessariamente a una TCN convenzionale con tap interi e dilatazione fissa. Non prevista fra le ablation M2 del piano. |
+
+### Variante contrastiva `contrastive_aux` (A5)
+
+Ispirata a CLIP: due rappresentazioni della stessa finestra vengono avvicinate in uno spazio comune, e allontanate da quelle delle altre finestre del batch, con la loss InfoNCE simmetrica sulla matrice di similarità N×N.
+
+- **Lato meteo:** lo stato della TCN ai tre giorni target (dopo l'ultimo LayerNorm, la stessa rappresentazione letta dalle teste), proiettato da un MLP in 32 dimensioni.
+- **Lato vegetazione:** la variazione dei tre indici rispetto all'ultimo valore osservato, con i flag di validità, proiettata da un MLP 6→64→32. Si usa la variazione e non il livello per non premiare la scorciatoia "riconosco stagione e luogo".
+- **Coppie e negativi:** una coppia per step con almeno un indice valido. Non sono negativi gli altri step della stessa finestra e le finestre della stessa area con periodo sovrapposto (quasi duplicati). Restano negativi la stessa area in periodi diversi e le altre aree: escludere l'intera area spingerebbe a riconoscere l'area. Area e periodo arrivano nel batch come metadati e non entrano mai nel forward.
+- **Valori fissati prima della campagna:** λ = 0,1, dimensione 32, temperatura iniziale 0,07 (apprendibile, con limite di scala 100 come in CLIP). Nessuna griglia su λ dentro M2.
+- **Leakage:** i target entrano solo nella loss di training. In inferenza le proiezioni non vengono usate: le predizioni dipendono soltanto dalla rete principale e non richiedono target.
+- **Confrontabilità:** a parità di seed la rete principale ha la stessa inizializzazione del riferimento (le proiezioni sono create dopo). La loss di validation, l'early stopping e la scelta del checkpoint usano la sola pinball; `history.json` registra a parte `aux_loss` e `aux_weight`.
+
+L'ipotesi è che una rappresentazione del meteo legata alla risposta della vegetazione generalizzi meglio a zone e anni nuovi. È un'ipotesi da verificare: la promozione in M2 dipende solo da S sulla selection, l'effetto su OOD-S/OOD-T si legge dopo il freeze. Dal menu interattivo, scegliendo TCN-Delay, si può addestrare la variante insieme al riferimento con la stessa ricetta e ottenere il confronto in `confronto_tcn_contrastive.csv` (indicativo, non sostituisce M2).
+
+Codice: [`tcn_delay.py`](../src/modeling/models/tcn_delay.py) (`enable_contrastive`, `aux_loss`), [`losses.py`](../src/modeling/losses.py) (`info_nce`), [`training.py`](../src/modeling/training.py) (`run_epoch`).
 
 Il masking avviene dopo il preprocessing, su copie dei tensori interessati. Rimuovere il calendario non elimina ogni possibile indizio stagionale; rimuovere il meteo futuro mantiene nubi, calendario e posizioni dei target. Non vengono combinate più ablation nella stessa ricetta. `--ablation none` mantiene le architetture di riferimento. Le ricette sono registrate nel checkpoint e non possono essere cambiate al reload.
 

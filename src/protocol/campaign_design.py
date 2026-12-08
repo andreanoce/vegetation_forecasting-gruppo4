@@ -54,7 +54,8 @@ def stage_recipes(plan, stage, previous, *, smoke=False):
     elif stage=='M2':
         parent=best(previous['M1'])['recipe']['ref']
         result=[ref_recipe(plan,stage,ref,id,ablation=flag) for id,ref,flag in (
-            ('A1','C','no_decay'),('A2','T','no_attention'),('A3',parent,'no_calendar'),('A4',parent,'no_future_weather'))]
+            ('A1','C','no_decay'),('A2','T','no_attention'),('A3',parent,'no_calendar'),('A4',parent,'no_future_weather'),
+            ('A5','D','contrastive_aux'))]
     elif stage=='M3':
         chosen=promote_m2(plan,previous)
         reduced=next(s for s in plan['stages'] if s['id']=='M3')['reduced_capacity']
