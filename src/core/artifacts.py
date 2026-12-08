@@ -22,7 +22,7 @@ def write_json(path, value):
     path = Path(path)
     raw = json.dumps(value, indent=2, allow_nan=False) + '\n'
     tmp = path.with_name(f'.json-{uuid4().hex}.tmp')
-    stream = tmp.open('x', encoding='utf-8')
+    stream = tmp.open('x', encoding='utf-8', newline='\n')
     try:
         with stream:
             stream.write(raw)

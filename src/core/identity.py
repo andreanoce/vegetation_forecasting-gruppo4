@@ -18,7 +18,7 @@ def code_identity():
     for path in sorted(paths, key=lambda p: p.relative_to(PROJECT_ROOT).as_posix()):
         relative = path.relative_to(PROJECT_ROOT).as_posix()
         h.update(relative.encode("utf-8") + b"\0")
-        h.update(bytes.fromhex(sha256(path)))
+        h.update(hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).digest())
 
     def git(*args):
         try:
