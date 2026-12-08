@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 import torch
 from torch import nn
-from src.data.contracts import model_inputs, supervised_mask, validate_output, prediction_diagnostics
+from src.preprocessing.contracts import model_inputs, supervised_mask, validate_output, prediction_diagnostics
 try:
     from tqdm import tqdm
 except ImportError:
@@ -42,7 +42,7 @@ DEFAULT_SUMMARY_METRICS = (
     "mpiw",
     "quantile_crossing_rate",
 )
-# Il confine del forward e' ora la allowlist di src.Eval.contracts.model_inputs.
+# Il confine del forward e' ora la allowlist di src.preprocessing.contracts.model_inputs.
 
 
 def _to_numpy(arr: Any, dtype: Any | None = None) -> np.ndarray:

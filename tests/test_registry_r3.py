@@ -6,7 +6,8 @@ import unittest
 from unittest.mock import patch
 
 import run_campaign
-from Modelli import ablations, main, pipeline, training
+from Modelli import main, pipeline
+from src.modeling import ablations, training
 from Modelli import experiment_manifest as manifest
 from Modelli import final_protocol as final_contract
 from scripts import final_protocol as final_cli

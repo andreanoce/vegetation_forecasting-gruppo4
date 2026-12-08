@@ -1,7 +1,7 @@
 """tft: architettura di Gabriele Di Marzio (dbc403f6).
 
 Adattamento A.5.1a: input del Data Contract, teste residuali con ultimo valore
-normalizzato comune, trainer condiviso in Modelli.training.
+normalizzato comune, trainer condiviso in src.modeling.training.
 Le scelte architetturali restano candidate sperimentali.
 """
 
@@ -17,8 +17,8 @@ from src.config import PROJECT_ROOT
 from torch.nn.utils.rnn import pack_padded_sequence, pad_packed_sequence
 
 from src.modeling.models.cnn_grud import meteo_columns, VEGETATION_INDEX_COLUMNS
-from src.data.scaler import ArcsinhScaler
-from src.data.contracts import adapt_daily_batch
+from src.preprocessing.scaler import ArcsinhScaler
+from src.preprocessing.contracts import adapt_daily_batch
 from src.modeling.ablations import configure_model, mask_features
 from src.modeling.quantiles import ordered_quantiles
 
@@ -131,7 +131,7 @@ def days_since_observed(m: torch.Tensor) -> torch.Tensor:
 
 class TFT(nn.Module):
     name = NAME
-    output_is_normalized = True      # contratto di src.Eval.evaluate_model
+    output_is_normalized = True      # contratto di src.evaluation.evaluate_model
 
     def __init__(self, feature_names: list[str], scaler: ArcsinhScaler, hidden=64, heads=1,
                  dropout=0.1, n_steps=3):

@@ -8,7 +8,7 @@ from typing import Any, Iterable, Mapping, Sequence, Union
 import numpy as np
 import torch
 from torch import nn
-from src.data.contracts import require_fit_loader, supervised_mask
+from src.preprocessing.contracts import require_fit_loader, supervised_mask
 from src.evaluation.report_metrics import _validate_quantiles
 
 # Fallback autonomo per lavorare sul branch 'evaluation' prima del merge con 'preprocessing'

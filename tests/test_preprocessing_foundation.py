@@ -12,11 +12,11 @@ import numpy as np
 import torch
 
 from src import config
-from src.Prep.dataset import GreenEarthNetDataset, collate_greenearthnet, create_dataloader
-from src.Prep.preprocessing import preprocess_window, apply_weather_sensor_dropout
-from src.Prep.raw_data import RawArea, find_npz_files
-from src.Prep.scaler import ArcsinhScaler
-from src.Prep.splitting import SplitPolicy, classify_train_window
+from src.preprocessing.dataset import GreenEarthNetDataset, collate_greenearthnet, create_dataloader
+from src.preprocessing.preprocessing import preprocess_window, apply_weather_sensor_dropout
+from src.preprocessing.raw_data import RawArea, find_npz_files
+from src.preprocessing.scaler import ArcsinhScaler
+from src.preprocessing.splitting import SplitPolicy, classify_train_window
 from scripts.orchestrator import verify_batch
 from fixtures_preprocessing import example, object_array, synthetic_policy, write_area
 
@@ -259,7 +259,7 @@ class TestDataIntegration(unittest.TestCase):
         custom = Path(self.temp.name) / "external"
         custom.mkdir()
         (custom / 'alias.npz').symlink_to(self.val / 'VAL.npz')
-        with patch("src.Prep.dataset.RawArea") as reader:
+        with patch("src.preprocessing.dataset.RawArea") as reader:
             for split in ("val_id", "id", "ood_s", "ood-t"):
                 with self.subTest(split=split), self.assertRaisesRegex(ValueError, "doppio freeze"):
                     GreenEarthNetDataset(split, scaler=scaler)

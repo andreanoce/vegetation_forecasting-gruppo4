@@ -43,9 +43,9 @@ def inference_command(args, root):
 
 
 def check_batches(args, data_root):
-    from src.data.batch_validation import verify_batch
-    from src.data.dataset import GreenEarthNetDataset
-    from src.data.contracts import make_loader
+    from src.preprocessing.batch_validation import verify_batch
+    from src.preprocessing.dataset import GreenEarthNetDataset
+    from src.preprocessing.contracts import make_loader
     from src.protocol.experiment_manifest import check_partition, split_fixed_validation, SUBSET_SEED
     if args.save_scaler is not None:
         target = output_path(args.save_scaler, data_root)

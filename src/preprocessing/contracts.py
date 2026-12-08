@@ -88,7 +88,7 @@ def prediction_diagnostics(pred):
 
 def dataset_indices(dataset):
     """Risolvi Subset e wrapper espliciti fino al Dataset comune."""
-    from src.data.dataset import GreenEarthNetDataset
+    from src.preprocessing.dataset import GreenEarthNetDataset
     if isinstance(dataset, IndexedDataset):
         return dataset_indices(dataset.dataset)
     if isinstance(dataset, Subset):
@@ -136,7 +136,7 @@ class IndexedDataset(Dataset):
 
 
 def collate_indexed(samples):
-    from src.data.dataset import collate_greenearthnet
+    from src.preprocessing.dataset import collate_greenearthnet
     batch = collate_greenearthnet([{k: v for k, v in s.items() if k != "sample_id"} for s in samples])
     batch["sample_ids"] = [s["sample_id"] for s in samples]
     return batch

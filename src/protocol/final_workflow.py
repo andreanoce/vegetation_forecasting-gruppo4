@@ -32,7 +32,7 @@ def start_dir(path, protected=()):
 
 def population(dataset, allowed):
     """Stesso calcolo raw di P.5.4, anche per la fase V autorizzata."""
-    from src.data.contracts import dataset_indices, dataset_provenance
+    from src.preprocessing.contracts import dataset_indices, dataset_provenance
     from src.evaluation import official
     from src.config import FEATURE_NAMES
     root,idx=dataset_indices(dataset)
@@ -53,7 +53,7 @@ def population(dataset, allowed):
 
 def ridge_inputs(dataset):
     """Nessuna etichetta entra nel forward Ridge, anche nel custom hidden."""
-    from src.data.contracts import dataset_indices
+    from src.preprocessing.contracts import dataset_indices
     root,idx=dataset_indices(dataset)
     xs,last=[],[]
     for i in idx:
@@ -147,7 +147,7 @@ def _freeze_selection(approval, out, current, a, c, cpath, m5_pins):
 
 def evaluate_neural(model,dataset,scaler,device,batch,pop):
     from src.evaluation.evaluator import evaluate_model
-    from src.data.contracts import make_loader
+    from src.preprocessing.contracts import make_loader
     r=evaluate_model(model,make_loader(dataset,batch),scaler=scaler,device=device,return_predictions=True)
     from src.evaluation.report_schema import require_current_report
     require_current_report(r)
@@ -159,7 +159,7 @@ def evaluate_neural(model,dataset,scaler,device,batch,pop):
 
 
 def internal_datasets(scaler, manifest):
-    from src.data.dataset import GreenEarthNetDataset
+    from src.preprocessing.dataset import GreenEarthNetDataset
     from src.protocol.experiment_manifest import split_fixed_validation
     ds=GreenEarthNetDataset('train_val',scaler=scaler,climate_dropout_prob=0,weather_dropout_prob=0)
     sel,cal=split_fixed_validation(ds,manifest)
@@ -180,7 +180,7 @@ def calibrate(selection, digest, out):
 
 
 def _calibrate(sp, s, digest, out):
-    from src.data.scaler import ArcsinhScaler
+    from src.preprocessing.scaler import ArcsinhScaler
     from src.modeling.training import load_checkpoint
     from src.modeling.calibration import fit_interval_scale, scale_intervals, SCHEME, NOMINAL
     manifest=load_manifest();verify_metadata_snapshot(manifest)
@@ -260,7 +260,7 @@ def _calibrate(sp, s, digest, out):
 
 def load_endpoints(fp,final,sp,selection):
     from src.modeling.training import load_checkpoint
-    from src.data.scaler import ArcsinhScaler
+    from src.preprocessing.scaler import ArcsinhScaler
     from src.evaluation.baselines import DeterministicPersistenceBaseline, ProbabilisticPersistenceBaseline
     scaler=ArcsinhScaler.from_json(sp.parent/'scaler.json');device=select_device(final['device'])
     neural={}
@@ -326,7 +326,7 @@ def _evaluate_official(fp, final, sp, s, digest, retry_reason):
                **f.frozen_metric_identity())
     write_json(out/'session.json',state);t0=time.perf_counter()
     try:
-        from src.data.dataset import GreenEarthNetDataset
+        from src.preprocessing.dataset import GreenEarthNetDataset
         verify_metadata_snapshot(load_manifest())
         scaler,device,models,ridge,bank=load_endpoints(fp,final,sp,s)
         rows,areas,boots=[],[],[];counts={}
@@ -371,8 +371,8 @@ def predict_hidden(final_path,digest,data_dir,out,*,execute=False,trusted_npz=Fa
     dest=output_path(out,DATA_DIR,root)
     require(not any(paths_overlap(dest, p.parent) for p in (fp,sp)),
             'Output hidden sovrapposto a un freeze.')
-    from src.data.dataset import GreenEarthNetDataset
-    from src.data.contracts import dataset_indices,make_loader
+    from src.preprocessing.dataset import GreenEarthNetDataset
+    from src.preprocessing.contracts import dataset_indices,make_loader
     from src.evaluation.evaluator import evaluate_model
     scaler,device,models,ridge,bank=load_endpoints(fp,final,sp,s)
     ds=GreenEarthNetDataset('custom',data_dir=root,scaler=scaler,climate_dropout_prob=0,weather_dropout_prob=0,

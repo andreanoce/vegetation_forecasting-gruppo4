@@ -8,8 +8,8 @@ from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
-from src.Eval.advanced_metrics import (summarize, lead_bins, paired_area_bootstrap, PROB_KEYS)
-from src.Eval.report_schema import METRIC_SCHEMA, WINDOW_COUNT_FIELDS, WINDOW_COUNTS_SCHEMA
+from src.evaluation.advanced_metrics import (summarize, lead_bins, paired_area_bootstrap, PROB_KEYS)
+from src.evaluation.report_schema import METRIC_SCHEMA, WINDOW_COUNT_FIELDS, WINDOW_COUNTS_SCHEMA
 from scripts.run_advanced_evaluation import (build_tables, verify_record, validation_rows, execute, source_sessions, population_from_dataset, TABLES, SCHEMA,
                                             RIDGE_NAMES, POINT_ONLY)
 from scripts.verify_advanced_evaluation import verify
@@ -193,8 +193,8 @@ class TestAdvancedEvaluationP54(unittest.TestCase):
             history_dates=np.array(['2018-01-01','2018-01-02','2018-01-03'],dtype='datetime64[D]'),
             target_dates=np.array(['2018-01-08','2018-01-14','2018-02-07'],dtype='datetime64[D]'),positions=np.array([4,10,34]))
         root=SimpleNamespace(split='train_val',_windows=[w],area=['a'],climate=['Csa'],sample_ids=['id'])
-        with patch('src.Eval.contracts.dataset_indices',return_value=(root,[0])), \
-                patch('src.Eval.contracts.dataset_provenance',return_value={'split':'train_val'}):
+        with patch('src.preprocessing.contracts.dataset_indices',return_value=(root,[0])), \
+                patch('src.preprocessing.contracts.dataset_provenance',return_value={'split':'train_val'}):
             p=population_from_dataset(root)
             np.testing.assert_array_equal(p['days'],[[5,11,35]])
             np.testing.assert_array_equal(p['last'],[[.25,.5,np.nan]])

@@ -10,8 +10,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from src.Eval.official import OFFICIAL_METRICS_PATH, OFFICIAL_SHA256
-from src.Eval.report_metrics import compute_all_metrics, compute_metrics_slice
+from src.evaluation.official import OFFICIAL_METRICS_PATH, OFFICIAL_SHA256
+from src.evaluation.report_metrics import compute_all_metrics, compute_metrics_slice
 
 Q = (0.1, 0.5, 0.9)
 VIS = ("NDVI", "GNDVI", "EVI")

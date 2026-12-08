@@ -11,7 +11,7 @@ from Modelli import main, pipeline, session_recovery
 from Modelli.advanced_protocol import file_sha256
 from scripts import orchestrator
 from src.core import artifacts, paths, runtime
-from src.data.batch_validation import verify_batch
+from src.preprocessing.batch_validation import verify_batch
 from src.modeling import integrated
 
 

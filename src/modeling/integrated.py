@@ -16,9 +16,9 @@ from src.protocol.experiment_manifest import (
 from src.modeling.training import fit_model, load_checkpoint
 from src.evaluation.baselines import DeterministicPersistenceBaseline, ProbabilisticPersistenceBaseline
 from src.evaluation.evaluator import build_comparison_table
-from src.data.contracts import make_loader
-from src.data.dataset import GreenEarthNetDataset
-from src.data.scaler import ArcsinhScaler
+from src.preprocessing.contracts import make_loader
+from src.preprocessing.dataset import GreenEarthNetDataset
+from src.preprocessing.scaler import ArcsinhScaler
 from src.config import DATA_DIR
 from src.core.paths import create_run_dir
 from src.core.runtime import select_device, set_seed

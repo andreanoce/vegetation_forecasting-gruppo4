@@ -6,9 +6,9 @@ import unittest
 
 from src.config import PROJECT_ROOT
 from src.core.artifacts import sha256
-from src.data import scaler
+from src.preprocessing import scaler
 from src.evaluation import official, ridge_runner
-from src.modeling import calibration, registry
+from src.modeling import registry
 from src.modeling.models import cnn_grud, tft
 from src.protocol import experiment_manifest
 
@@ -16,12 +16,6 @@ from src.protocol import experiment_manifest
 class TestMigrationR3(unittest.TestCase):
     def test_historical_and_canonical_imports_share_modules(self):
         names = {
-            "src.Prep.dataset": "src.data.dataset",
-            "src.Prep.raw_data": "src.data.raw_data",
-            "src.Eval.contracts": "src.data.contracts",
-            "src.Eval.evaluator": "src.evaluation.evaluator",
-            "src.Eval.official": "src.evaluation.official",
-            "Modelli.training": "src.modeling.training",
             "Modelli.final_protocol": "src.protocol.final_protocol",
             "Modelli.main": "src.cli.train",
             "scripts.final_protocol": "src.cli.final_protocol",
@@ -37,8 +31,7 @@ class TestMigrationR3(unittest.TestCase):
         references = {
             b"cModelli.cnn_grud\nCNNGRUD\n.": cnn_grud.CNNGRUD,
             b"cModelli.tft\nTFT\n.": tft.TFT,
-            b"cModelli.calibration\nCalibratedModel\n.": calibration.CalibratedModel,
-            b"csrc.Prep.scaler\nArcsinhScaler\n.": scaler.ArcsinhScaler,
+            b"csrc.preprocessing.scaler\nArcsinhScaler\n.": scaler.ArcsinhScaler,
         }
         for serialized, expected in references.items():
             self.assertIs(pickle.loads(serialized), expected)
@@ -47,6 +40,6 @@ class TestMigrationR3(unittest.TestCase):
         self.assertEqual(cnn_grud.CKPT, PROJECT_ROOT / "Modelli/checkpoints/cnn_grud_best.pt")
         self.assertEqual(tft.CKPT, PROJECT_ROOT / "Modelli/checkpoints/tft_best.pt")
         self.assertEqual(experiment_manifest.MANIFEST_PATH, PROJECT_ROOT / "configs/split_manifest.json")
-        self.assertEqual(official.OFFICIAL_METRICS_PATH, PROJECT_ROOT / "src/Eval/metrics.py")
+        self.assertEqual(official.OFFICIAL_METRICS_PATH, PROJECT_ROOT / "src/evaluation/metrics.py")
         self.assertEqual(sha256(official.OFFICIAL_METRICS_PATH), official.OFFICIAL_SHA256)
         self.assertEqual(ridge_runner.runner_sha256(), sha256(Path(ridge_runner.__file__)))

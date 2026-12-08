@@ -9,11 +9,11 @@ import numpy as np
 import torch
 
 from src import config
-from src.Prep.dataset import GreenEarthNetDataset, create_dataloader
-from src.Prep.preprocessing import preprocess_window
-from src.Prep.raw_data import RawArea
-from src.Prep.scaler import ArcsinhScaler
-from src.Prep.splitting import SplitPolicy
+from src.preprocessing.dataset import GreenEarthNetDataset, create_dataloader
+from src.preprocessing.preprocessing import preprocess_window
+from src.preprocessing.raw_data import RawArea
+from src.preprocessing.scaler import ArcsinhScaler
+from src.preprocessing.splitting import SplitPolicy
 from fixtures_preprocessing import example, write_area, object_array, synthetic_policy
 
 

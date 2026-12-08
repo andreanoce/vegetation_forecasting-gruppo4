@@ -16,7 +16,7 @@ from src.evaluation.endpoints import RIDGE_NAMES as NAMES
 
 def extract(dataset, *, fit=False):
     """Accesso alle finestre gia' validate dalla Foundation, non nuova lettura NPZ."""
-    from src.data.contracts import dataset_indices, dataset_provenance
+    from src.preprocessing.contracts import dataset_indices, dataset_provenance
     root, idx = dataset_indices(dataset)
     if root.split not in (('train',) if fit else ('train_val',)):
         raise ValueError('Partizione non autorizzata per P.5.3.')
@@ -54,7 +54,7 @@ def execute(a):
                                              check_partition, split_fixed_validation)
     from src.protocol.advanced_protocol import sample_subset
     from src.core.identity import code_identity
-    from src.data.dataset import GreenEarthNetDataset
+    from src.preprocessing.dataset import GreenEarthNetDataset
     from src.config import DATA_DIR, CLIMATE_TO_IDX
     from src.evaluation.evaluator import build_comparison_table
     from src.evaluation.report_metrics import compute_all_metrics
@@ -99,7 +99,7 @@ def execute(a):
                     or ck['runner_sha256'] != state['runner_sha256']):
                 raise ValueError('Checkpoint Ridge: ricetta, codice o scaler non coincidono.')
             # Controllo degli ID del fit, senza ricalcolare feature, target o coefficienti.
-            from src.data.contracts import dataset_provenance
+            from src.preprocessing.contracts import dataset_provenance
             ds = GreenEarthNetDataset('train', scaler=scaler, climate_dropout_prob=0, weather_dropout_prob=0)
             check_partition(ds, manifest, 'fit')
             if dataset_provenance(sample_subset(ds, a.limit, SUBSET_SEED), fit=True) != ck['fit']:

@@ -5,7 +5,7 @@ import json
 from collections import Counter
 
 from src.config import resolve_dataset_folder
-from src.data.splitting import PARTITIONS, SplitPolicy
+from src.preprocessing.splitting import PARTITIONS, SplitPolicy
 
 
 def main() -> None:

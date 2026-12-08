@@ -10,8 +10,8 @@ import numpy as np
 import torch
 
 from src import config
-from src.data.raw_data import RawArea, find_npz_files
-from src.data.splitting import SplitPolicy
+from src.preprocessing.raw_data import RawArea, find_npz_files
+from src.preprocessing.splitting import SplitPolicy
 
 ArrayOrTensor = Union[np.ndarray, torch.Tensor]
 _MODE = "standardization_arcsinh"

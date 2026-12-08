@@ -12,7 +12,7 @@ import torch
 from src.core.identity import code_identity
 from src.core.runtime import select_device, set_seed
 from src.config import FEATURE_NAMES
-from src.data.contracts import make_loader, dataset_provenance
+from src.preprocessing.contracts import make_loader, dataset_provenance
 from src.modeling.training import (load_checkpoint, load_model_module, observed_vi_mean,
                               run_epoch, save_checkpoint)
 from src.protocol.advanced_protocol import (reconstruct_fit, reconstruct_validation, eligible_climates,

@@ -1,7 +1,7 @@
 """Identita' fissa delle partizioni (fit / selection / calibration), senza dipendere dal seed del modello.
 
 Protocollo dei docenti: aree crop >= 60%, 20% casuale delle finestre come validation interna,
-divisa a meta' in selection e calibration (src.Prep.splitting, scripts/build_experiment_manifest.py).
+divisa a meta' in selection e calibration (src.preprocessing.splitting, scripts/build_experiment_manifest.py).
 """
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from torch.utils.data import Subset
 from src.config import (
     CALIBRATION_FRACTION_OF_VAL, FORECAST_CLEAR_SKY_STEPS, PROJECT_ROOT, TARGET_NAMES, resolve_dataset_folder,
 )
-from src.data.contracts import dataset_indices, dataset_provenance
+from src.preprocessing.contracts import dataset_indices, dataset_provenance
 from src.modeling.registry import CAMPAIGN_REFERENCES
 from src.protocol.manifest_builder import build
 

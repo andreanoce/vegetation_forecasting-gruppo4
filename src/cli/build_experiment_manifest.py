@@ -1,7 +1,7 @@
 """Manifest congelato dello split interno, costruito solo dai metadati JSON del train ufficiale.
 
 Aree crop >= 60% (configs/train_tiles_crop60.txt, elenco dei docenti) e validation interna
-temporale (~20% delle finestre filtrate), divisa a meta' in selection e calibration (src.Prep.splitting).
+temporale (~20% delle finestre filtrate), divisa a meta' in selection e calibration (src.preprocessing.splitting).
 Non apre array, target, ID/OOD o future_noise.
 
     python -m scripts.build_experiment_manifest --data DATA --out configs/split_manifest.json

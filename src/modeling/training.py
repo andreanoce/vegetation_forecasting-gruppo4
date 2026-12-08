@@ -12,9 +12,9 @@ import torch
 
 from src.config import FEATURE_NAMES, TARGET_NAMES, QUANTILES
 from src.core.identity import code_identity
-from src.data.scaler import ArcsinhScaler
-from src.data.splitting import SplitPolicy
-from src.data.contracts import (dataset_indices, dataset_provenance, model_inputs,
+from src.preprocessing.scaler import ArcsinhScaler
+from src.preprocessing.splitting import SplitPolicy
+from src.preprocessing.contracts import (dataset_indices, dataset_provenance, model_inputs,
                                 require_fit_loader, supervised_mask, validate_output)
 from src.modeling.losses import MaskedPinballLoss
 

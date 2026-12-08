@@ -6,8 +6,8 @@ import math
 import numpy as np
 from torch.utils.data import Subset
 
-from src.data.contracts import dataset_indices, dataset_provenance
-from src.data.dataset import GreenEarthNetDataset
+from src.preprocessing.contracts import dataset_indices, dataset_provenance
+from src.preprocessing.dataset import GreenEarthNetDataset
 from src.core.artifacts import sha256 as file_sha256
 
 from src.protocol.experiment_manifest import (recipe_manifest, verify_metadata_snapshot,

@@ -8,17 +8,18 @@ import numpy as np
 import torch
 
 from src.config import FEATURE_NAMES
-from src.Prep.scaler import ArcsinhScaler
-from src.Prep.preprocessing import preprocess_window
-from src.Prep.dataset import collate_greenearthnet
-from src.Eval.contracts import adapt_daily_batch, model_inputs, prediction_diagnostics, validate_output
-from src.Eval import (DeterministicPersistenceBaseline, ProbabilisticPersistenceBaseline,
-                      MaskedPinballLoss, compute_all_metrics, evaluate_model,
-                      save_evaluation_results, build_comparison_table)
-from src.Eval.plots import _plot_grouped_bars
+from src.preprocessing.scaler import ArcsinhScaler
+from src.preprocessing.preprocessing import preprocess_window
+from src.preprocessing.dataset import collate_greenearthnet
+from src.preprocessing.contracts import adapt_daily_batch, model_inputs, prediction_diagnostics, validate_output
+from src.evaluation.baselines import DeterministicPersistenceBaseline, ProbabilisticPersistenceBaseline
+from src.evaluation.evaluator import evaluate_model, save_evaluation_results, build_comparison_table
+from src.evaluation.report_metrics import compute_all_metrics
+from src.modeling.losses import MaskedPinballLoss
+from src.evaluation.plots import _plot_grouped_bars
 from Modelli import cnn_grud, tcn_delay, tft, tsmixer
-from Modelli.training import run_epoch, load_checkpoint, save_checkpoint
-from src.Prep.splitting import SplitPolicy
+from src.modeling.training import run_epoch, load_checkpoint, save_checkpoint
+from src.preprocessing.splitting import SplitPolicy
 
 
 def synthetic(scaler, length=7, future_len=5, has_target=True, never_observed=False):
@@ -219,7 +220,7 @@ class TestA51(unittest.TestCase):
 
     def test_replay_neural_forward_checks_exported_values(self):
         from run_campaign import verify_neural_forward
-        from src.Prep.dataset import GreenEarthNetDataset
+        from src.preprocessing.dataset import GreenEarthNetDataset
 
         class SyntheticSelection(GreenEarthNetDataset):
             def __init__(self, examples):

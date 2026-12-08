@@ -14,10 +14,10 @@ from src.config import (
     SEED, FEATURE_NAMES, WEATHER_COLS, CLIMATE_DROPOUT_PROB, WEATHER_DROPOUT_PROB,
     TRAIN_FAMILY_SPLITS, SPLIT_SUBFOLDER_NAMES, resolve_dataset_folder,
 )
-from src.data.preprocessing import apply_weather_sensor_dropout, preprocess_window
-from src.data.raw_data import RawArea, RawWindow, checked_source_file, find_npz_files
-from src.data.scaler import ArcsinhScaler
-from src.data.splitting import PARTITIONS_BY_SPLIT, SplitPolicy, _to_iso_date
+from src.preprocessing.preprocessing import apply_weather_sensor_dropout, preprocess_window
+from src.preprocessing.raw_data import RawArea, RawWindow, checked_source_file, find_npz_files
+from src.preprocessing.scaler import ArcsinhScaler
+from src.preprocessing.splitting import PARTITIONS_BY_SPLIT, SplitPolicy, _to_iso_date
 from src.core.paths import paths_overlap
 
 # Alias mantenuto per gli script diagnostici precedenti.

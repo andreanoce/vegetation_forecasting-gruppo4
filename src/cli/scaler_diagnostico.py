@@ -5,7 +5,7 @@ import argparse
 import numpy as np
 
 from src.config import FEATURE_NAMES, TARGET_NAMES
-from src.data.scaler import ArcsinhScaler
+from src.preprocessing.scaler import ArcsinhScaler
 
 
 def main() -> None:

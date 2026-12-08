@@ -4,7 +4,7 @@
 import numpy as np
 import pytest
 
-from src.Eval.advanced_metrics import (
+from src.evaluation.advanced_metrics import (
     summarize,
     paired_area_bootstrap,
     PROB_KEYS,

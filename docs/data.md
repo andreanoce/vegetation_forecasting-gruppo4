@@ -26,7 +26,7 @@ Il train ufficiale contiene 104.699 finestre. I conteggi seguenti provengono dal
 | Escluse | 53.280 | 76 | Aree fuori elenco (49.401) e finestre a cavallo del taglio (3.879) |
 | **Train ufficiale** | **104.699** | — | |
 
-Le aree non vanno sommate fra partizioni: la stessa area contribuisce al fit con il periodo storico e alla validation con quello recente. Tre aree (30UXD, 31TCN, 33VWE) hanno dati solo nel periodo del fit; 34TFP solo in quello della validation, e con essa la classe Dfa. Selection e calibration sono divise per finestra con SHA-256 di (seed 42, salt `calibration`, nome del file di area, indice), identico su ogni macchina e indipendente dai seed dei modelli (`src/data/splitting.py`). I nomi e gli ID esatti delle partizioni sono registrati in [`configs/split_manifest.json`](../configs/split_manifest.json); il subset seed 2026 dei sottoinsiemi diagnostici è indipendente dai seed dei modelli.
+Le aree non vanno sommate fra partizioni: la stessa area contribuisce al fit con il periodo storico e alla validation con quello recente. Tre aree (30UXD, 31TCN, 33VWE) hanno dati solo nel periodo del fit; 34TFP solo in quello della validation, e con essa la classe Dfa. Selection e calibration sono divise per finestra con SHA-256 di (seed 42, salt `calibration`, nome del file di area, indice), identico su ogni macchina e indipendente dai seed dei modelli (`src/preprocessing/splitting.py`). I nomi e gli ID esatti delle partizioni sono registrati in [`configs/split_manifest.json`](../configs/split_manifest.json); il subset seed 2026 dei sottoinsiemi diagnostici è indipendente dai seed dei modelli.
 
 | Split ufficiale | Finestre nello snapshot | Scopo |
 |---|---:|---|
@@ -97,7 +97,7 @@ I valori numerici sono float32 salvo le eccezioni indicate. `collate_greenearthn
 
 L'output comune ha shape `(B,3,3,3)`: batch, acquisizione futura, indice vegetativo, quantile (0.1, 0.5, 0.9). Le reti producono valori nella scala target normalizzata; le baseline producono valori nella scala originale. L'evaluator verifica forma, finitezza e ordine dei quantili e applica l'inversa quando necessario.
 
-`model_inputs` in [`src/data/contracts.py`](../src/data/contracts.py) separa gli input ammessi da target, maschere di supervisione, identificativi e appartenenza alla validation. Questi ultimi non entrano nel forward. `IndexedDataset` aggiunge `sample_ids` per mantenere l'allineamento delle predizioni con area, clima, target e date. Il preprocessing è lazy, i dati grezzi sono in RAM, la cache trasformata è opzionale; si consiglia inizialmente `num_workers=0`.
+`model_inputs` in [`src/preprocessing/contracts.py`](../src/preprocessing/contracts.py) separa gli input ammessi da target, maschere di supervisione, identificativi e appartenenza alla validation. Questi ultimi non entrano nel forward. `IndexedDataset` aggiunge `sample_ids` per mantenere l'allineamento delle predizioni con area, clima, target e date. Il preprocessing è lazy, i dati grezzi sono in RAM, la cache trasformata è opzionale; si consiglia inizialmente `num_workers=0`.
 
 ### Lead e gap: due origini temporali
 
@@ -111,4 +111,4 @@ Il formato `custom` ammette future con 18 colonne e finestre senza target, se ti
 
 La separazione fra partizioni è logica: il Dataset può caricare in memoria gli array completi di un file di area, ma durante la selezione non usa le etichette riservate per loss, metriche o fit. Le protezioni del runner non sono una sandbox contro accessi manuali al dataset.
 
-Codice di riferimento: [`src/data/`](../src/data/), [`src/config.py`](../src/config.py), [`src/data/contracts.py`](../src/data/contracts.py), [`src/protocol/experiment_manifest.py`](../src/protocol/experiment_manifest.py). Per risultati esplorativi e verifiche: [EDA](eda.md) e [esperimenti](experiments.md).
+Codice di riferimento: [`src/preprocessing/`](../src/preprocessing/), [`src/config.py`](../src/config.py), [`src/preprocessing/contracts.py`](../src/preprocessing/contracts.py), [`src/protocol/experiment_manifest.py`](../src/protocol/experiment_manifest.py). Per risultati esplorativi e verifiche: [EDA](eda.md) e [esperimenti](experiments.md).

@@ -17,7 +17,7 @@ from src.config import (
     COV_COLS, FEATURE_NAMES, HIST_TARGET_COLS, HISTORY_CLEAR_SKY_STEPS,
     FORECAST_CLEAR_SKY_STEPS, TARGET_NAMES, TEMPORAL_COLS,
 )
-from src.data.splitting import SplitPolicy, _to_iso_date
+from src.preprocessing.splitting import SplitPolicy, _to_iso_date
 
 
 def find_npz_files(folder: Path, *, trusted_root: Path | None = None) -> list[Path]:

@@ -14,7 +14,7 @@ from torch.utils.data import Dataset, Subset
 
 from Modelli import experiment_manifest as em
 from Modelli import advanced_protocol as ap
-from src.Eval.contracts import dataset_provenance
+from src.preprocessing.contracts import dataset_provenance
 from scripts.build_experiment_manifest import describe, FOLDER
 
 
@@ -59,7 +59,7 @@ class TestExperimentManifest(unittest.TestCase):
                          'partitions': {k: describe(v) for k,v in self.parts.items()}}
         self.train = MetaDataset('train', self.parts['fit'], self.manifest)
         self.val = {'train_val': MetaDataset('train_val', val, self.manifest)}
-        p = patch('src.Prep.dataset.GreenEarthNetDataset', MetaDataset)
+        p = patch('src.preprocessing.dataset.GreenEarthNetDataset', MetaDataset)
         p.start(); self.addCleanup(p.stop)
 
     def recipe(self, seed=42, limit=8):

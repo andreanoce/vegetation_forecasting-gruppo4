@@ -17,7 +17,7 @@ TABLES = ('metrics.csv', 'area_stats.csv', 'paired_area_bootstrap.csv', 'compari
 
 def population_from_dataset(dataset):
     """Ricostruzione indipendente di ID, target, anchor e lead fisico dalle finestre Foundation."""
-    from src.data.contracts import dataset_indices, dataset_provenance
+    from src.preprocessing.contracts import dataset_indices, dataset_provenance
     from src.config import CLIMATE_TO_IDX, FEATURE_NAMES
     from src.evaluation import official
     root, ids = dataset_indices(dataset)
@@ -41,7 +41,7 @@ def population_from_dataset(dataset):
 def load_populations(scaler_path, limit):
     from src.protocol.experiment_manifest import split_fixed_validation, SUBSET_SEED
     from src.protocol.advanced_protocol import sample_subset
-    from src.data.dataset import GreenEarthNetDataset
+    from src.preprocessing.dataset import GreenEarthNetDataset
     scaler, manifest = prepare_scaler(scaler_path)
     out = {}
     for split in INTERNAL:

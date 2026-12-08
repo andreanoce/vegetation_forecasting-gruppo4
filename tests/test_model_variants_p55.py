@@ -11,10 +11,10 @@ from unittest.mock import patch
 
 import torch
 from src.config import FEATURE_NAMES
-from src.Prep.scaler import ArcsinhScaler
-from src.Eval.contracts import model_inputs, validate_output
-from Modelli.ablations import mask_features, validate_ablation
-from Modelli.training import load_model_module
+from src.preprocessing.scaler import ArcsinhScaler
+from src.preprocessing.contracts import model_inputs, validate_output
+from src.modeling.ablations import mask_features, validate_ablation
+from src.modeling.training import load_model_module
 from Modelli.gru_compact import GRUCompact
 from Modelli.tcn_delay import DelayConv1d
 
@@ -167,8 +167,8 @@ class TestVariantsP55(unittest.TestCase):
 
     def test_fixed_budget_trainer_runs_all_epochs_with_constant_lr(self):
         # Isola la logica di scheduling usando loss deliberatamente peggiorative.
-        from Modelli import training
-        from src.Prep.splitting import SplitPolicy
+        from src.modeling import training
+        from src.preprocessing.splitting import SplitPolicy
         scaler=ArcsinhScaler(); policy=SplitPolicy().to_dict()
         class Loader:
             def __init__(self, split):

@@ -14,16 +14,16 @@ import numpy as np
 import torch
 
 from src import config
-from src.Prep.dataset import GreenEarthNetDataset
-from src.Prep.scaler import ArcsinhScaler
-from src.Eval.contracts import make_loader, dataset_provenance, model_inputs, IndexedDataset
-from src.Prep.splitting import SplitPolicy
+from src.preprocessing.dataset import GreenEarthNetDataset
+from src.preprocessing.scaler import ArcsinhScaler
+from src.preprocessing.contracts import make_loader, dataset_provenance, model_inputs, IndexedDataset
+from src.preprocessing.splitting import SplitPolicy
 from Modelli.advanced_protocol import (area_set, reserve_calibration, provenance_with_areas,
     reconstruct_validation, reconstruct_fit, sample_subset, climate_subset, eligible_climates,
     matched_training_sets, require_general_checkpoint)
-from Modelli.calibration import (fit_interval_scale, scale_intervals, CalibratedModel, SCHEME, NOMINAL)
-from Modelli.training import fit_model, load_checkpoint
-from Modelli.finetune import freeze_encoder, train_variant
+from src.modeling.calibration import (fit_interval_scale, scale_intervals, CalibratedModel, SCHEME, NOMINAL)
+from src.modeling.training import fit_model, load_checkpoint
+from src.modeling.finetune import freeze_encoder, train_variant
 from Modelli import cnn_grud
 from fixtures_preprocessing import write_area
 

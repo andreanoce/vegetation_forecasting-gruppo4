@@ -7,7 +7,7 @@ import zipfile
 from collections import Counter
 from pathlib import Path
 
-from src.data.splitting import PARTITIONS, SplitPolicy
+from src.preprocessing.splitting import PARTITIONS, SplitPolicy
 
 FOLDER = 'train_multi_output_clear_sky'
 ROLES = ('fit', 'selection', 'calibration', 'excluded')

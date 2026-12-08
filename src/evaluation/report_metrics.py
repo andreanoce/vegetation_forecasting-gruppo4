@@ -128,7 +128,7 @@ def compute_metrics_slice(
 
     Le metriche ufficiali (MSE, RMSE, MAE, WMAPE, MASE, pinball, CRPS, coverage,
     interval width, crossing, pinball per quantile e relative std) sono calcolate
-    DIRETTAMENTE da `metrics.metrics()` dei docenti (src.Eval.official), senza
+    DIRETTAMENTE da `metrics.metrics()` dei docenti (src.evaluation.official), senza
     reimplementazione. La slice viene appiattita in item (finestra, step[, VI]):
     tutte le metriche ufficiali sono medie sugli item validi, quindi il pooling
     e' identico a quello dello script. Qui si aggiungono solo diagnostiche interne

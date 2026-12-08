@@ -6,7 +6,7 @@ INTERNAL = ('train_val',)
 
 
 def prepare_scaler(path):
-    from src.data.scaler import ArcsinhScaler
+    from src.preprocessing.scaler import ArcsinhScaler
     from src.protocol.experiment_manifest import load_manifest, verify_metadata_snapshot
     manifest = load_manifest()
     verify_metadata_snapshot(manifest)

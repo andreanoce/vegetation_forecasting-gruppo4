@@ -12,7 +12,7 @@ import torch
 from torch import nn
 
 from src.config import TARGET_NAMES, QUANTILES
-from src.data.contracts import validate_output
+from src.preprocessing.contracts import validate_output
 
 SCHEME = "empirical_raw_interval_scale_v1"
 NOMINAL = .8

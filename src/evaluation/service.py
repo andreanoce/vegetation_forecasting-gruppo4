@@ -1,7 +1,7 @@
 """Esegue e salva il report per un endpoint già preparato."""
 from src.evaluation.evaluator import evaluate_model, save_evaluation_results
 from src.evaluation.plots import generate_all_report_plots
-from src.data.contracts import dataset_provenance
+from src.preprocessing.contracts import dataset_provenance
 from src.core.identity import code_identity
 
 

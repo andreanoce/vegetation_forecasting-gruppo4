@@ -7,10 +7,10 @@ from datetime import date
 import numpy as np
 
 from src.config import resolve_dataset_folder
-from src.data.preprocessing import preprocess_window
-from src.data.raw_data import RawArea, find_npz_files, read_area_metadata
-from src.data.scaler import ArcsinhScaler
-from src.data.splitting import SplitPolicy, _to_iso_date
+from src.preprocessing.preprocessing import preprocess_window
+from src.preprocessing.raw_data import RawArea, find_npz_files, read_area_metadata
+from src.preprocessing.scaler import ArcsinhScaler
+from src.preprocessing.splitting import SplitPolicy, _to_iso_date
 
 
 SPLITS = ("train", "val_id", "ood_s", "ood_t")

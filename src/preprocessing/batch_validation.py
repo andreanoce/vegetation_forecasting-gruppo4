@@ -1,7 +1,7 @@
 """Controlli strutturali sui batch giornalieri e compatti."""
 import torch
 
-from src.data.preprocessing import FUTURE_SEQ_DIM, FUTURE_STEP_DIM, HIST_STEP_DIM, HISTORY_SEQ_DIM
+from src.preprocessing.preprocessing import FUTURE_SEQ_DIM, FUTURE_STEP_DIM, HIST_STEP_DIM, HISTORY_SEQ_DIM
 
 
 def verify_batch(batch: dict[str, torch.Tensor]) -> None:

@@ -41,7 +41,7 @@ except ImportError as exc:  # messaggio chiaro invece di un traceback
     sys.exit(f"Dipendenza mancante ({exc.name}). Installa i requisiti: pip install -r requirements.txt")
 
 from src.config import DATA_DIR, FEATURE_NAMES, PROJECT_ROOT
-from src.data.dataset import GreenEarthNetDataset
+from src.preprocessing.dataset import GreenEarthNetDataset
 from src.evaluation.baselines import DeterministicPersistenceBaseline, ProbabilisticPersistenceBaseline
 from src.evaluation.evaluator import build_comparison_table, load_evaluation_report
 from src.evaluation.evaluator import DEFAULT_SUMMARY_METRICS
@@ -49,11 +49,11 @@ from src.evaluation.exploratory import (
     SUMMARY_SCHEMA as EXPLORATORY_SUMMARY_SCHEMA, comparison_by_run, rank_by_run, run_recipe,
 )
 from src.evaluation.ridge import ALPHA
-from src.data.contracts import dataset_indices, make_loader, model_inputs, validate_output
+from src.preprocessing.contracts import dataset_indices, make_loader, model_inputs, validate_output
 from src.core.artifacts import read_json as leggi_json
 from src.core.artifacts import sha256
 from src.core.runtime import run_child, select_device, set_seed
-from src.data.batch_validation import verify_batch
+from src.preprocessing.batch_validation import verify_batch
 from src.evaluation.service import evaluate_and_save
 from src.modeling.checkpoints import checkpoint_info
 from src.protocol.inputs import prepare_scaler

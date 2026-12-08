@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 
 from src import config
-from src.data.splitting import SplitPolicy
+from src.preprocessing.splitting import SplitPolicy
 
 
 def example(n_history=5, n_future=4, value=2.0):

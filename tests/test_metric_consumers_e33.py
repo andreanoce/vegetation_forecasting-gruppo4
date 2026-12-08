@@ -14,10 +14,10 @@ import pytest
 import torch
 
 from Modelli.pipeline import check_prediction, read_json
-from src.Eval.baselines import DeterministicPersistenceBaseline
-from src.Eval.evaluator import evaluate_model, save_evaluation_results, build_comparison_table
-from src.Eval.report_schema import METRIC_SCHEMA, metric_inputs
-from src.Eval import plots
+from src.evaluation.baselines import DeterministicPersistenceBaseline
+from src.evaluation.evaluator import evaluate_model, save_evaluation_results, build_comparison_table
+from src.evaluation.report_schema import METRIC_SCHEMA, metric_inputs
+from src.evaluation import plots
 
 
 class Fixed:
@@ -178,13 +178,13 @@ def test_e33_point_only_plot_adapter(tmp_path):
 
 def test_e33_raw_anchor_real_preprocessor_ridge_and_oracle():
     from src.config import FEATURE_NAMES
-    from src.Prep.scaler import ArcsinhScaler
-    from src.Prep.preprocessing import preprocess_window
-    from src.Prep.dataset import collate_greenearthnet
-    from src.Eval.ridge import window_features
+    from src.preprocessing.scaler import ArcsinhScaler
+    from src.preprocessing.preprocessing import preprocess_window
+    from src.preprocessing.dataset import collate_greenearthnet
+    from src.evaluation.ridge import window_features
     from scripts.run_advanced_evaluation import population_from_dataset
 
-    teacher_path = Path(os.environ.get("TEACHER_METRICS_PATH", Path(__file__).resolve().parents[1] / "src/Eval/metrics.py")).resolve()
+    teacher_path = Path(os.environ.get("TEACHER_METRICS_PATH", Path(__file__).resolve().parents[1] / "src/evaluation/metrics.py")).resolve()
     assert hashlib.sha256(teacher_path.read_bytes()).hexdigest() == (
         "c22102d45fff2e384181b17fc8e943b216e120d2193acd3b41f52dee5bc8f9ad"
     )
@@ -221,8 +221,8 @@ def test_e33_raw_anchor_real_preprocessor_ridge_and_oracle():
     w = SimpleNamespace(has_target=True,history=h,history_mask=hm,target=target,
                         target_mask=~np.isfinite(target),history_dates=hdates,target_dates=tdates,positions=pos)
     root = SimpleNamespace(split="train_val",_windows=[w],area=["a"],climate=["Cfb"],sample_ids=["anchor:0"])
-    with (patch("src.Eval.contracts.dataset_indices",return_value=(root,[0])),
-          patch("src.Eval.contracts.dataset_provenance",return_value={"split":"train_val"})):
+    with (patch("src.preprocessing.contracts.dataset_indices",return_value=(root,[0])),
+          patch("src.preprocessing.contracts.dataset_provenance",return_value={"split":"train_val"})):
         pop = population_from_dataset(root)
     np.testing.assert_allclose(pop["last"],anchor,equal_nan=True)
 

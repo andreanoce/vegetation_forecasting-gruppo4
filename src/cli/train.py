@@ -1,4 +1,4 @@
-"""Entry point provvisorio A.5.1a; il preprocessing resta in src/Prep.
+"""Entry point provvisorio A.5.1a; il preprocessing resta in src/preprocessing.
 
 Training e debug solo sulle partizioni interne (fit / train_val). Estensioni: reservation
 della meta' calibration della validation e fine-tuning climatico a budget fisso.

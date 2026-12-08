@@ -8,8 +8,8 @@ from src.config import (
     CLIMATE_TO_IDX, COV_COLS, FEATURE_NAMES, HIST_TARGET_COLS, WEATHER_COLS, WEATHER_FFILL_COLS,
     HISTORY_CLEAR_SKY_STEPS, FORECAST_CLEAR_SKY_STEPS,
 )
-from src.data.raw_data import checked_arrays
-from src.data.scaler import ArcsinhScaler
+from src.preprocessing.raw_data import checked_arrays
+from src.preprocessing.scaler import ArcsinhScaler
 
 # Dimensioni originali di Andrea, mantenute per la compatibilita'.
 HISTORY_SEQ_DIM = 31

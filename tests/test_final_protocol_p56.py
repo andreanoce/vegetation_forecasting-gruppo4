@@ -12,13 +12,13 @@ import numpy as np
 import torch
 
 from Modelli import final_protocol as f
-from Modelli.calibration import fit_interval_scale, scale_intervals, SCHEME, NOMINAL
+from src.modeling.calibration import fit_interval_scale, scale_intervals, SCHEME, NOMINAL
 from src.config import TARGET_NAMES, QUANTILES
 from Modelli.experiment_manifest import MANIFEST_PATH
 from Modelli.pipeline import write_json, sha256
 from scripts import final_protocol as final_cli
 from src.protocol import final_workflow as cli
-from src.Eval.ridge import hash_ids
+from src.evaluation.ridge import hash_ids
 
 IDENTITY={'code_sha256':'a'*64,'protocol_sha256':'b'*64,'plan_sha256':sha256(f.PLAN),'commit':'x'}
 
@@ -286,10 +286,10 @@ class TestFinalProtocolP56(unittest.TestCase):
         with patch.object(f,'load_manifest',return_value=m),patch.object(f,'protocol_identity',return_value=IDENTITY), \
              patch.object(f,'OFFICIAL_COUNTS',{s:2 for s in f.OFFICIAL}),patch.object(cli,'load_manifest',return_value=m), \
              patch.object(cli,'verify_metadata_snapshot'),patch.object(cli,'load_endpoints',return_value=(None,'cpu',{},None,None)), \
-             patch('src.Prep.dataset.GreenEarthNetDataset',FixtureDataset),patch.object(cli,'population',side_effect=lambda ds,_:make_pop(ds.split)), \
+             patch('src.preprocessing.dataset.GreenEarthNetDataset',FixtureDataset),patch.object(cli,'population',side_effect=lambda ds,_:make_pop(ds.split)), \
              patch.object(cli,'final_predictions',side_effect=predictions):
             out=cli.evaluate_official(path,digest,execute=True)
-            with patch('src.Prep.dataset.GreenEarthNetDataset', side_effect=AssertionError('Accesso ai dataset')):
+            with patch('src.preprocessing.dataset.GreenEarthNetDataset', side_effect=AssertionError('Accesso ai dataset')):
                 verified = verify(path, digest, out, session_sha256=sha256(out/'session.json'))
                 csv = out/'paired_area_bootstrap.csv'
                 altered = pd.read_csv(csv)
@@ -392,8 +392,8 @@ class TestFinalProtocolP56(unittest.TestCase):
               patch.object(cli,'load_manifest',return_value=m),
               patch.object(cli,'verify_metadata_snapshot'),
               patch.object(cli,'select_device',return_value='cpu'),
-              patch('src.Prep.scaler.ArcsinhScaler.from_json',return_value=scaler),
-              patch('Modelli.training.load_checkpoint',side_effect=load),
+              patch('src.preprocessing.scaler.ArcsinhScaler.from_json',return_value=scaler),
+              patch('src.modeling.training.load_checkpoint',side_effect=load),
               patch.object(cli,'internal_datasets',return_value={r:r for r in roles}),
               patch.object(cli,'population',side_effect=lambda ds,_:pops[ds]),
               patch.object(cli,'evaluate_neural',side_effect=forecast),

@@ -49,7 +49,7 @@ python -m src.cli.pipeline --mode pipeline --device cpu \
     --run-dir "$SYNTH/dry-run-only" --dry-run
 ```
 
-La suite usa fixture sintetiche; il dry-run stampa comandi senza avviare training o creare il run. `all` nella CLI pipeline conserva il significato storico CNN-GRU-D + TFT, non l'intera campagna. L'oracolo originale è [src/Eval/metrics.py](src/Eval/metrics.py); i test E.3 accettano `TEACHER_METRICS_PATH` solo per una copia conforme alla sua impronta. Non impostare quella variabile per sostituire arbitrariamente l'oracolo.
+La suite usa fixture sintetiche; il dry-run stampa comandi senza avviare training o creare il run. `all` nella CLI pipeline conserva il significato storico CNN-GRU-D + TFT, non l'intera campagna. L'oracolo originale è [src/evaluation/metrics.py](src/evaluation/metrics.py); i test E.3 accettano `TEACHER_METRICS_PATH` solo per una copia conforme alla sua impronta. Non impostare quella variabile per sostituire arbitrariamente l'oracolo.
 
 ### Dati reali e campagne (solo dopo autorizzazione)
 
@@ -62,13 +62,13 @@ Le istruzioni per verificare lo snapshot, preparare lo scaler, eseguire il pilot
 ```text
 src/
   core/          # identita, runtime, artifact I/O, percorsi
-  data/          # split, dataset, scaler, Data Contract
+  preprocessing/ # split, dataset, scaler, Data Contract
   modeling/      # registry, reti, loss, training, checkpoint
   evaluation/    # baseline, Ridge, metriche, report, grafici
   protocol/      # manifest, campagna, gate, freeze, recovery
   cli/           # parser e dispatch
-  Eval/metrics.py # oracolo fisico originale dei docenti
-Modelli/, src/Prep/, src/Eval/, scripts/  # compatibilita storica e diagnostiche
+  evaluation/metrics.py  # script originale dei docenti (non modificare)
+Modelli/, scripts/  # compatibilita storica e diagnostiche
 configs/         # piano, manifest e lista crop60
 scripts/eda/     # analisi storiche
 tests/          # suite sintetica

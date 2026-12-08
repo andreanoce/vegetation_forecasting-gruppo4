@@ -17,8 +17,8 @@ from Modelli import campaign_gates as gates
 from Modelli import session_recovery as recovery
 from Modelli import final_protocol as f
 from Modelli import experiment_manifest as manifest_module
-from Modelli import training
-from src.Eval.contracts import supervised_mask
+from src.modeling import training
+from src.preprocessing.contracts import supervised_mask
 from src.core import identity
 from Modelli.pipeline import write_json, read_json, sha256
 from src.protocol import campaign as runner
@@ -143,8 +143,8 @@ class TestCampaignP57(unittest.TestCase):
 
     def test_common_identity_covers_entrypoints_and_configuration(self):
         files = (
-            "src/config.py", "src/core/artifacts.py", "src/data/batch_validation.py",
-            "Modelli/training.py", "scripts/run_ridge.py", "src/evaluation/ridge_runner.py",
+            "src/config.py", "src/core/artifacts.py", "src/preprocessing/batch_validation.py",
+            "src/modeling/training.py", "scripts/run_ridge.py", "src/evaluation/ridge_runner.py",
             "configs/experiment_plan.json", "configs/split_manifest.json",
             "configs/train_tiles_crop60.txt", "main_interattivo.py", "run_campaign.py",
             "requirements.txt",

@@ -2,7 +2,7 @@
 import json
 import unittest
 import numpy as np
-from src.Eval.ridge import (H, W, Q, ALPHA, window_features, fit_ridge, predict_point,
+from src.evaluation.ridge import (H, W, Q, ALPHA, window_features, fit_ridge, predict_point,
                             fit_oof, predict_quantiles, spatial_folds, hash_ids)
 
 

@@ -91,7 +91,7 @@ def open_campaign(root):
 def expected_metadata(manifest, limit):
     """Hash dei subset ordinati dai soli JSON. Nessuna lettura numerica del fit/calibration."""
     from src.protocol.manifest_builder import rows, describe
-    from src.data.splitting import SplitPolicy
+    from src.preprocessing.splitting import SplitPolicy
     rs,_,_,digest=rows(resolve_dataset_folder('train'),SplitPolicy())
     require(digest==manifest['metadata_sha256'],'Metadata snapshot diversa.')
     roles={k:[r for r in rs if r['part']==k] for k in ('fit','selection','calibration')}
@@ -161,7 +161,7 @@ def verify_history(ck, history, recipe, campaign, roles, pops, nparams, nactive)
 def verify_neural_forward(model, scaler, dataset, device, batch, ids, expected):
     """Riesegue il forward sulla selection usando il modello ricaricato, senza loss."""
     from src.evaluation.evaluator import evaluate_model
-    from src.data.contracts import make_loader
+    from src.preprocessing.contracts import make_loader
 
     report = evaluate_model(model, make_loader(dataset, batch), scaler=scaler, device=device,
                             inference_only=True, return_predictions=True)
