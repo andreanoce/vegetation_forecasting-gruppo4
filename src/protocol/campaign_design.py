@@ -130,7 +130,7 @@ def training_args(recipe, campaign):
 
 def training_command(python, recipe, campaign, scaler_path, run_dir):
     a=training_args(recipe,campaign)
-    result=[python,'-m','Modelli.main','--mode','train','--scaler-path',str(scaler_path),'--run-dir',str(run_dir)]
+    result=[python,'-m','src.scripts.train','--mode','train','--scaler-path',str(scaler_path),'--run-dir',str(run_dir)]
     for key,value in a.items():
         flag='--'+key.replace('_','-')
         if isinstance(value,bool):

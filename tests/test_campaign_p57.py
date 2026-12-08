@@ -12,17 +12,17 @@ from unittest.mock import patch
 import numpy as np
 import torch
 
-from Modelli import campaign_design as d
-from Modelli import campaign_gates as gates
-from Modelli import session_recovery as recovery
-from Modelli import final_protocol as f
-from Modelli import experiment_manifest as manifest_module
+from src.protocol import campaign_design as d
+from src.protocol import campaign_gates as gates
+from src.protocol import session_recovery as recovery
+from src.protocol import final_protocol as f
+from src.protocol import experiment_manifest as manifest_module
 from src.modeling import training
 from src.preprocessing.contracts import supervised_mask
 from src.core import identity
-from Modelli.pipeline import write_json, read_json, sha256
+from src.scripts.pipeline import write_json, read_json, sha256
 from src.protocol import campaign as runner
-from scripts import run_m5
+from src.scripts import run_m5
 
 
 class TestCampaignP57(unittest.TestCase):
@@ -144,7 +144,7 @@ class TestCampaignP57(unittest.TestCase):
     def test_common_identity_covers_entrypoints_and_configuration(self):
         files = (
             "src/config.py", "src/core/artifacts.py", "src/preprocessing/batch_validation.py",
-            "src/modeling/training.py", "scripts/run_ridge.py", "src/evaluation/ridge_runner.py",
+            "src/modeling/training.py", "src/scripts/run_ridge.py", "src/evaluation/ridge_runner.py",
             "configs/experiment_plan.json", "configs/split_manifest.json",
             "configs/train_tiles_crop60.txt", "main_interattivo.py", "run_campaign.py",
             "requirements.txt",

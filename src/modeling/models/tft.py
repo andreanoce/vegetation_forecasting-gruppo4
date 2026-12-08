@@ -23,7 +23,7 @@ from src.modeling.ablations import configure_model, mask_features
 from src.modeling.quantiles import ordered_quantiles
 
 NAME = "tft"
-CKPT = PROJECT_ROOT / "Modelli" / "checkpoints" / "tft_best.pt"
+CKPT = PROJECT_ROOT / "checkpoints" / "tft_best.pt"
 SEED = 42
 N_VI = 3
 

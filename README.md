@@ -44,8 +44,8 @@ export GREENEARTHNET_DATA_DIR="$SYNTH/data"
 export A51_TEST_DEVICE=cpu PYTORCH_ENABLE_MPS_FALLBACK=0
 export MPLBACKEND=Agg MPLCONFIGDIR="$SYNTH/mpl"
 python -m pytest -q
-python -m src.cli.campaign plan
-python -m src.cli.pipeline --mode pipeline --device cpu \
+python -m src.scripts.campaign plan
+python -m src.scripts.pipeline --mode pipeline --device cpu \
     --run-dir "$SYNTH/dry-run-only" --dry-run
 ```
 
@@ -66,16 +66,15 @@ src/
   modeling/      # registry, reti, loss, training, checkpoint
   evaluation/    # baseline, Ridge, metriche, report, grafici
   protocol/      # manifest, campagna, gate, freeze, recovery
-  cli/           # parser e dispatch
+  scripts/       # punti di ingresso (python -m src.scripts.<nome>)
   evaluation/metrics.py  # script originale dei docenti (non modificare)
-Modelli/, scripts/  # compatibilita storica e diagnostiche
 configs/         # piano, manifest e lista crop60
 scripts/eda/     # analisi storiche
 tests/          # suite sintetica
 docs/           # documentazione
 ```
 
-Gli ingressi storici `run_campaign.py`, `main_interattivo.py`, `Modelli.main`, `Modelli.pipeline` e `scripts.final_protocol` sono compatibili con le implementazioni canoniche. Dettagli: [architettura software](docs/architecture.md).
+I launcher in radice `run_campaign.py` e `main_interattivo.py` delegano a `src.scripts.campaign` e `src.scripts.interactive`. Dettagli: [architettura software](docs/architecture.md).
 
 ## Stato delle evidenze
 

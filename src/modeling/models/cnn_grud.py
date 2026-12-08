@@ -23,7 +23,7 @@ from src.modeling.quantiles import ordered_quantiles
 VEGETATION_INDEX_COLUMNS = [FEATURE_NAMES[i] for i in HIST_TARGET_COLS]
 
 NAME = "cnn_grud"
-CKPT = PROJECT_ROOT / "Modelli" / "checkpoints" / "cnn_grud_best.pt"
+CKPT = PROJECT_ROOT / "checkpoints" / "cnn_grud_best.pt"
 SEED = 42
 N_VI = 3
 

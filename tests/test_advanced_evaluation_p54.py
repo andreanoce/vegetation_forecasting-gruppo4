@@ -10,10 +10,10 @@ import numpy as np
 import pandas as pd
 from src.evaluation.advanced_metrics import (summarize, lead_bins, paired_area_bootstrap, PROB_KEYS)
 from src.evaluation.report_schema import METRIC_SCHEMA, WINDOW_COUNT_FIELDS, WINDOW_COUNTS_SCHEMA
-from scripts.run_advanced_evaluation import (build_tables, verify_record, validation_rows, execute, source_sessions, population_from_dataset, TABLES, SCHEMA,
+from src.scripts.run_advanced_evaluation import (build_tables, verify_record, validation_rows, execute, source_sessions, population_from_dataset, TABLES, SCHEMA,
                                             RIDGE_NAMES, POINT_ONLY)
-from scripts.verify_advanced_evaluation import verify
-from Modelli.pipeline import MODELS, INTERNAL, BASELINES, read_json, sha256, write_json
+from src.scripts.verify_advanced_evaluation import verify
+from src.scripts.pipeline import MODELS, INTERNAL, BASELINES, read_json, sha256, write_json
 
 
 def population(split='train_val'):
@@ -206,7 +206,7 @@ class TestAdvancedEvaluationP54(unittest.TestCase):
 
     def test_complete_session_ingestion_and_repeat(self):
         import torch
-        from Modelli.experiment_manifest import MANIFEST_PATH, MANIFEST_SHA256
+        from src.protocol.experiment_manifest import MANIFEST_PATH, MANIFEST_SHA256
         from src.evaluation import advanced_runner as runner
         pops={s:population(s) for s in INTERNAL}; scaler={'source':'fit_only'}; fit={'split':'train','n_windows':6,'ids_sha256':'fit'}
         code={'code_sha256':'historical-p52','commit':'old','dirty':False}; rcode={'code_sha256':'historical-p53','commit':'old2','dirty':False}

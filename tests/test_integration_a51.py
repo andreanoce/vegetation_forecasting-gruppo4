@@ -17,7 +17,7 @@ from src.evaluation.evaluator import evaluate_model, save_evaluation_results, bu
 from src.evaluation.report_metrics import compute_all_metrics
 from src.modeling.losses import MaskedPinballLoss
 from src.evaluation.plots import _plot_grouped_bars
-from Modelli import cnn_grud, tcn_delay, tft, tsmixer
+from src.modeling.models import cnn_grud, tcn_delay, tft, tsmixer
 from src.modeling.training import run_epoch, load_checkpoint, save_checkpoint
 from src.preprocessing.splitting import SplitPolicy
 
@@ -68,7 +68,7 @@ class TestA51(unittest.TestCase):
 
     def test_cli_mode_parsing(self):
         from unittest.mock import patch
-        from Modelli.main import parse_args
+        from src.scripts.train import parse_args
 
         for model in ("cnn_grud", "tft", "tsmixer", "tcn_delay"):
             for mode in ("train", "eval", "predict"):

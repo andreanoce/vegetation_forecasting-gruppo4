@@ -1,7 +1,7 @@
 """Identita' fissa delle partizioni (fit / selection / calibration), senza dipendere dal seed del modello.
 
 Protocollo dei docenti: aree crop >= 60%, 20% casuale delle finestre come validation interna,
-divisa a meta' in selection e calibration (src.preprocessing.splitting, scripts/build_experiment_manifest.py).
+divisa a meta' in selection e calibration (src.preprocessing.splitting, src/scripts/build_experiment_manifest.py).
 """
 from __future__ import annotations
 
@@ -203,4 +203,4 @@ def guard_stage(args, checkpoint=None):
 
 def guard_calibration_stage(checkpoint=None):
     """Il CLI storico non può consumare la reservation corrente."""
-    raise ValueError("Calibration riservata a scripts.final_protocol calibrate dopo il freeze di selezione.")
+    raise ValueError("Calibration riservata a src.scripts.final_protocol calibrate dopo il freeze di selezione.")

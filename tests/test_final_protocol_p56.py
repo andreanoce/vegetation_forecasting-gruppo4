@@ -11,12 +11,12 @@ from unittest.mock import patch
 import numpy as np
 import torch
 
-from Modelli import final_protocol as f
+from src.protocol import final_protocol as f
 from src.modeling.calibration import fit_interval_scale, scale_intervals, SCHEME, NOMINAL
 from src.config import TARGET_NAMES, QUANTILES
-from Modelli.experiment_manifest import MANIFEST_PATH
-from Modelli.pipeline import write_json, sha256
-from scripts import final_protocol as final_cli
+from src.protocol.experiment_manifest import MANIFEST_PATH
+from src.scripts.pipeline import write_json, sha256
+from src.scripts import final_protocol as final_cli
 from src.protocol import final_workflow as cli
 from src.evaluation.ridge import hash_ids
 
@@ -261,7 +261,7 @@ class TestFinalProtocolP56(unittest.TestCase):
 
     def test_simulated_official_report_path(self):
         import pandas as pd
-        from scripts.verify_official_evaluation import verify
+        from src.scripts.verify_official_evaluation import verify
         path,digest,m,final=self.fixture_final()
         families=final['endpoints']
         def make_pop(split):
@@ -321,7 +321,7 @@ class TestFinalProtocolP56(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "posix", "Recovery del PID POSIX")
     def test_official_interruption_preserves_running_record(self):
-        from Modelli import session_recovery as recovery
+        from src.protocol import session_recovery as recovery
 
         attempt = cli.official_dir(self.root, 'digest', None)
         state = attempt / 'session.json'
@@ -528,7 +528,7 @@ class TestFinalProtocolP56(unittest.TestCase):
 
     def test_legacy_gates_remain_closed(self):
         from types import SimpleNamespace
-        from Modelli.experiment_manifest import guard_stage,guard_calibration_stage
+        from src.protocol.experiment_manifest import guard_stage,guard_calibration_stage
         with self.assertRaises(ValueError):guard_stage(SimpleNamespace(official_final=True,split='val_id'))
         with self.assertRaises(ValueError):guard_calibration_stage(dict(debug=False,args={}))
 

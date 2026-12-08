@@ -18,13 +18,13 @@ from src.preprocessing.dataset import GreenEarthNetDataset
 from src.preprocessing.scaler import ArcsinhScaler
 from src.preprocessing.contracts import make_loader, dataset_provenance, model_inputs, IndexedDataset
 from src.preprocessing.splitting import SplitPolicy
-from Modelli.advanced_protocol import (area_set, reserve_calibration, provenance_with_areas,
+from src.protocol.advanced_protocol import (area_set, reserve_calibration, provenance_with_areas,
     reconstruct_validation, reconstruct_fit, sample_subset, climate_subset, eligible_climates,
     matched_training_sets, require_general_checkpoint)
 from src.modeling.calibration import (fit_interval_scale, scale_intervals, CalibratedModel, SCHEME, NOMINAL)
 from src.modeling.training import fit_model, load_checkpoint
 from src.modeling.finetune import freeze_encoder, train_variant
-from Modelli import cnn_grud
+from src.modeling.models import cnn_grud
 from fixtures_preprocessing import write_area
 
 
@@ -69,7 +69,7 @@ class TestCalibrationMath(unittest.TestCase):
             fit_interval_scale(dict(y_pred=p, y_true=y, target_valid=mask))
 
     def test_cli_no_abbreviation(self):
-        from Modelli.main import parse_args
+        from src.scripts.train import parse_args
         for name in ("cnn_grud", "tft"):
             with patch("sys.argv", ["main.py", "--mode", "train", "--model", name,
                                     "--run-dir", "runs/test", "--calibration-fraction", ".5"]):
@@ -134,7 +134,7 @@ class TestAdvancedIntegration(unittest.TestCase):
         again, cal = reconstruct_validation(self.scaler, recipe, expected, reserved)
         self.assertEqual({s: dataset_provenance(ds) for s, ds in again.items()}, expected)
         self.assertEqual({s: provenance_with_areas(ds) for s, ds in cal.items()}, reserved)
-        with patch("Modelli.advanced_protocol.GreenEarthNetDataset") as loader:
+        with patch("src.protocol.advanced_protocol.GreenEarthNetDataset") as loader:
             with self.assertRaisesRegex(ValueError, "senza reservation"):
                 reconstruct_validation(self.scaler, recipe, expected, None)
             loader.assert_not_called()

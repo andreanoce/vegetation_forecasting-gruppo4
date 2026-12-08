@@ -260,7 +260,7 @@ def verify_ridge_run(folder,limit,evidence):
 
 def attempt_command(root, recipe, folder, campaign):
     if recipe['id']=='Ridge':
-        return [sys.executable,'-m','scripts.run_ridge','--scaler-path',str(root/'scaler.json'),'--run-dir',str(folder),'--limit',str(recipe['limit'])]
+        return [sys.executable,'-m','src.scripts.run_ridge','--scaler-path',str(root/'scaler.json'),'--run-dir',str(folder),'--limit',str(recipe['limit'])]
     return training_command(sys.executable,recipe,campaign,root/'scaler.json',folder)
 
 

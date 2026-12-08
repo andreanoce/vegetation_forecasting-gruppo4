@@ -155,14 +155,14 @@ I comandi seguenti sono istruzioni per fasi future, non autorizzazioni ad avviar
 Prima del training reale occorrono lo snapshot autorizzato e la verifica numerica prevista (inventario dei file e digest da fonte fidata, supporto fit atteso). Anche tale verifica richiede autorizzazione alla lettura numerica. Il manifest si può verificare dai soli metadati del train autorizzato. Non sovrascrivere quello vincolante:
 
 ```bash
-python -m src.cli.build_experiment_manifest --data "$GREENEARTHNET_DATA_DIR" \
+python -m src.scripts.build_experiment_manifest --data "$GREENEARTHNET_DATA_DIR" \
     --verify configs/split_manifest.json
 ```
 
 Solo dopo autorizzazione alla lettura numerica, preparare lo scaler fit-only e controllare il primo batch di fit e selection, senza forward neurale né metriche sulla calibration:
 
 ```bash
-python -m src.cli.pipeline --mode check \
+python -m src.scripts.pipeline --mode check \
     --save-scaler runs/scaler_fit_only.json --batch-size 8
 ```
 
@@ -170,10 +170,10 @@ Se lo scaler esiste già usare `--scaler-path` al posto di `--save-scaler`. L'ev
 
 ```bash
 SMOKE="runs/smoke_$(date +%Y%m%d_%H%M%S)"
-python -m src.cli.campaign init --run-dir "$SMOKE" \
+python -m src.scripts.campaign init --run-dir "$SMOKE" \
     --scaler-path runs/scaler_fit_only.json --device mps --batch 8 --smoke
-python -m src.cli.campaign run --run-dir "$SMOKE" --stage M0
-python -m src.cli.campaign verify --run-dir "$SMOKE"
+python -m src.scripts.campaign run --run-dir "$SMOKE" --stage M0
+python -m src.scripts.campaign verify --run-dir "$SMOKE"
 ```
 
 Non utilizzare questi risultati per una scelta scientifica o il freeze. `--device mps` richiede MPS disponibile; CPU è un'alternativa per il collaudo, CUDA non ancora attestata. Il dataset reale non fa parte delle prove sintetiche di R.4.
@@ -184,11 +184,11 @@ Solo dopo accordo del gruppo sul piano, autorizzazione all'accesso numerico e ri
 
 ```bash
 CAM="runs/campaign_$(date +%Y%m%d_%H%M%S)"
-python -m src.cli.campaign plan
-python -m src.cli.campaign init --run-dir "$CAM" \
+python -m src.scripts.campaign plan
+python -m src.scripts.campaign init --run-dir "$CAM" \
     --scaler-path runs/scaler_fit_only.json --device mps --batch 256
-python -m src.cli.campaign run --run-dir "$CAM" --stage M0
-python -m src.cli.campaign verify --run-dir "$CAM"
+python -m src.scripts.campaign run --run-dir "$CAM" --stage M0
+python -m src.scripts.campaign verify --run-dir "$CAM"
 ```
 
 Il pilot misura throughput e stabilità, non accuratezza conclusiva. In caso di memoria insufficiente, inizializzare una nuova campagna con batch 128 e ripetere il pilot prima di M1; conservare i log. Non stimare il costo full-scale dai micro-smoke. Il picco di memoria non è rilevato in modo portabile (N/A).
@@ -197,29 +197,29 @@ Prima di M1 serve la ratifica collegiale del supporto WIS. La bozza è legata al
 
 ```bash
 WIS="${CAM}_wis.json"
-python -m src.cli.campaign wis-template --run-dir "$CAM" --out "$WIS"
+python -m src.scripts.campaign wis-template --run-dir "$CAM" --out "$WIS"
 ```
 
 Dopo la decisione collegiale, registrare i tre nominativi, la data e la motivazione in `approved_by`, `approved_on` e `wis_reason`. Impostare `decision` a `ratify_wis_support` e `wis_support_ratified` a `true` solo se il gruppo ha ratificato le convenzioni indicate. Se decide di modificare il supporto, serve un aggiornamento versionato del protocollo prima della campagna.
 
 ```bash
-python -m src.cli.campaign register-wis --run-dir "$CAM" --ratification "$WIS"
+python -m src.scripts.campaign register-wis --run-dir "$CAM" --ratification "$WIS"
 ```
 
 Eseguire gli stage seguenti uno alla volta dopo aver esaminato il risultato del precedente.
 
 ```bash
-python -m src.cli.campaign run --run-dir "$CAM" --stage M1 --execute-scientific
-python -m src.cli.campaign run --run-dir "$CAM" --stage M2 --execute-scientific
-python -m src.cli.campaign run --run-dir "$CAM" --stage M3 --execute-scientific
-python -m src.cli.campaign run --run-dir "$CAM" --stage M4 --execute-scientific
-python -m src.cli.campaign verify --run-dir "$CAM"
+python -m src.scripts.campaign run --run-dir "$CAM" --stage M1 --execute-scientific
+python -m src.scripts.campaign run --run-dir "$CAM" --stage M2 --execute-scientific
+python -m src.scripts.campaign run --run-dir "$CAM" --stage M3 --execute-scientific
+python -m src.scripts.campaign run --run-dir "$CAM" --stage M4 --execute-scientific
+python -m src.scripts.campaign verify --run-dir "$CAM"
 ```
 
 Se il gruppo approva la specializzazione opzionale, eseguirla dopo M4 e prima di avviare il freeze. Il freeze verifica l'evidenza del completamento di M5 quando M5 è stato registrato per la campagna.
 
 ```bash
-python -m src.cli.run_m5 --campaign "$CAM" \
+python -m src.scripts.run_m5 --campaign "$CAM" \
     --run-dir "${CAM}_m5" --execute-m5
 ```
 
@@ -230,14 +230,14 @@ Ogni tentativo è conservato in `M*/<id>/attempt_NNN/run`, con `attempt.json` ed
 Solo dopo M4 verificato (e M5, se approvato):
 
 ```bash
-python -m src.cli.campaign approval-template --run-dir "$CAM" \
+python -m src.scripts.campaign approval-template --run-dir "$CAM" \
     --out "${CAM}_approval.json"
 ```
 
 Il template è `pending_group_review`, non costituisce un'approvazione. I tre componenti devono registrare realmente nominativi, data, motivazione, convenzioni confermate e endpoint designato (una finalista calibrata o Ridge History calibrata), prima di valorizzare `decision=approve_selection_freeze`. Il codice verifica il summary completo, le ricette e gli artefatti.
 
 ```bash
-python -m src.cli.final_protocol freeze --approval "${CAM}_approval.json" \
+python -m src.scripts.final_protocol freeze --approval "${CAM}_approval.json" \
     --run-dir "${CAM}_selection_freeze"
 ```
 
@@ -246,42 +246,42 @@ Conservare il digest SHA256 emesso dal comando di freeze e sostituire i segnapos
 ```bash
 SELECTION="${CAM}_selection_freeze/selection.json"
 SELECTION_SHA="DIGEST_SHA256_SELECTION"
-python -m src.cli.final_protocol check-selection --manifest "$SELECTION" --sha256 "$SELECTION_SHA"
-python -m src.cli.final_protocol calibrate --manifest "$SELECTION" --sha256 "$SELECTION_SHA" \
+python -m src.scripts.final_protocol check-selection --manifest "$SELECTION" --sha256 "$SELECTION_SHA"
+python -m src.scripts.final_protocol calibrate --manifest "$SELECTION" --sha256 "$SELECTION_SHA" \
     --run-dir "${CAM}_final_freeze"
 FINAL="${CAM}_final_freeze/final.json"
 FINAL_SHA="DIGEST_SHA256_FINAL"
-python -m src.cli.final_protocol check-final --manifest "$FINAL" --sha256 "$FINAL_SHA"
+python -m src.scripts.final_protocol check-final --manifest "$FINAL" --sha256 "$FINAL_SHA"
 ```
 
 Soltanto dopo accordo esplicito per aprire i test ufficiali:
 
 ```bash
-python -m src.cli.final_protocol evaluate --manifest "$FINAL" \
+python -m src.scripts.final_protocol evaluate --manifest "$FINAL" \
     --sha256 "$FINAL_SHA" --execute-official
 ```
 
 Quando disponibile l'Hidden Test, dopo verifica del formato con i docenti:
 
 ```bash
-python -m src.cli.final_protocol predict-hidden --manifest "$FINAL" \
+python -m src.scripts.final_protocol predict-hidden --manifest "$FINAL" \
     --sha256 "$FINAL_SHA" --data-dir /percorso/hidden_test \
     --run-dir "${CAM}_hidden" --execute-hidden
 ```
 
-Gli ingressi legacy di calibrazione diretta/evaluation non aggirano il Final Protocol; il wrapper `scripts.final_protocol` resta invece il suo ingresso storico compatibile. Il nuovo runner impedisce freeze di checkpoint debug e accessi ufficiali prima dei controlli. Un fallimento della calibrazione o della valutazione richiede revisione tecnica documentata; nessun retry dopo una campagna ufficiale completata.
+Gli ingressi legacy di calibrazione diretta/evaluation non aggirano il Final Protocol; l'ingresso del Final Protocol è `python -m src.scripts.final_protocol`. Il nuovo runner impedisce freeze di checkpoint debug e accessi ufficiali prima dei controlli. Un fallimento della calibrazione o della valutazione richiede revisione tecnica documentata; nessun retry dopo una campagna ufficiale completata.
 
 ### Verifica degli output e recovery tecnico
 
 Dopo un'evaluation autorizzata, il verificatore ricostruisce le tabelle e gli intervalli dai file esportati nella sessione ufficiale. Usa le due copie congelate e gli artefatti della sessione. L'opzione `--session-sha256` consente di confrontare la sessione con un'impronta registrata indipendentemente.
 
 ```bash
-python -m src.cli.verify_official_evaluation --manifest "$FINAL" \
+python -m src.scripts.verify_official_evaluation --manifest "$FINAL" \
     --sha256 "$FINAL_SHA" --run-dir "$OFFICIAL_ATTEMPT" \
     --session-sha256 "$OFFICIAL_SESSION_SHA"
 ```
 
-Per una sessione interna già autorizzata, `python -m src.cli.campaign verify --run-dir "$CAM" --replay-neural` confronta il forward dei checkpoint ricaricati con le predizioni di selection esportate. Usa il backend registrato, senza ottimizzazione.
+Per una sessione interna già autorizzata, `python -m src.scripts.campaign verify --run-dir "$CAM" --replay-neural` confronta il forward dei checkpoint ricaricati con le predizioni di selection esportate. Usa il backend registrato, senza ottimizzazione.
 
 Per ispezionare copie legacy, usare `check-selection --legacy-readonly` o `check-final --legacy-readonly`. Il secondo accetta `--legacy-selection` se la selezione è stata spostata. Le verifiche storiche usano gli hash delle copie e i legami tra gli artefatti congelati v1.
 
@@ -290,7 +290,7 @@ Per inferenza custom e Hidden, gli NPZ numerici usano pickle disabilitato. `--tr
 Se un processo viene interrotto, verificare sullo stesso host che siano terminati sia il proprietario del lock sia i processi figli. Su POSIX il recovery archivia il lock e registra lo SHA-256 dello stato interrotto. Il tentativo successivo richiede `--retry-reason` e riceve una nuova directory. Per una sessione V usare `--lock .official.lock` e il suo `session.json`. Calibrazioni interrotte e lock storici privi dell'identità del proprietario richiedono revisione tecnica.
 
 ```bash
-python -m src.cli.recover_session --root "$CAM" --lock .campaign.lock \
+python -m src.scripts.recover_session --root "$CAM" --lock .campaign.lock \
     --reason "$RETRY_REASON" --workers-stopped --interrupted "$ATTEMPT/attempt.json"
 ```
 
@@ -306,7 +306,7 @@ python -m src.cli.recover_session --root "$CAM" --lock .campaign.lock \
 | `campaign_summary.json` | Summary non-debug completo, prodotto dopo M4 verificato |
 | `selection.json`, `final.json` | Manifest dei due freeze |
 
-I tempi, il learning rate, gli optimizer step, i parametri e la provenienza sono registrati e verificati. Il replay del verificatore ricostruisce ricette, popolazioni e score dagli artefatti, non riaddestra i modelli. Per output e sintassi aggiuntiva consultare `python -m src.cli.campaign --help` e `python -m src.cli.final_protocol --help`.
+I tempi, il learning rate, gli optimizer step, i parametri e la provenienza sono registrati e verificati. Il replay del verificatore ricostruisce ricette, popolazioni e score dagli artefatti, non riaddestra i modelli. Per output e sintassi aggiuntiva consultare `python -m src.scripts.campaign --help` e `python -m src.scripts.final_protocol --help`.
 
 ## 6. Validazione e riproducibilità
 

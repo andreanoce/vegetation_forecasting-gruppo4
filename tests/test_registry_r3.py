@@ -6,12 +6,12 @@ import unittest
 from unittest.mock import patch
 
 import run_campaign
-from Modelli import main, pipeline
+from src.scripts import train as main, pipeline
 from src.modeling import ablations, training
-from Modelli import experiment_manifest as manifest
-from Modelli import final_protocol as final_contract
-from scripts import final_protocol as final_cli
-from scripts import run_advanced_evaluation, verify_ridge
+from src.protocol import experiment_manifest as manifest
+from src.protocol import final_protocol as final_contract
+from src.scripts import final_protocol as final_cli
+from src.scripts import run_advanced_evaluation, verify_ridge
 from src.core.artifacts import sha256, write_json
 from src.evaluation import advanced_sessions, ridge_verification
 from src.modeling import checkpoints, integrated, registry

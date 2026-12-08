@@ -48,7 +48,7 @@ def recipe(summary,climate,seed,eligible,p):
 
 
 def cmd(path,r,evidence):
-    return [sys.executable,'-m','src.cli.finetune','--base-ckpt',r['parent'],'--climate',r['climate'],'--seed',str(r['seed']),
+    return [sys.executable,'-m','src.scripts.finetune','--base-ckpt',r['parent'],'--climate',r['climate'],'--seed',str(r['seed']),
             '--epochs',str(r['epochs']),'--lr',str(r['lr']),'--wd',str(r['wd']),'--device',evidence.c['device'],
             '--batch',str(evidence.c['batch']),'--val-batch',str(evidence.c['val_batch']),'--limit','0','--run-dir',str(path)]
 

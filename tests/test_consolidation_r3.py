@@ -8,7 +8,7 @@ import pytest
 import torch
 from torch.nn.functional import softplus
 
-from src.cli.interactive import riepilogo
+from src.scripts.interactive import riepilogo
 from src.evaluation.advanced_metrics import summarize
 from src.evaluation.artifact_validation import check_prediction
 from src.evaluation.exploratory import run_recipe

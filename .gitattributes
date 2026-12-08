@@ -3,4 +3,4 @@
 configs/*.json -text
 
 # Script ufficiale delle metriche dei docenti: deve restare byte per byte identico.
-/src/Eval/metrics.py -text
+/src/evaluation/metrics.py -text

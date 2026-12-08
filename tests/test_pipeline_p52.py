@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 import numpy as np
 import torch
-from src.cli import pipeline as pipeline_cli
+from src.scripts import pipeline as pipeline_cli
 from src.protocol import pipeline as p
 
 DIGEST = '335468d026872812d60d5e30150b0d6f5215d0f892afb30cbc9630bca1fc66f5'
@@ -107,7 +107,7 @@ class TestPipelineP52(unittest.TestCase):
         cmds=p.training_commands(args,Path('runs/example'))
         self.assertEqual(list(cmds),list(p.MODELS))
         for model, cmd in cmds.items():
-            self.assertEqual(cmd[:3],[sys.executable,'-m','Modelli.main'])
+            self.assertEqual(cmd[:3],[sys.executable,'-m','src.scripts.train'])
             self.assertIn('--fixed-manifest',cmd);self.assertIn('--baselines',cmd)
             self.assertEqual(cmd[cmd.index('--limit')+1],'128')
             self.assertEqual(cmd[cmd.index('--scaler-path')+1],'runs/example/scaler.json')
@@ -191,7 +191,7 @@ class TestPipelineP52(unittest.TestCase):
             self.assertTrue((root/'comparison.csv').is_file())
 
     def test_session_verifier_and_reload(self):
-        from scripts import verify_pipeline as vp
+        from src.scripts import verify_pipeline as vp
         with tempfile.TemporaryDirectory() as d:
             root=Path(d)/'run';a=args_for(root)
             class Scaler:

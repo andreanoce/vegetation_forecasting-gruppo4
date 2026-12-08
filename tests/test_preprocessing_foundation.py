@@ -17,7 +17,7 @@ from src.preprocessing.preprocessing import preprocess_window, apply_weather_sen
 from src.preprocessing.raw_data import RawArea, find_npz_files
 from src.preprocessing.scaler import ArcsinhScaler
 from src.preprocessing.splitting import SplitPolicy, classify_train_window
-from scripts.orchestrator import verify_batch
+from src.scripts.orchestrator import verify_batch
 from fixtures_preprocessing import example, object_array, synthetic_policy, write_area
 
 
@@ -269,7 +269,7 @@ class TestDataIntegration(unittest.TestCase):
             reader.assert_not_called()
 
     def test_diagnostic_official_is_metadata_only(self):
-        from scripts import dataset_diagnostico
+        from src.scripts import dataset_diagnostico
         with (patch("numpy.load", side_effect=AssertionError("Lettura di array")),
               patch("sys.argv", ["dataset_diagnostico", "--split", "val_id"])):
             dataset_diagnostico.main()

@@ -16,29 +16,25 @@ from src.protocol import experiment_manifest
 class TestMigrationR3(unittest.TestCase):
     def test_historical_and_canonical_imports_share_modules(self):
         names = {
-            "Modelli.final_protocol": "src.protocol.final_protocol",
-            "Modelli.main": "src.cli.train",
-            "scripts.final_protocol": "src.cli.final_protocol",
-            "scripts.orchestrator": "src.cli.orchestrator",
-            "run_campaign": "src.cli.campaign",
+            "run_campaign": "src.scripts.campaign",
         }
         for previous, canonical in names.items():
             self.assertIs(import_module(previous), import_module(canonical))
         for name in registry.AVAILABLE_MODELS:
-            self.assertIs(import_module(f"Modelli.{name}"), registry.load_model_module(name))
+            self.assertIs(import_module(f"src.modeling.models.{name}"), registry.load_model_module(name))
 
-    def test_legacy_serialized_symbol_paths(self):
+    def test_serialized_symbol_paths(self):
         references = {
-            b"cModelli.cnn_grud\nCNNGRUD\n.": cnn_grud.CNNGRUD,
-            b"cModelli.tft\nTFT\n.": tft.TFT,
+            b"csrc.modeling.models.cnn_grud\nCNNGRUD\n.": cnn_grud.CNNGRUD,
+            b"csrc.modeling.models.tft\nTFT\n.": tft.TFT,
             b"csrc.preprocessing.scaler\nArcsinhScaler\n.": scaler.ArcsinhScaler,
         }
         for serialized, expected in references.items():
             self.assertIs(pickle.loads(serialized), expected)
 
     def test_old_artifact_locations_and_canonical_runner_hash(self):
-        self.assertEqual(cnn_grud.CKPT, PROJECT_ROOT / "Modelli/checkpoints/cnn_grud_best.pt")
-        self.assertEqual(tft.CKPT, PROJECT_ROOT / "Modelli/checkpoints/tft_best.pt")
+        self.assertEqual(cnn_grud.CKPT, PROJECT_ROOT / "checkpoints/cnn_grud_best.pt")
+        self.assertEqual(tft.CKPT, PROJECT_ROOT / "checkpoints/tft_best.pt")
         self.assertEqual(experiment_manifest.MANIFEST_PATH, PROJECT_ROOT / "configs/split_manifest.json")
         self.assertEqual(official.OFFICIAL_METRICS_PATH, PROJECT_ROOT / "src/evaluation/metrics.py")
         self.assertEqual(sha256(official.OFFICIAL_METRICS_PATH), official.OFFICIAL_SHA256)

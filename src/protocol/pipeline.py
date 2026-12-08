@@ -21,7 +21,7 @@ from src.protocol.inputs import INTERNAL, prepare_scaler
 
 def training_commands(args, root):
     models = MODELS if args.model == 'all' else (args.model,)
-    return {m: [sys.executable, '-m', 'Modelli.main', '--mode', 'train', '--model', m,
+    return {m: [sys.executable, '-m', 'src.scripts.train', '--mode', 'train', '--model', m,
                 '--fixed-manifest', '--run-scope', 'exploratory', '--val-reduction', 'equal', '--baselines',
                 '--epochs', str(args.epochs), '--limit', str(args.limit), '--seed', str(args.seed),
                 '--batch', str(args.batch), '--val-batch', str(args.val_batch),
@@ -32,7 +32,7 @@ def training_commands(args, root):
 
 
 def inference_command(args, root):
-    cmd = [sys.executable, '-m', 'Modelli.main', '--mode', args.mode, '--split', args.split,
+    cmd = [sys.executable, '-m', 'src.scripts.train', '--mode', args.mode, '--split', args.split,
            '--ckpt', str(args.ckpt.expanduser().resolve()), '--run-dir', str(root),
            '--device', args.device, '--val-batch', str(args.val_batch), '--num-workers', str(args.num_workers)]
     if args.data_dir is not None:

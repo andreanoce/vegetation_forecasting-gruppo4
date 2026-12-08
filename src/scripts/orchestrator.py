@@ -6,7 +6,7 @@ ALL_SPLITS = ("train", "train_val", "val_id", "ood_s", "ood_t")
 
 
 def main():
-    from src.cli.pipeline import main as pipeline_main
+    from src.scripts.pipeline import main as pipeline_main
     pipeline_main()
 
 

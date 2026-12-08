@@ -1,6 +1,6 @@
 """Freeze -> calibrazione riservata -> evaluation ufficiale. Nessun training.
 
-La vecchia CLI Modelli.main resta bloccata sugli split ufficiali. Qui l'accesso
+La vecchia CLI src.scripts.train resta bloccata sugli split ufficiali. Qui l'accesso
 avviene solo dopo verifica dei due manifest e consenso esplicito alla fase V.
 """
 from __future__ import annotations

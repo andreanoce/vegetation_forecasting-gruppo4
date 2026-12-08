@@ -15,8 +15,8 @@ from src.preprocessing.scaler import ArcsinhScaler
 from src.preprocessing.contracts import model_inputs, validate_output
 from src.modeling.ablations import mask_features, validate_ablation
 from src.modeling.training import load_model_module
-from Modelli.gru_compact import GRUCompact
-from Modelli.tcn_delay import DelayConv1d
+from src.modeling.models.gru_compact import GRUCompact
+from src.modeling.models.tcn_delay import DelayConv1d
 
 
 def fixture():
@@ -161,7 +161,7 @@ class TestVariantsP55(unittest.TestCase):
     def test_invalid_recipe(self):
         for family,ab in [('tft','no_decay'),('gru_compact','no_attention'),('cnn_grud','no_attention'),('gru_compact','bad')]:
             with self.assertRaises(ValueError):validate_ablation(family,ab)
-        from Modelli.main import parse_args
+        from src.scripts.train import parse_args
         with patch.object(sys,'argv',['main','--mode','train','--model','gru_compact','--ablation','no_decay','--run-dir','x','--limit','8']):
             with self.assertRaises(SystemExit):parse_args()
 
@@ -189,7 +189,7 @@ class TestVariantsP55(unittest.TestCase):
                             ('dataset_indices',lambda d:(d,[0])),('run_epoch',run),('save_checkpoint',save),
                             ('load_checkpoint',lambda *a: 'loaded')]:
                 stack.enter_context(patch.object(training,name,side_effect=fn))
-            stack.enter_context(patch('Modelli.experiment_manifest.check_training_roles',return_value={'sha256':'fixture'}))
+            stack.enter_context(patch('src.protocol.experiment_manifest.check_training_roles',return_value={'sha256':'fixture'}))
             stack.enter_context(patch('torch.optim.lr_scheduler.ReduceLROnPlateau',side_effect=AssertionError('Scheduler attivato')))
             reserved = {'train_val': info(va['train_val'].dataset)}
             result=training.fit_model(load_model_module('gru_compact'),args,tr,va,scaler,
@@ -199,8 +199,8 @@ class TestVariantsP55(unittest.TestCase):
         self.assertTrue(all(r['fixed_budget'] and r['lr']==r['lr_used']==.001 and r['train']['optimizer_steps']==2 for r in h))
 
     def test_fixed_budget_parser_and_public_compact(self):
-        from Modelli.main import parse_args
-        from Modelli.pipeline import parse_args as public
+        from src.scripts.train import parse_args
+        from src.scripts.pipeline import parse_args as public
         with patch.object(sys,'argv',['main','--mode','train','--model','gru_compact','--fixed-budget','--run-dir','x','--limit','8']):
             args=parse_args();self.assertTrue(args.fixed_budget);self.assertEqual(args.model,'gru_compact')
         self.assertEqual(public(['--mode','pipeline','--model','gru_compact','--run-dir','x']).model,'gru_compact')

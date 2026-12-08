@@ -4,8 +4,8 @@ Aree crop >= 60% (configs/train_tiles_crop60.txt, elenco dei docenti) e validati
 temporale (~20% delle finestre filtrate), divisa a meta' in selection e calibration (src.preprocessing.splitting).
 Non apre array, target, ID/OOD o future_noise.
 
-    python -m scripts.build_experiment_manifest --data DATA --out configs/split_manifest.json
-    python -m scripts.build_experiment_manifest --data DATA --verify configs/split_manifest.json
+    python -m src.scripts.build_experiment_manifest --data DATA --out configs/split_manifest.json
+    python -m src.scripts.build_experiment_manifest --data DATA --verify configs/split_manifest.json
 """
 from __future__ import annotations
 

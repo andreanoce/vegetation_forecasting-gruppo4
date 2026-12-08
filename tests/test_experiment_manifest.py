@@ -12,10 +12,10 @@ from unittest.mock import patch
 import numpy as np
 from torch.utils.data import Dataset, Subset
 
-from Modelli import experiment_manifest as em
-from Modelli import advanced_protocol as ap
+from src.protocol import experiment_manifest as em
+from src.protocol import advanced_protocol as ap
 from src.preprocessing.contracts import dataset_provenance
-from scripts.build_experiment_manifest import describe, FOLDER
+from src.scripts.build_experiment_manifest import describe, FOLDER
 
 
 class MetaDataset(Dataset):

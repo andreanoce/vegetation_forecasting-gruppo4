@@ -24,7 +24,7 @@ CASES=(('C','cnn_grud','none'),('T','tft','none'),('G','gru_compact','none'),
 
 
 def command(a, folder, model, ablation, scaler):
-    return [sys.executable,'-m','Modelli.main','--mode','train','--model',model,
+    return [sys.executable,'-m','src.scripts.train','--mode','train','--model',model,
             '--ablation',ablation,'--fixed-manifest','--fixed-budget','--epochs','1',
             '--seed','42','--limit',str(a.limit),'--batch',str(a.batch),'--val-batch',str(a.val_batch),
             '--device',a.device,'--lr','.001','--wd','.0001','--dropout','.1',
@@ -85,7 +85,7 @@ def main(argv=None):
                     require(ck['provenance']==reference[0],'Fit/selection/reservation diversi fra varianti.')
                     for split in INTERNAL:same_record(reference[1][split],records[split])
                 # Tutte le ricette vengono ricostruite realmente dal checkpoint.
-                reload=root/(i+'_reload');run_child([sys.executable,'-m','Modelli.main','--mode','eval','--split','train_val','--ckpt',str(root/i/'best.pt'),'--device',a.device,'--val-batch',str(a.val_batch),'--run-dir',str(reload)],PROJECT_ROOT)
+                reload=root/(i+'_reload');run_child([sys.executable,'-m','src.scripts.train','--mode','eval','--split','train_val','--ckpt',str(root/i/'best.pt'),'--device',a.device,'--val-batch',str(a.val_batch),'--run-dir',str(reload)],PROJECT_ROOT)
                 prefix=reload/f'{m}_train_val';report=read_json(str(prefix)+'_metrics.json')
                 same_record(records['train_val'],check_prediction(str(prefix)+'_predictions.npz',ck['provenance']['validation']['train_val'],report,allow_legacy=False),pred=True)
                 require(report['metadata']['checkpoint']['sha256']==sha256(root/i/'best.pt'),'Reload da checkpoint diverso.')

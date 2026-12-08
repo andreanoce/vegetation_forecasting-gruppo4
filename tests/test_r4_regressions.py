@@ -2,7 +2,6 @@
 import json
 import subprocess
 import sys
-from importlib import import_module
 
 import numpy as np
 import pytest
@@ -12,34 +11,17 @@ from src.evaluation.report_metrics import compute_all_metrics
 from src.evaluation.report_schema import metric_metadata
 
 
-def test_legacy_pipeline_cli(tmp_path):
+def test_pipeline_cli_dry_run(tmp_path):
     destination = tmp_path / "dry-run"
-
-    args = [
-        "--mode", "pipeline",
-        "--device", "cpu",
-        "--run-dir", str(destination),
-        "--dry-run",
-    ]
-
-    def invoke(module):
-        result = subprocess.run(
-            [sys.executable, "-m", module, *args],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        return json.loads(result.stdout)
-
-    legacy = invoke("Modelli.pipeline")
-    canonical = invoke("src.cli.pipeline")
-
-    assert legacy
-    assert legacy == canonical
-    assert not destination.exists()
-    assert import_module("Modelli.pipeline") is import_module(
-        "src.cli.pipeline"
+    result = subprocess.run(
+        [sys.executable, "-m", "src.scripts.pipeline", "--mode", "pipeline", "--device", "cpu",
+         "--run-dir", str(destination), "--dry-run"],
+        capture_output=True,
+        text=True,
+        check=True,
     )
+    assert json.loads(result.stdout)
+    assert not destination.exists()
 
 
 @pytest.mark.parametrize(

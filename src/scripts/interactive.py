@@ -16,7 +16,7 @@ Menu principale con due modalita':
 
 [2] Protocollo completo
     Coordina run_campaign.py (init, M0–M4, ratifica WIS, verifica e approvazione) e
-    scripts/final_protocol.py (freeze, calibrate, evaluate) come sottoprocessi. Si ferma
+    src/scripts/final_protocol.py (freeze, calibrate, evaluate) come sottoprocessi. Si ferma
     quando serve l'approvazione del gruppo e riprende da dove era rimasto.
     Risultati in risultati_addestramento/protocollo_<data_ora>/.
 """
@@ -242,7 +242,7 @@ def esegui_preprocessing(limit, scaler_path, sessione):
 
 
 def argomenti(nome, dati, device, run_dir, **override):
-    """Stessa ricetta che Modelli/main.py costruirebbe da riga di comando."""
+    """Stessa ricetta che src/scripts/train.py costruirebbe da riga di comando."""
     module = load_model_module(nome)
     ap = argparse.ArgumentParser(add_help=False)
     module.build_parser(ap)
@@ -373,7 +373,7 @@ def addestra_ridge(dati, sessione):
     """Ridge rilegge i dati da solo (script esistente), non usa la cache in RAM."""
     out = sessione / "ridge"
     titolo(f"RIDGE (baseline lineare)  ->  {out}")
-    cmd = [sys.executable, "-m", "scripts.run_ridge", "--scaler-path", str(sessione / "scaler.json"),
+    cmd = [sys.executable, "-m", "src.scripts.run_ridge", "--scaler-path", str(sessione / "scaler.json"),
            "--run-dir", str(out), "--limit", str(dati["limit"])]
     subprocess.run(cmd, cwd=PROJECT_ROOT, check=True)
     reports = [load_evaluation_report(p) for p in sorted(out.glob("*_metrics.json"))]
@@ -473,7 +473,7 @@ def esperimento_libero():
 
 
 # --------------------------------------------------------------------------- protocollo completo
-# Qui il file fa solo da regista: lancia run_campaign.py e scripts/final_protocol.py come
+# Qui il file fa solo da regista: lancia run_campaign.py e src/scripts/final_protocol.py come
 # sottoprocessi, nell'ordine giusto, e legge i loro file per sapere a che punto si e'.
 
 STAGES = ("M0", "M1", "M2", "M3", "M4")
@@ -597,12 +597,12 @@ def passo_init(p, cfg):
         return False
     if not p["scaler"].is_file():
         sc = scegli("Scaler fit-only per la campagna:", [
-            ("Calcola un nuovo scaler", "python -m scripts.orchestrator --mode check --save-scaler ..."),
+            ("Calcola un nuovo scaler", "python -m src.scripts.orchestrator --mode check --save-scaler ..."),
             ("Copia uno scaler esistente", "File JSON creato prima (es. dalla sessione di un esperimento libero)."),
         ])
         p["scaler"].parent.mkdir(parents=True, exist_ok=True)
         if sc == 0:
-            if not lancia("-m", "scripts.orchestrator", "--mode", "check", "--save-scaler", p["scaler"], "--batch-size", "8"):
+            if not lancia("-m", "src.scripts.orchestrator", "--mode", "check", "--save-scaler", p["scaler"], "--batch-size", "8"):
                 return False
         else:
             src = Path(input("Percorso del file scaler JSON: ").strip().strip('"')).expanduser()
@@ -619,7 +619,7 @@ def controlla_lock(p, *, phase="campagna", name=".campaign.lock"):
     if not lock.exists():
         return True
     print(f"  La sessione è bloccata da {lock}. Verifica anche i processi figli.")
-    print("  Se il lock è orfano, usa python -m scripts.recover_session per conservarne l'evidenza.")
+    print("  Se il lock è orfano, usa python -m src.scripts.recover_session per conservarne l'evidenza.")
     return False
 
 
@@ -693,7 +693,7 @@ def passo_evaluate(p):
         if not motivo:
             return False
         extra = ["--retry-reason", motivo]
-    return lancia("-m", "scripts.final_protocol", "evaluate", "--manifest", p["calibrazione"] / "final.json",
+    return lancia("-m", "src.scripts.final_protocol", "evaluate", "--manifest", p["calibrazione"] / "final.json",
                   "--sha256", fd.read_text(encoding="utf-8").strip(), "--execute-official", *extra)
 
 
@@ -738,10 +738,10 @@ def esegui_passo(p, cfg, passo):
         istruzioni_approvazione(p)
         return False
     if passo == "freeze":
-        return lancia("-m", "scripts.final_protocol", "freeze", "--approval", p["approval"], "--run-dir", p["freeze"])
+        return lancia("-m", "src.scripts.final_protocol", "freeze", "--approval", p["approval"], "--run-dir", p["freeze"])
     if passo == "calibrate":
         sha = (p["freeze"] / "selection.sha256").read_text(encoding="utf-8").strip()
-        return lancia("-m", "scripts.final_protocol", "calibrate", "--manifest", p["freeze"] / "selection.json",
+        return lancia("-m", "src.scripts.final_protocol", "calibrate", "--manifest", p["freeze"] / "selection.json",
                       "--sha256", sha, "--run-dir", p["calibrazione"])
     if passo == "evaluate":
         return passo_evaluate(p)

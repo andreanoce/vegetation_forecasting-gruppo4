@@ -9,7 +9,7 @@ def code_identity():
     """Identità comune di codice operativo e configurazioni, anche sul worktree."""
     from src.config import PROJECT_ROOT
 
-    patterns = ("src/**/*.py", "Modelli/**/*.py", "scripts/**/*.py", "configs/*.json")
+    patterns = ("src/**/*.py", "scripts/**/*.py", "configs/*.json")
     paths = [path for pattern in patterns for path in PROJECT_ROOT.glob(pattern)]
     paths.extend(PROJECT_ROOT / name for name in (
         "main_interattivo.py", "run_campaign.py", "configs/train_tiles_crop60.txt",

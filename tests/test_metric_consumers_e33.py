@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 import torch
 
-from Modelli.pipeline import check_prediction, read_json
+from src.scripts.pipeline import check_prediction, read_json
 from src.evaluation.baselines import DeterministicPersistenceBaseline
 from src.evaluation.evaluator import evaluate_model, save_evaluation_results, build_comparison_table
 from src.evaluation.report_schema import METRIC_SCHEMA, metric_inputs
@@ -182,7 +182,7 @@ def test_e33_raw_anchor_real_preprocessor_ridge_and_oracle():
     from src.preprocessing.preprocessing import preprocess_window
     from src.preprocessing.dataset import collate_greenearthnet
     from src.evaluation.ridge import window_features
-    from scripts.run_advanced_evaluation import population_from_dataset
+    from src.scripts.run_advanced_evaluation import population_from_dataset
 
     teacher_path = Path(os.environ.get("TEACHER_METRICS_PATH", Path(__file__).resolve().parents[1] / "src/evaluation/metrics.py")).resolve()
     assert hashlib.sha256(teacher_path.read_bytes()).hexdigest() == (
@@ -239,8 +239,8 @@ def test_e33_raw_anchor_real_preprocessor_ridge_and_oracle():
 
 def test_e33_campaign_version_gate(tmp_path):
     from src.protocol import campaign as runner
-    from Modelli.pipeline import write_json
-    from Modelli import final_protocol as final
+    from src.scripts.pipeline import write_json
+    from src.protocol import final_protocol as final
     write_json(tmp_path/"campaign.json",{"schema":"greenearthnet.campaign.v1"})
     with patch.object(runner,"plan",return_value={}):
         with pytest.raises(ValueError,match="incompatibile"):
@@ -260,7 +260,7 @@ def test_e33_campaign_version_gate(tmp_path):
     with patch.object(runner,"verify_completed_campaign",return_value=current):
         path=tmp_path/"approval.json"
         runner.approval_template(tmp_path,path)
-        from Modelli.pipeline import read_json
+        from src.scripts.pipeline import read_json
         approval=read_json(path)
         assert approval["schema"]==final.APPROVAL_SCHEMA
         assert approval["decision"]=="pending_group_review"

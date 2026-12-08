@@ -7,9 +7,10 @@ from unittest.mock import patch
 
 import torch
 
-from Modelli import main, pipeline, session_recovery
-from Modelli.advanced_protocol import file_sha256
-from scripts import orchestrator
+from src.scripts import train as main, pipeline
+from src.protocol import session_recovery
+from src.protocol.advanced_protocol import file_sha256
+from src.scripts import orchestrator
 from src.core import artifacts, paths, runtime
 from src.preprocessing.batch_validation import verify_batch
 from src.modeling import integrated
