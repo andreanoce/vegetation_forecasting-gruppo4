@@ -58,12 +58,35 @@
     "weight_decay": 0.0001,
     "workers": 0
   },
+  "ensemble": {
+    "after_model_freeze": true,
+    "calibration": "empirical_order_statistic_per_index",
+    "calibration_half_of_internal_validation": true,
+    "combination": "convex_raw_quantile_average",
+    "designated_endpoint_allowed": "ensemble_calibrated",
+    "endpoints": [
+      "ensemble",
+      "ensemble_calibrated"
+    ],
+    "extra_training_runs": 0,
+    "median_unchanged_after_calibration": true,
+    "members": "two_finalist_families_deployment_seed",
+    "scale": "raw",
+    "scheme": "convex_raw_quantile_ensemble_v1",
+    "seed": 42,
+    "selection_preview_from_m3_predictions": true,
+    "weights": "uniform"
+  },
   "manifest_file": "split_manifest.json",
   "manifest_sha256": "078058e83e98764621dd46de8d934e45454dbd5f476d762b673354c07de25a65",
   "official_evaluation": {
     "area_bootstrap_replicates": 2000,
     "bootstrap_seed": 2026,
     "default_finetune_endpoints": false,
+    "ensemble_endpoints": [
+      "uncalibrated",
+      "calibrated"
+    ],
     "hidden_mode": "predict",
     "lead_bins": [
       "1-5",

@@ -12,7 +12,8 @@ import numpy as np
 import torch
 
 from src.protocol import final_protocol as f
-from src.modeling.calibration import fit_interval_scale, scale_intervals, SCHEME, NOMINAL
+from src.modeling.calibration import CalibratedModel, fit_interval_scale, scale_intervals, SCHEME, NOMINAL
+from src.modeling.ensemble import EnsembleModel, SCHEME as ENSEMBLE_SCHEME, combine_raw_predictions, validate_weights
 from src.config import TARGET_NAMES, QUANTILES
 from src.protocol.experiment_manifest import MANIFEST_PATH
 from src.scripts.pipeline import write_json, sha256
@@ -29,7 +30,11 @@ def checkpoint(manifest,model='cnn_grud',seed=42,debug=False):
               subset_seed=f.SUBSET_SEED,calibration_fraction=0,epochs=20,patience=5,lr_patience=2,lr_factor=.5,
               fixed_budget=False,val_reduction='equal',lr=.001,wd=.0001,dropout=.1,batch=256,val_batch=128,
               num_workers=0,device='cpu',ablation='none',hidden=128,channels=64,kernel=5)
-    if model=='gru_compact':args.update(hidden=64);args.pop('channels');args.pop('kernel')
+    if model=='gru_compact':
+        args.update(hidden=64);args.pop('channels');args.pop('kernel')
+    elif model=='tcn_delay':
+        args.update(hidden=64,n_blocks=3,ff_dim=128,taps=5,max_delay=30,stem_mult=2,delay_sigma=1.0)
+        args.pop('channels');args.pop('kernel')
     return dict(name=model,debug=debug,args=args,code={'code_sha256':IDENTITY['code_sha256']},scaler={'example':'stats'},
                 provenance=dict(train=f.expected_provenance(manifest,'fit'),
                   validation={'train_val':f.expected_provenance(manifest,'selection')},
@@ -44,8 +49,11 @@ class TestFinalProtocolP56(unittest.TestCase):
         self.manifest=f.load_manifest()
 
     def test_endpoints_fixed(self):
-        self.assertEqual(len(f.expected_endpoints(['cnn_grud','gru_compact'])),10)
-        self.assertEqual(f.expected_endpoints(['gru_compact','cnn_grud']),f.expected_endpoints(['cnn_grud','gru_compact']))
+        endpoints=f.expected_endpoints(['cnn_grud','gru_compact'])
+        self.assertEqual(len(endpoints),12)
+        self.assertEqual(endpoints[-2:],['ensemble','ensemble_calibrated'])
+        self.assertEqual(len(f.expected_endpoints(['cnn_grud','gru_compact'],include_ensemble=False)),10)
+        self.assertEqual(f.expected_endpoints(['gru_compact','cnn_grud']),endpoints)
         with self.assertRaises(ValueError):f.expected_endpoints(['cnn_grud','cnn_grud'])
 
     def test_debug_rejected(self):
@@ -63,6 +71,18 @@ class TestFinalProtocolP56(unittest.TestCase):
             bad=deepcopy(ck);bad['provenance'][key]={}
             with self.assertRaises(ValueError):f.validate_full_checkpoint(bad,self.manifest,IDENTITY,ck['scaler'],'cnn_grud',42,256,'cpu')
         with self.assertRaises(ValueError):f.validate_full_checkpoint(ck,self.manifest,IDENTITY,ck['scaler'],'cnn_grud',43,256,'cpu')
+
+    def test_tcn_delay_full_checkpoint(self):
+        ck=checkpoint(self.manifest,'tcn_delay')
+        recipe=f.validate_full_checkpoint(ck,self.manifest,IDENTITY,ck['scaler'],'tcn_delay',42,256,'cpu')
+        self.assertEqual((recipe['hidden'],recipe['n_blocks'],recipe['ff_dim'],recipe['taps'],recipe['max_delay']),
+                         (64,3,128,5,30))
+        reduced=deepcopy(ck);reduced['args'].update(hidden=32,n_blocks=3,ff_dim=64,ablation='contrastive_aux')
+        f.validate_full_checkpoint(reduced,self.manifest,IDENTITY,ck['scaler'],'tcn_delay',42,256,'cpu')
+        for key,value in [('hidden',48),('taps',7),('max_delay',15),('delay_sigma',2.0)]:
+            bad=deepcopy(ck);bad['args'][key]=value
+            with self.assertRaises(ValueError):
+                f.validate_full_checkpoint(bad,self.manifest,IDENTITY,ck['scaler'],'tcn_delay',42,256,'cpu')
 
     def test_recipe_budget_and_derived(self):
         ck=checkpoint(self.manifest)
@@ -86,7 +106,7 @@ class TestFinalProtocolP56(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Supporto fit incompleto"):
             f.validate_history(ck,bad,self.manifest,256)
 
-    def approval(self):
+    def approval(self, designated_endpoint='cnn_grud_calibrated'):
         evidence=self.root/'evidence.json';write_json(evidence,{'ok':True})
         c=dict(schema=f.CAMPAIGN_SCHEMA,metric_schema=f.METRIC_SCHEMA,status='completed_internal',scope='internal_only',debug=False,
                manifest_sha256=f.MANIFEST_SHA256,identity=IDENTITY,device='cpu',batch=256,val_batch=128,
@@ -96,13 +116,15 @@ class TestFinalProtocolP56(unittest.TestCase):
         cp=self.root/'summary.json';write_json(cp,c)
         a=dict(schema=f.APPROVAL_SCHEMA,decision='approve_selection_freeze',approved_by=['A','B','C'],approved_on='fixture',
                selection_reason='fixture',conventions_confirmed=True,**f.frozen_metric_identity(),
-               campaign_summary=str(cp),campaign_summary_sha256=sha256(cp),designated_endpoint='cnn_grud_calibrated')
+               campaign_summary=str(cp),campaign_summary_sha256=sha256(cp),designated_endpoint=designated_endpoint)
         ap=self.root/'approval.json';write_json(ap,a);return ap,a,cp,c
 
     def test_approval_and_summary_gates(self):
         ap,a,cp,c=self.approval();f.read_approval(ap,IDENTITY)
+        write_json(ap,dict(a,designated_endpoint='ensemble_calibrated'))
+        f.read_approval(ap,IDENTITY)
         for key,val in [('approved_by',['A']),('conventions_confirmed',False),('designated_endpoint','tft_calibrated'),
-                        ('wis_support_ratified',False),('metric_schema','legacy'),
+                        ('designated_endpoint','ensemble'),('wis_support_ratified',False),('metric_schema','legacy'),
                         ('conventions',f.LEGACY_CONVENTIONS),('schema',f.LEGACY_APPROVAL_SCHEMA)]:
             write_json(ap,dict(a,**{key:val}))
             with self.assertRaises(ValueError):f.read_approval(ap,IDENTITY)
@@ -127,7 +149,7 @@ class TestFinalProtocolP56(unittest.TestCase):
         f.validate_calibration_record(d,ck,'p','s');d['model']['weight'][0]=99
         with self.assertRaises(ValueError):f.validate_calibration_record(d,ck,'p','s')
 
-    def fixture_selection(self, legacy=False):
+    def fixture_selection(self, legacy=False, designated_endpoint='cnn_grud_calibrated'):
         """Freeze ridotto in tempfile: nessun accesso ai dataset."""
         sp=self.root/'selection';sp.mkdir()
         m=deepcopy(self.manifest);families=['cnn_grud','gru_compact']
@@ -144,7 +166,7 @@ class TestFinalProtocolP56(unittest.TestCase):
             for k,v in dict(ids=ids,y=y,valid=valid,last=last,area=area,
                             climate=np.array(['Csa','Csa']),days=np.array([[5,10,20],[5,11,25]])).items():
                 arrays[r+'__'+k]=v
-        ap,a,cp,c=self.approval()
+        ap,a,cp,c=self.approval(designated_endpoint=designated_endpoint)
         if legacy:
             a=dict(a,schema=f.LEGACY_APPROVAL_SCHEMA,conventions=f.LEGACY_CONVENTIONS)
             a.pop('metric_schema');a.pop('wis_support_ratified')
@@ -171,8 +193,9 @@ class TestFinalProtocolP56(unittest.TestCase):
         identity=dict(conventions=f.LEGACY_CONVENTIONS) if legacy else dict(approval_path=str(ap),**f.frozen_metric_identity())
         s=dict(schema=f.LEGACY_SELECTION_SCHEMA if legacy else f.SELECTION_SCHEMA,
                scope='internal_only',debug=False,identity=IDENTITY,manifest_sha256=sha256(sp/'split_manifest.json'),
-               finalists=finalists,device='cpu',batch=256,val_batch=128,designated_endpoint='cnn_grud_calibrated',
-               endpoints=f.expected_endpoints(families),source_evidence={**f.pin_external([ap,cp]),**c['inputs']},
+               finalists=finalists,device='cpu',batch=256,val_batch=128,designated_endpoint=designated_endpoint,
+               endpoints=f.expected_endpoints(families,include_ensemble=not legacy),
+               source_evidence={**f.pin_external([ap,cp]),**c['inputs']},
                artifacts=f.pin_local(sp,[p.name for p in sp.iterdir()]),**identity)
         write_json(sp/'selection.json',s);sd=sha256(sp/'selection.json')
         return sp,sd,m,s,arrays
@@ -183,10 +206,10 @@ class TestFinalProtocolP56(unittest.TestCase):
         if not legacy:state.update(f.frozen_metric_identity())
         write_json(fp/'session.json',state)
 
-    def fixture_final(self, legacy=False):
+    def fixture_final(self, legacy=False, designated_endpoint='cnn_grud_calibrated'):
         """Artefatti realistici di entrambi i freeze; fit solo su calibration sintetica."""
         import pandas as pd
-        sp,sd,m,s,arrays=self.fixture_selection(legacy=legacy)
+        sp,sd,m,s,arrays=self.fixture_selection(legacy=legacy,designated_endpoint=designated_endpoint)
         fp=self.root/'final';fp.mkdir()
         families=sorted(s['finalists']);roles=('selection','calibration')
         calroles=('calibration',)
@@ -200,6 +223,23 @@ class TestFinalProtocolP56(unittest.TestCase):
                         scheme=SCHEME,nominal=NOMINAL,scale='raw',target_names=list(TARGET_NAMES),quantiles=list(QUANTILES))
             torch.save(ck,fp/(model+'_calibrated.pt'))
             for r in roles:arrays[r+'__'+model+'_calibrated']=scale_intervals(torch.as_tensor(arrays[r+'__'+model]),factors).numpy()
+        if not legacy:
+            ens_weights=list(validate_weights(len(families)))
+            for r in roles:
+                arrays[r+'__ensemble']=combine_raw_predictions([arrays[r+'__'+model] for model in families],ens_weights)
+            ens_factors,ens_counts=fit_interval_scale(dict(y_pred=join('ensemble'),y_true=join('y'),target_valid=join('valid')))
+            ens_record=dict(
+                scheme=SCHEME,ensemble_scheme=ENSEMBLE_SCHEME,scale='raw',nominal=NOMINAL,
+                target_names=list(TARGET_NAMES),quantiles=list(QUANTILES),
+                members=families,weights=ens_weights,
+                member_sha256={model:sha256(sp/(model+'.pt')) for model in families},
+                factors=ens_factors,n_valid=ens_counts,
+                fit={'train_val':f.expected_provenance(m,'calibration')},
+                selection_freeze_sha256=sd,
+            )
+            write_json(fp/'ensemble_calibration.json',ens_record)
+            for r in roles:
+                arrays[r+'__ensemble_calibrated']=scale_intervals(torch.as_tensor(arrays[r+'__ensemble']),ens_factors).numpy()
         for r in roles:
             arrays[r+'__ridge_history_point']=np.repeat(np.full((*arrays[r+'__y'].shape,1),.3,dtype=np.float64),3,axis=-1)
         bank=f.ridge_calibration_bank(dict(y=join('y'),valid=join('valid'),last=join('last')),join('ridge_history_point')[...,1],
@@ -215,6 +255,7 @@ class TestFinalProtocolP56(unittest.TestCase):
         else:
             rows=[]
             names=[n for model in families for n in (model,model+'_calibrated')]
+            names+=['ensemble','ensemble_calibrated']
             names+=['ridge_history_point','ridge_history_oof','ridge_history_calibrated']
             for r in roles:
                 pop={k:arrays[r+'__'+k] for k in ('ids','y','valid','last','area','climate','days')}
@@ -243,6 +284,21 @@ class TestFinalProtocolP56(unittest.TestCase):
         self.write_calibration_session(path.parent,final['selection_sha256'],new)
         with patch.object(f,'load_manifest',return_value=m):
             with self.assertRaisesRegex(ValueError,'Fattori non riproducibili'):f.read_final(path,new,current=IDENTITY)
+
+    def test_ensemble_designated_and_factor_tamper_rejected(self):
+        path,digest,m,final=self.fixture_final(designated_endpoint='ensemble_calibrated')
+        with patch.object(f,'load_manifest',return_value=m):
+            _,loaded,_,_=f.read_final(path,digest,current=IDENTITY)
+            self.assertEqual(loaded['designated_endpoint'],'ensemble_calibrated')
+        ens_path=path.parent/'ensemble_calibration.json'
+        ens_cal=json.loads(ens_path.read_text(encoding='utf-8'))
+        ens_cal['factors'][0]+=1.
+        write_json(ens_path,ens_cal)
+        final['artifacts'][ens_path.name]=sha256(ens_path);write_json(path,final);new=sha256(path)
+        self.write_calibration_session(path.parent,final['selection_sha256'],new)
+        with patch.object(f,'load_manifest',return_value=m):
+            with self.assertRaisesRegex(ValueError,'Fattori ensemble non riproducibili'):
+                f.read_final(path,new,current=IDENTITY)
 
     def test_failed_calibration_and_endpoint_changes_rejected(self):
         path,digest,m,final=self.fixture_final()
@@ -300,7 +356,7 @@ class TestFinalProtocolP56(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'Bootstrap ufficiale'):
                     verify(path, digest, out)
             rows=pd.read_csv(out/'comparison.csv')
-            self.assertEqual(len(rows),30)
+            self.assertEqual(len(rows),36)
             point=rows[rows.kind=='point_only']
             prob=rows[rows.kind=='probabilistic']
             self.assertTrue(point[['wis','crps','coverage','crossing_rate']].isna().all().all())
@@ -312,7 +368,7 @@ class TestFinalProtocolP56(unittest.TestCase):
             for name in ('metrics.csv','area_stats.csv','paired_area_bootstrap.csv'):
                 table=pd.read_csv(out/name)
                 self.assertTrue((table.metric_schema==f.METRIC_SCHEMA).all())
-            self.assertEqual(len(list(out.glob('*_predictions.npz'))),30)
+            self.assertEqual(len(list(out.glob('*_predictions.npz'))),36)
             session=json.loads((out/'session.json').read_text())
             self.assertEqual(session['status'],'completed')
             self.assertEqual(session['schema'],f.OFFICIAL_SESSION_SCHEMA)
@@ -368,13 +424,27 @@ class TestFinalProtocolP56(unittest.TestCase):
         scaler=SimpleNamespace(source='fit_only',provenance={'fit_id_sha256':m['scaler_fit_id_sha256']},
                                to_dict=lambda:{'example':'stats'})
 
+        class _DummyModule(torch.nn.Module):
+            output_is_normalized = False
+
+            def __init__(self, ck):
+                super().__init__()
+                self.ck = ck
+                self.name = ck['name']
+
         def load(path,device):
             ck=torch.load(path,map_location='cpu',weights_only=True)
-            return ck,scaler,ck
+            return _DummyModule(ck),scaler,ck
 
-        def forecast(ck,ds,sc,device,batch,pop):
+        def forecast(model,ds,sc,device,batch,pop):
+            if isinstance(model,CalibratedModel):
+                base=forecast(model.model,ds,sc,device,batch,pop)
+                return scale_intervals(torch.as_tensor(base),model.factors).numpy()
+            if isinstance(model,EnsembleModel):
+                member_preds=[forecast(member,ds,sc,device,batch,pop) for member in model.members]
+                return combine_raw_predictions(member_preds,model.weights.tolist())
             y=pop['y'];raw=np.stack([y-.2,y+.05,y+.2],axis=-1).astype(np.float32)
-            c=ck['calibration']
+            c=model.ck['calibration']
             return raw if c is None else scale_intervals(torch.as_tensor(raw),c['factors']).numpy()
 
         def ridge_inputs(ds):
@@ -404,6 +474,7 @@ class TestFinalProtocolP56(unittest.TestCase):
             _,final,_,_=f.read_final(path,digest,current=IDENTITY)
             self.assertEqual(final['schema'],f.FINAL_SCHEMA)
             self.assertEqual(final['metric_schema'],f.METRIC_SCHEMA)
+            self.assertIn('ensemble_calibration.json',final['artifacts'])
             self.assertEqual(json.loads((path.parent/'session.json').read_text())['status'],'completed')
             with self.assertRaisesRegex(ValueError,'Tentativo'):
                 cli.calibrate(sp/'selection.json',sd,self.root/'second')
@@ -483,6 +554,8 @@ class TestFinalProtocolP56(unittest.TestCase):
         self.assertEqual(int(r.n_valid),16) # 17 dichiarati, 1 fuori soglia
         ck=torch.load(path.parent/'cnn_grud_calibrated.pt',weights_only=True)
         self.assertEqual(ck['calibration']['n_valid'],[6,5,6]) # fit originale, non filtro E.3.2
+        ens_cal=json.loads((path.parent/'ensemble_calibration.json').read_text())
+        self.assertEqual(ens_cal['n_valid'],[6,5,6])
         bank=json.loads((path.parent/'ridge_calibration.json').read_text())
         self.assertEqual(bank['counts'][0][0],2) # include il target fuori soglia
         self.assertEqual(bank['counts'][0][1],1)

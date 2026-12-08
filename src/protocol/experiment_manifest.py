@@ -21,7 +21,7 @@ from src.protocol.manifest_builder import build
 MANIFEST_PATH = PROJECT_ROOT / "configs" / "split_manifest.json"
 MANIFEST_SHA256 = "078058e83e98764621dd46de8d934e45454dbd5f476d762b673354c07de25a65"
 PLAN_PATH = MANIFEST_PATH.with_name("experiment_plan.json")
-PLAN_SHA256 = "f92d990b077e47b69a3f0c896f256cf2ecb4527cb0549180834775f382d9116a"
+PLAN_SHA256 = "641fdcf870dd6aa7185c08c1eb7d36915320c55a30562097427270126819fd27"
 SUBSET_SEED = 2026
 ROLE_SPLIT = {"fit": "train", "selection": "train_val", "calibration": "train_val"}
 

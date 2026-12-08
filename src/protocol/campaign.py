@@ -19,6 +19,7 @@ from src.protocol.session_recovery import exclusive, interruption_evidence
 from src.protocol.campaign_design import (STAGES, stage_recipes, finalist_statistics, score,
                                       training_args, training_command, promote_m2, winners_m3)
 from src.modeling.checkpoints import load_fixed_checkpoint
+from src.modeling.ensemble import combine_raw_predictions
 from src.protocol.inputs import INTERNAL, prepare_scaler
 from src.core.artifacts import read_json, sha256, write_json
 from src.core.paths import output_path, paths_overlap
@@ -364,9 +365,9 @@ def walk(root,c,p,evidence,*,execute_stage=None,retry_reason=None):
 
 
 def selection_tables(root,previous,states,stats,pops,finalists):
-    """Tutti i run scientifici conservati, anche negativi. Bootstrap su finaliste seed42 e baseline."""
+    """Tutti i run scientifici conservati, anche negativi. Bootstrap su finaliste seed42, ensemble e baseline."""
     runs=[r for stage in STAGES[1:] for r in previous[stage]]
-    score_rows=[];metrics=[];area_rows=[];boots=[];final_stats={}
+    score_rows=[];metrics=[];area_rows=[];boots=[];final_stats={};finalist_preds={}
     for r in runs:
         spec=r['recipe'];name=spec['model'];folder=Path(r['run_dir']);label=spec['stage']+'_'+spec['id']
         score_rows.append(dict(stage=spec['stage'],run_id=spec['id'],model=name,ablation=spec['ablation'],seed=spec['seed'],lr=spec['lr'],hidden=spec['hidden'],
@@ -376,8 +377,19 @@ def selection_tables(root,previous,states,stats,pops,finalists):
             rows,areas=summarize(pop['y'],pred,pop['valid'],pop['last'],pop['area'],pop['climate'],pop['days'],'probabilistic')
             common=dict(stage=spec['stage'],run_id=spec['id'],model=name,split=s,seed=spec['seed'],kind='probabilistic',debug=False)
             metrics.extend(dict(common,**x) for x in rows);area_rows.extend(dict(common,**x) for x in areas)
-            if str(folder)==finalists.get(name,{}).get('42'):final_stats[(s,name)]=areas
-    ridge=Path(states[1]['ridge']['run_dir']);first=sorted(finalists)[0];neural=Path(finalists[first]['42'])
+            if str(folder)==finalists.get(name,{}).get('42'):
+                final_stats[(s,name)]=areas
+                finalist_preds[(s,name)]=pred
+    members=sorted(finalists)
+    require(len(members)==2 and all((s,m) in finalist_preds for s in pops for m in members),
+            'Predizioni seed42 dei due finalisti mancanti per l\'ensemble.')
+    for s,pop in pops.items():
+        ens_pred=combine_raw_predictions([finalist_preds[(s,m)] for m in members])
+        rows,areas=summarize(pop['y'],ens_pred,pop['valid'],pop['last'],pop['area'],pop['climate'],pop['days'],'probabilistic')
+        common=dict(stage='ensemble',run_id='ensemble',model='ensemble',split=s,seed=42,kind='probabilistic',debug=False)
+        metrics.extend(dict(common,**x) for x in rows);area_rows.extend(dict(common,**x) for x in areas)
+        final_stats[(s,'ensemble')]=areas
+    ridge=Path(states[1]['ridge']['run_dir']);first=members[0];neural=Path(finalists[first]['42'])
     for name in f.BASELINES:
         folder=ridge if name in RIDGE_NAMES else neural;kind='point_only' if name in f.POINT_ONLY else 'probabilistic'
         for s,pop in pops.items():
@@ -394,17 +406,20 @@ def selection_tables(root,previous,states,stats,pops,finalists):
                 with np.load(folder/f'{name}_{s}_predictions.npz',allow_pickle=False) as a,np.load(neural/f'{name}_{s}_predictions.npz',allow_pickle=False) as b:
                     require(np.array_equal(a['y_pred'],b['y_pred']),'Baseline duplicate non identiche.')
     for s in INTERNAL:
-        for name in (*sorted(finalists),*f.BASELINES):
+        for name in (*members,'ensemble',*f.BASELINES):
             for reference,metric in (('persistence','mae'),('persistence_prob','wis'),('ridge_history_oof','wis')):
                 if name==reference or (metric=='wis' and name in f.POINT_ONLY):continue
                 result=paired_area_bootstrap(final_stats[(s,reference)],final_stats[(s,name)],metric)
                 boots.append(dict(split=s,reference=reference,model=name,debug=False,**result))
     comparisons=[]
-    for name in (*sorted(finalists),*f.BASELINES):
-        rows=[r for r in metrics if r['model']==name and r['level']=='overall' and r['stage']=='baseline']
+    for name in (*members,'ensemble',*f.BASELINES):
         if name in finalists:
             winner=next(r for r in previous['M3'] if r['run_dir']==finalists[name]['42'])['recipe']['id']
             rows=[r for r in metrics if r['stage']=='M3' and r['run_id']==winner and r['level']=='overall']
+        elif name=='ensemble':
+            rows=[r for r in metrics if r['stage']=='ensemble' and r['model']=='ensemble' and r['level']=='overall']
+        else:
+            rows=[r for r in metrics if r['model']==name and r['level']=='overall' and r['stage']=='baseline']
         require(len(rows)==len(INTERNAL) and {r['split'] for r in rows}==set(INTERNAL),'Confronto finale interno incompleto.')
         v=rows[0]
         comparisons.append(dict(model=name,kind=v['kind'],mae_val=v['mae'],wis_val=v['wis']))
@@ -474,7 +489,8 @@ def approval_template(root,path):
                 decision='pending_group_review',approved_by=[],approved_on='',selection_reason='',
                 conventions=f.CONVENTIONS,conventions_confirmed=False,wis_support_ratified=False,
                 campaign_summary=str(summary_path),campaign_summary_sha256=sha256(summary_path),
-                designated_endpoint='',allowed_endpoints=[m+'_calibrated' for m in sorted(s['finalists'])]+['ridge_history_calibrated'])
+                designated_endpoint='',
+                allowed_endpoints=[m+'_calibrated' for m in sorted(s['finalists'])]+['ensemble_calibrated','ridge_history_calibrated'])
     # Non sovrascrivere nemmeno una bozza esistente.
     import json
     with dest.open('x',encoding='utf-8') as out:

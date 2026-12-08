@@ -182,7 +182,8 @@ def calibrate(selection, digest, out):
 def _calibrate(sp, s, digest, out):
     from src.preprocessing.scaler import ArcsinhScaler
     from src.modeling.training import load_checkpoint
-    from src.modeling.calibration import fit_interval_scale, scale_intervals, SCHEME, NOMINAL
+    from src.modeling.calibration import CalibratedModel, fit_interval_scale, scale_intervals, SCHEME, NOMINAL
+    from src.modeling.ensemble import EnsembleModel, SCHEME as ENSEMBLE_SCHEME, combine_raw_predictions, validate_weights
     manifest=load_manifest();verify_metadata_snapshot(manifest)
     device=select_device(s['device']); scaler=ArcsinhScaler.from_json(sp.parent/'scaler.json')
     require(scaler.source=='fit_only' and scaler.provenance['fit_id_sha256']==manifest['scaler_fit_id_sha256'],'Scaler diverso.')
@@ -204,14 +205,16 @@ def _calibrate(sp, s, digest, out):
         join=lambda key:np.concatenate([pops[r][key] for r in calroles])
         y,valid,last=join('y'),join('valid'),join('last')
         require(len(set(join('ids')))==len(y),'Calibration non disgiunte.')
-        rows=[]; exported={}
+        rows=[]; exported={}; member_raw={}
         for r,p in pops.items():
             for k in ('ids','y','valid','last','area','climate','days'):exported[r+'__'+k]=p[k]
-        for model in sorted(s['finalists']):
+        members=sorted(s['finalists'])
+        for model in members:
             parent=sp.parent/(model+'.pt');m,ms,ck=load_checkpoint(parent,device)
             require(ms.to_dict()==scaler.to_dict(),'Scaler checkpoint diverso.')
             f.validate_full_checkpoint(ck,manifest,s['identity'],scaler.to_dict(),model,42,s['batch'],s['device'])
             raw={r:evaluate_neural(m,ds,scaler,device,s['val_batch'],pops[r]) for r,ds in datasets.items()}
+            member_raw[model]=raw
             pred=np.concatenate([raw[r] for r in calroles]); factors,counts=fit_interval_scale(dict(y_pred=pred,y_true=y,target_valid=valid))
             record=dict(scheme=SCHEME,scale='raw',nominal=NOMINAL,target_names=list(TARGET_NAMES),quantiles=list(QUANTILES),
                         factors=factors,n_valid=counts,fit=ck['provenance']['calibration_reserved'],
@@ -228,6 +231,47 @@ def _calibrate(sp, s, digest, out):
                 for name,forecast in ((model,raw[role]),(model+'_calibrated',adj)):
                     exported[role+'__'+name]=forecast; rr,_=metric_rows(p,forecast,name,role);rows.extend(rr)
             del m,calibrated
+        # Ensemble convesso dei due finalisti in scala raw + calibrazione post-hoc su calibration.
+        ens_weights=list(validate_weights(len(members)))
+        member_models=[]
+        for model in members:
+            m_loaded,ms_loaded,_=load_checkpoint(sp.parent/(model+'.pt'),device)
+            require(ms_loaded.to_dict()==scaler.to_dict(),'Scaler checkpoint membro ensemble diverso.')
+            member_models.append(m_loaded)
+        ensemble_model=EnsembleModel(member_models,scaler,ens_weights).to(device).eval()
+        ens_raw={r:evaluate_neural(ensemble_model,ds,scaler,device,s['val_batch'],pops[r]) for r,ds in datasets.items()}
+        for role in datasets:
+            expected_avg=combine_raw_predictions([member_raw[m][role] for m in members],ens_weights)
+            require(np.allclose(ens_raw[role],expected_avg,rtol=1e-6,atol=1e-7),
+                    'Predizioni ensemble incoerenti con la media dei membri.')
+        ens_pred=np.concatenate([ens_raw[r] for r in calroles])
+        ens_factors,ens_counts=fit_interval_scale(dict(y_pred=ens_pred,y_true=y,target_valid=valid))
+        ens_record=dict(
+            scheme=SCHEME, ensemble_scheme=ENSEMBLE_SCHEME, scale='raw', nominal=NOMINAL,
+            target_names=list(TARGET_NAMES), quantiles=list(QUANTILES),
+            members=members, weights=ens_weights,
+            member_sha256={m:sha256(sp.parent/(m+'.pt')) for m in members},
+            factors=ens_factors, n_valid=ens_counts,
+            fit={'train_val':f.expected_provenance(manifest,'calibration')},
+            selection_freeze_sha256=digest,
+            assessment_note='Calibration in-sample; selection diagnostica gia usata. Nessun nuovo ranking.',
+        )
+        f.validate_ensemble_calibration_record(ens_record,s,manifest,digest)
+        write_json(out/'ensemble_calibration.json',ens_record)
+        ens_loaded=read_json(out/'ensemble_calibration.json')
+        f.validate_ensemble_calibration_record(ens_loaded,s,manifest,digest)
+        reloaded_members=[load_checkpoint(sp.parent/(m+'.pt'),device)[0] for m in ens_loaded['members']]
+        calibrated_ensemble=CalibratedModel(
+            EnsembleModel(reloaded_members,scaler,ens_loaded['weights']),scaler,ens_loaded['factors']
+        ).to(device).eval()
+        for role,ds in datasets.items():
+            p=pops[role]; adj=evaluate_neural(calibrated_ensemble,ds,scaler,device,s['val_batch'],p)
+            require(np.array_equal(ens_raw[role][...,1],adj[...,1]),'Mediana ensemble cambiata.')
+            expected=scale_intervals(torch.as_tensor(ens_raw[role],device=device),ens_loaded['factors']).cpu().numpy()
+            require(np.array_equal(adj,expected),'Reload del calibratore ensemble non identico.')
+            for name,forecast in (('ensemble',ens_raw[role]),('ensemble_calibrated',adj)):
+                exported[role+'__'+name]=forecast; rr,_=metric_rows(p,forecast,name,role);rows.extend(rr)
+        del member_models,reloaded_members,ensemble_model,calibrated_ensemble
         ridge=read_json(sp.parent/'ridge.json'); xx={r:ridge_inputs(ds) for r,ds in datasets.items()}
         for r,(x,l) in xx.items():require(np.array_equal(l,pops[r]['last'],equal_nan=True),'Anchor Ridge non appaiata.')
         points={r:predict_point(ridge['history'],x[...,:len(H)],l) for r,(x,l) in xx.items()}
@@ -243,7 +287,8 @@ def _calibrate(sp, s, digest, out):
         np.savez_compressed(out/'calibration_predictions.npz',**exported)
         # Verifica immutabilita dei parent PRIMA di autorizzare V.
         f.read_selection(sp,digest)
-        files=['ridge_calibration.json','calibration_metrics.csv','calibration_predictions.npz',*[m+'_calibrated.pt' for m in s['finalists']]]
+        files=['ridge_calibration.json','ensemble_calibration.json','calibration_metrics.csv','calibration_predictions.npz',
+               *[m+'_calibrated.pt' for m in members]]
         final=dict(schema=f.FINAL_SCHEMA,scope='official_frozen',debug=False,identity=s['identity'],manifest_sha256=MANIFEST_SHA256,
                    selection_path=str(sp),selection_sha256=digest,endpoints=s['endpoints'],designated_endpoint=s['designated_endpoint'],
                    splits=list(f.OFFICIAL),device=s['device'],val_batch=s['val_batch'],artifacts=f.pin_local(out,files),
@@ -259,16 +304,23 @@ def _calibrate(sp, s, digest, out):
 
 
 def load_endpoints(fp,final,sp,selection):
+    from src.modeling.calibration import CalibratedModel
+    from src.modeling.ensemble import EnsembleModel
     from src.modeling.training import load_checkpoint
     from src.preprocessing.scaler import ArcsinhScaler
     from src.evaluation.baselines import DeterministicPersistenceBaseline, ProbabilisticPersistenceBaseline
     scaler=ArcsinhScaler.from_json(sp.parent/'scaler.json');device=select_device(final['device'])
     neural={}
-    for m in selection['finalists']:
+    for m in sorted(selection['finalists']):
         for name,path in ((m,sp.parent/(m+'.pt')),(m+'_calibrated',fp.parent/(m+'_calibrated.pt'))):
             model,sc,ck=load_checkpoint(path,device)
             require(sc.to_dict()==scaler.to_dict(),'Scaler endpoint diverso.')
             neural[name]=model
+    ens_cal=read_json(fp.parent/'ensemble_calibration.json')
+    members=ens_cal['members']
+    require(members==sorted(selection['finalists']),'Membri ensemble diversi dai finalisti.')
+    neural['ensemble']=EnsembleModel([neural[m] for m in members],scaler,ens_cal['weights']).to(device).eval()
+    neural['ensemble_calibrated']=CalibratedModel(neural['ensemble'],scaler,ens_cal['factors']).to(device).eval()
     neural['persistence']=DeterministicPersistenceBaseline(fallback_values=scaler.target_mean.tolist())
     neural['persistence_prob']=ProbabilisticPersistenceBaseline.load(sp.parent/'persistence_prob.json')
     ridge=read_json(sp.parent/'ridge.json'); bank=read_json(fp.parent/'ridge_calibration.json')

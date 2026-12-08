@@ -92,11 +92,14 @@ def expected_provenance(manifest, role):
     return result
 
 
-def expected_endpoints(families):
+def expected_endpoints(families, *, include_ensemble=True):
     require(len(families)==2 and len(set(families))==2 and set(families)<=set(FAMILIES),
             'Due famiglie finaliste distinte richieste.')
-    return [*BASELINES, 'ridge_history_calibrated',
-            *[name for m in sorted(families) for name in (m, m+'_calibrated')]]
+    endpoints = [*BASELINES, 'ridge_history_calibrated',
+                 *[name for m in sorted(families) for name in (m, m+'_calibrated')]]
+    if include_ensemble:
+        endpoints.extend(('ensemble', 'ensemble_calibrated'))
+    return endpoints
 
 
 def external_file(path):
@@ -184,7 +187,7 @@ def _validate_campaign(c, a, current):
             'Budget campagna non conforme.')
     finals = c['finalists']; expected_endpoints(list(finals))
     require(all(set(v)==set(SEEDS) for v in finals.values()), 'Repliche seed 42,43,44 obbligatorie.')
-    allowed = {m+'_calibrated' for m in finals}|{'ridge_history_calibrated'}
+    allowed = {m+'_calibrated' for m in finals}|{'ridge_history_calibrated', 'ensemble_calibrated'}
     require(a.get('designated_endpoint') in allowed, 'Endpoint probabilistico di consegna non autorizzato.')
     require(isinstance(c.get('inputs'),dict) and c['inputs'], 'Evidenze M0-M4 mancanti.')
 
@@ -227,14 +230,18 @@ def validate_full_checkpoint(ck, manifest, current, scaler, model, seed, batch, 
     from src.modeling.ablations import validate_ablation
     validate_ablation(model,args.get('ablation','none'))
     allowed = {'cnn_grud':((128,64),(96,48)), 'tft':((64,1),(48,1)), 'gru_compact':((64,),(32,)),
-               'tsmixer':((64,4,128),(32,3,64))}
+               'tsmixer':((64,4,128),(32,3,64)), 'tcn_delay':((64,3,128),(32,3,64))}
     keys = {'cnn_grud':('hidden','channels'),'tft':('hidden','heads'),'gru_compact':('hidden',),
-            'tsmixer':('hidden','n_blocks','ff_dim')}
+            'tsmixer':('hidden','n_blocks','ff_dim'), 'tcn_delay':('hidden','n_blocks','ff_dim')}
     require(tuple(args.get(k) for k in keys[model]) in allowed[model] and
-            (model!='cnn_grud' or args.get('kernel')==5),'Capacita finalista non conforme.')
+            (model!='cnn_grud' or args.get('kernel')==5) and
+            (model!='tcn_delay' or (args.get('taps', 5)==5 and args.get('max_delay', 30)==30
+                                    and args.get('stem_mult', 2)==2 and args.get('delay_sigma', 1.0)==1.0)),
+            'Capacita finalista non conforme.')
     return {k:args[k] for k in ('model','ablation','hidden','lr','batch','val_batch','wd','dropout',
                                'epochs','patience','lr_patience','lr_factor','device','fixed_budget') if k in args} | {
-           k:args[k] for k in ('channels','kernel','heads','n_blocks','ff_dim') if k in args}
+           k:args[k] for k in ('channels','kernel','heads','n_blocks','ff_dim',
+                               'taps','max_delay','stem_mult','delay_sigma') if k in args}
 
 
 def validate_history(ck, history, manifest, batch, selection_counts=None):
@@ -320,8 +327,11 @@ def _read_selection(path, digest, *, current=None, verify_sources=True, legacy=F
         check_frozen_metric_identity(s)
         current=protocol_identity() if current is None else current
     check_identity(s['identity'],current)
-    require(s['endpoints']==expected_endpoints(list(s['finalists'])) and
-            s['designated_endpoint'] in {m+'_calibrated' for m in s['finalists']}|{'ridge_history_calibrated'},'Lista endpoint non conforme.')
+    allowed_designated = {m+'_calibrated' for m in s['finalists']}|{'ridge_history_calibrated'}
+    if not legacy:
+        allowed_designated.add('ensemble_calibrated')
+    require(s['endpoints']==expected_endpoints(list(s['finalists']), include_ensemble=not legacy) and
+            s['designated_endpoint'] in allowed_designated,'Lista endpoint non conforme.')
     files={'approval.json','campaign_summary.json','scaler.json','ridge.json','persistence_prob.json','split_manifest.json','experiment_plan.json'}
     files|={f'{m}.pt' for m in s['finalists']}
     require(set(s['artifacts'])==files, 'Artifact set della selezione incompleto.')
@@ -363,6 +373,38 @@ def validate_calibration_record(derived, parent, parent_digest, selection_digest
             all(torch.equal(v,parent['model'][k]) for k,v in derived['model'].items()),'Il calibratore ha alterato il parent.')
     k=np.asarray(c.get('factors'),dtype=float)
     require(k.shape==(3,) and np.isfinite(k).all() and (k>=0).all(), 'Fattori non validi.')
+
+
+def validate_ensemble_calibration_record(record, selection, manifest, selection_digest):
+    """Valida metadati, membri, pesi, provenienza e fattori della calibrazione ensemble."""
+    from src.modeling.calibration import SCHEME as CAL_SCHEME, NOMINAL
+    from src.modeling.ensemble import SCHEME as ENS_SCHEME, validate_weights
+    from src.config import TARGET_NAMES, QUANTILES
+    members = sorted(selection['finalists'])
+    expected_weights = list(validate_weights(len(members)))
+    expected_member_sha = {m: selection['artifacts'][f'{m}.pt'] for m in members}
+    require(isinstance(record, dict)
+            and record.get('scheme') == CAL_SCHEME
+            and record.get('ensemble_scheme') == ENS_SCHEME
+            and record.get('scale') == 'raw'
+            and record.get('nominal') == NOMINAL
+            and record.get('target_names') == list(TARGET_NAMES)
+            and record.get('quantiles') == list(QUANTILES)
+            and record.get('members') == members
+            and record.get('weights') == expected_weights
+            and record.get('member_sha256') == expected_member_sha
+            and record.get('fit') == {'train_val': expected_provenance(manifest, 'calibration')}
+            and record.get('selection_freeze_sha256') == selection_digest,
+            'Metadati o provenienza della calibrazione ensemble non validi.')
+    counts = record.get('n_valid')
+    require(isinstance(counts, list) and len(counts) == len(TARGET_NAMES)
+            and all(type(n) is int and n > 0 for n in counts),
+            'Conteggi della calibrazione ensemble non validi.')
+    factors = record.get('factors')
+    require(isinstance(factors, list), 'Fattori della calibrazione ensemble mancanti.')
+    k = np.asarray(factors, dtype=float)
+    require(k.shape == (len(TARGET_NAMES),) and np.isfinite(k).all() and (k >= 0).all(),
+            'Fattori della calibrazione ensemble non validi.')
 
 
 def _read_final(path, digest, *, current=None, verify_sources=True, require_complete=True,
@@ -412,6 +454,8 @@ def _read_final(path, digest, *, current=None, verify_sources=True, require_comp
     require(f['endpoints']==s['endpoints'] and f['designated_endpoint']==s['designated_endpoint']
             and f['device']==s['device'] and f['val_batch']==s['val_batch'],'Endpoint, device o batch modificati dopo freeze.')
     files={'ridge_calibration.json','calibration_metrics.csv','calibration_predictions.npz'}|{m+'_calibrated.pt' for m in s['finalists']}
+    if not legacy:
+        files.add('ensemble_calibration.json')
     require(set(f['artifacts'])==files,'Artifact set calibrato incompleto.')
     check_local(path.parent,f['artifacts'])
     if legacy:
@@ -422,14 +466,16 @@ def _read_final(path, digest, *, current=None, verify_sources=True, require_comp
         derived=torch.load(path.parent/f'{m}_calibrated.pt',map_location='cpu',weights_only=True)
         validate_calibration_record(derived,parent,s['artifacts'][m+'.pt'],f['selection_sha256'])
     manifest=load_manifest()
+    ensemble_cal=read_json(path.parent/'ensemble_calibration.json')
+    validate_ensemble_calibration_record(ensemble_cal,s,manifest,f['selection_sha256'])
     bank=read_json(path.parent/'ridge_calibration.json')
     require(bank.get('scheme')=='ridge_reserved_residual_quantiles_v1' and bank.get('parent_sha256')==s['artifacts']['ridge.json'] and bank.get('selection_freeze_sha256')==f['selection_sha256']
             and bank.get('fit')=={'train_val':expected_provenance(manifest,'calibration')},'Banca Ridge non coerente con reservation.')
     offsets=np.asarray(bank.get('offsets'),dtype=float)
     require(offsets.shape==(3,3,3) and np.isfinite(offsets).all() and (np.diff(offsets,axis=-1)>=0).all()
             and bank.get('quantiles')==[.1,.5,.9], 'Banca Ridge non valida.')
-    verify_calibration_artifact(path.parent,sp.parent,s,bank,f['selection_sha256'],manifest)
-    verify_calibration_metric_table(path.parent,s,manifest,bank)
+    verify_calibration_artifact(path.parent,sp.parent,s,bank,f['selection_sha256'],manifest,ensemble_cal=ensemble_cal)
+    verify_calibration_metric_table(path.parent,s,manifest,bank,ensemble_cal=ensemble_cal)
     return path,f,sp,s
 
 
@@ -443,10 +489,13 @@ def inspect_legacy_final(path, digest, *, selection_path=None):
     return _read_final(path,digest,verify_sources=False,legacy=True,legacy_selection_path=selection_path)
 
 
-def verify_calibration_artifact(root,parent_root,selection,bank,digest,manifest):
+def verify_calibration_artifact(root,parent_root,selection,bank,digest,manifest,*,ensemble_cal=None):
     """Ricalcola fattori e banca dai soli residui di calibration esportati."""
     from src.modeling.calibration import fit_interval_scale, scale_intervals
+    from src.modeling.ensemble import combine_raw_predictions
     from src.evaluation.ridge import hash_ids
+    if ensemble_cal is None:
+        ensemble_cal = read_json(root/'ensemble_calibration.json')
     with np.load(root/'calibration_predictions.npz',allow_pickle=False) as z:
         roles=('calibration',)
         for role in roles:
@@ -468,13 +517,26 @@ def verify_calibration_artifact(root,parent_root,selection,bank,digest,manifest)
             expected=scale_intervals(torch.as_tensor(pred),factors).numpy()
             require(np.array_equal(pred[...,1],adjusted[...,1]) and
                     np.allclose(adjusted,expected,rtol=1e-6,atol=1e-7),'Intervalli calibrati incoerenti.')
+        members=sorted(selection['finalists'])
+        ens_pred=joined('ensemble')
+        expected_ens=combine_raw_predictions([joined(m) for m in members], ensemble_cal['weights'])
+        require(np.allclose(ens_pred,expected_ens,rtol=1e-6,atol=1e-7),
+                'Predizioni ensemble incoerenti con la media dei membri.')
+        ens_factors,ens_counts=fit_interval_scale(dict(y_pred=ens_pred,y_true=y,target_valid=valid))
+        require(ensemble_cal['factors']==ens_factors and ensemble_cal['n_valid']==ens_counts,
+                'Fattori ensemble non riproducibili dalla calibration riservata.')
+        ens_adjusted=joined('ensemble_calibrated')
+        expected_ens_adj=scale_intervals(torch.as_tensor(ens_pred),ens_factors).numpy()
+        require(np.array_equal(ens_pred[...,1],ens_adjusted[...,1]) and
+                np.allclose(ens_adjusted,expected_ens_adj,rtol=1e-6,atol=1e-7),
+                'Intervalli ensemble calibrati incoerenti.')
         point=joined('ridge_history_point')[...,1]
         recomputed=ridge_calibration_bank(dict(y=y,valid=valid,last=last),point,fit=bank['fit'],
                         parent_digest=sha256(parent_root/'ridge.json'),selection_digest=digest)
         require(recomputed==bank,'Banca Ridge non riproducibile dalla calibration riservata.')
 
 
-def verify_calibration_metric_table(root, selection, manifest, bank):
+def verify_calibration_metric_table(root, selection, manifest, bank, *, ensemble_cal=None):
     """Ricalcolo delle diagnostiche E.3.2 dal solo NPZ congelato, senza fit nuovo.
 
     Non usa le selection per ristimare fattori/offset o scegliere endpoint.
@@ -485,11 +547,16 @@ def verify_calibration_metric_table(root, selection, manifest, bank):
     from src.evaluation.advanced_metrics import summarize
     from src.evaluation.ridge import hash_ids
     from src.modeling.calibration import scale_intervals
+    from src.modeling.ensemble import combine_raw_predictions
 
+    if ensemble_cal is None:
+        ensemble_cal = read_json(root/'ensemble_calibration.json')
+    members=sorted(selection['finalists'])
     factors={m:torch.load(root/(m+'_calibrated.pt'),map_location='cpu',weights_only=True)['calibration']['factors']
              for m in selection['finalists']}
     roles=('selection','calibration')
-    names=[n for m in sorted(selection['finalists']) for n in (m,m+'_calibrated')]
+    names=[n for m in members for n in (m,m+'_calibrated')]
+    names+=['ensemble','ensemble_calibrated']
     names+=['ridge_history_point','ridge_history_oof','ridge_history_calibrated']
     keys=('ids','y','valid','last','area','climate','days')
     rows=[]
@@ -513,6 +580,14 @@ def verify_calibration_metric_table(root, selection, manifest, bank):
                 require(np.array_equal(raw[...,1],adj[...,1])
                         and np.allclose(adj,expected_adj,rtol=1e-6,atol=1e-7),
                         'Intervalli calibrati incoerenti nella diagnostica.')
+            ens_raw=z[role+'__ensemble'];ens_adj=z[role+'__ensemble_calibrated']
+            expected_ens=combine_raw_predictions([z[role+'__'+m] for m in members], ensemble_cal['weights'])
+            require(np.allclose(ens_raw,expected_ens,rtol=1e-6,atol=1e-7),
+                    'Predizioni ensemble incoerenti nella diagnostica.')
+            expected_ens_adj=scale_intervals(torch.as_tensor(ens_raw),ensemble_cal['factors']).numpy()
+            require(np.array_equal(ens_raw[...,1],ens_adj[...,1])
+                    and np.allclose(ens_adj,expected_ens_adj,rtol=1e-6,atol=1e-7),
+                    'Intervalli ensemble calibrati incoerenti nella diagnostica.')
             point=z[role+'__ridge_history_point']
             require(point.shape==(*pop['y'].shape,3)
                     and np.array_equal(point[...,0],point[...,1])
