@@ -47,22 +47,28 @@ class TestCoreR3(unittest.TestCase):
         bundle.parent.mkdir()
         bundle.touch()
         alias = self.root / "alias"
-        alias.symlink_to(data, target_is_directory=True)
+        try:
+            alias.symlink_to(data, target_is_directory=True)
+            has_symlink = True
+        except OSError:
+            has_symlink = False
         self.assertIs(pipeline.output_path, paths.output_path)
         with self.assertRaisesRegex(ValueError, "sovrapposto"):
             paths.output_path(data, data, allow_existing=True)
         with self.assertRaisesRegex(ValueError, "sovrapposto"):
             paths.output_path(self.root, data, allow_existing=True)
-        with self.assertRaisesRegex(ValueError, "sovrapposto"):
-            paths.output_path(alias / "out", data)
+        if has_symlink:
+            with self.assertRaisesRegex(ValueError, "sovrapposto"):
+                paths.output_path(alias / "out", data)
         with self.assertRaisesRegex(ValueError, "sovrapposto"):
             paths.output_path(bundle.parent, data, bundle, allow_existing=True)
         self.assertIs(main.safe_run_dir, integrated.safe_run_dir)
         with patch.object(integrated, "DATA_DIR", data):
             with self.assertRaisesRegex(ValueError, "directory dei dati"):
                 main.safe_run_dir(bundle.parent / "out", bundle)
-            with self.assertRaisesRegex(ValueError, "directory dei dati"):
-                main.safe_run_dir(alias / "out", bundle)
+            if has_symlink:
+                with self.assertRaisesRegex(ValueError, "directory dei dati"):
+                    main.safe_run_dir(alias / "out", bundle)
             result = main.safe_run_dir(self.root / "results", bundle)
             with self.assertRaises(FileExistsError):
                 main.safe_run_dir(result, bundle)

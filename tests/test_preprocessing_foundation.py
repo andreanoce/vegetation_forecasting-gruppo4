@@ -179,10 +179,13 @@ class TestDataIntegration(unittest.TestCase):
             for path in [self.val, self.ood_s, self.ood_t, Path(self.temp.name)]:
                 with self.assertRaises(ValueError):
                     config.resolve_dataset_folder(split, path)
-        alias = Path(self.temp.name)/'alias'
-        alias.symlink_to(self.train, target_is_directory=True)
+        alias = Path(self.temp.name) / 'alias'
+        try:
+            alias.symlink_to(self.train, target_is_directory=True)
+            (self.train / 'injected.npz').symlink_to(self.val / 'VAL.npz')
+        except OSError as exc:
+            self.skipTest(f"Symlink non consentiti su Windows senza privilegi: {exc}")
         self.assertEqual(config.resolve_dataset_folder('train', alias), self.train.resolve())
-        (self.train/'injected.npz').symlink_to(self.val/'VAL.npz')
         with self.assertRaises(ValueError):
             find_npz_files(self.train, trusted_root=self.train)
 
@@ -258,12 +261,17 @@ class TestDataIntegration(unittest.TestCase):
         scaler = ArcsinhScaler(stats_dict=config.OFFICIAL_TRAIN_SCALER_STATS)
         custom = Path(self.temp.name) / "external"
         custom.mkdir()
-        (custom / 'alias.npz').symlink_to(self.val / 'VAL.npz')
+        blocked_paths = [self.val, self.val / "VAL.npz"]
+        try:
+            (custom / 'alias.npz').symlink_to(self.val / 'VAL.npz')
+            blocked_paths.append(custom)
+        except OSError:
+            pass
         with patch("src.preprocessing.dataset.RawArea") as reader:
             for split in ("val_id", "id", "ood_s", "ood-t"):
                 with self.subTest(split=split), self.assertRaisesRegex(ValueError, "doppio freeze"):
                     GreenEarthNetDataset(split, scaler=scaler)
-            for path in (self.val, self.val / "VAL.npz", custom):
+            for path in blocked_paths:
                 with self.subTest(path=path), self.assertRaisesRegex(ValueError, "doppio freeze"):
                     GreenEarthNetDataset("custom", data_dir=path, scaler=scaler)
             reader.assert_not_called()
@@ -295,7 +303,10 @@ class TestDataIntegration(unittest.TestCase):
         metadata = self.train / "FIT.json"
         outside = Path(self.temp.name) / "outside.json"
         metadata.rename(outside)
-        metadata.symlink_to(outside)
+        try:
+            metadata.symlink_to(outside)
+        except OSError as exc:
+            self.skipTest(f"Symlink non consentiti su Windows senza privilegi: {exc}")
         with patch("numpy.load") as load, self.assertRaisesRegex(ValueError, "fuori dalla sorgente"):
             RawArea(self.train / "FIT.npz", self.train, trusted_pickle=True)
         load.assert_not_called()

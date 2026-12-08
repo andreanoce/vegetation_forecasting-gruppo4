@@ -103,16 +103,17 @@ def fake_sha(original):
 
 class TestPipelineP52(unittest.TestCase):
     def test_public_dispatch(self):
-        args=args_for('runs/example')
-        cmds=p.training_commands(args,Path('runs/example'))
-        self.assertEqual(list(cmds),list(p.MODELS))
+        args = args_for('runs/example')
+        cmds = p.training_commands(args, Path('runs/example'))
+        self.assertEqual(list(cmds), list(p.MODELS))
         for model, cmd in cmds.items():
-            self.assertEqual(cmd[:3],[sys.executable,'-m','src.scripts.train'])
-            self.assertIn('--fixed-manifest',cmd);self.assertIn('--baselines',cmd)
-            self.assertEqual(cmd[cmd.index('--limit')+1],'128')
-            self.assertEqual(cmd[cmd.index('--scaler-path')+1],'runs/example/scaler.json')
-            self.assertEqual(cmd[cmd.index('--run-dir')+1],f'runs/example/{model}')
-            self.assertNotIn('--official-final',cmd)
+            self.assertEqual(cmd[:3], [sys.executable, '-m', 'src.scripts.train'])
+            self.assertIn('--fixed-manifest', cmd);
+            self.assertIn('--baselines', cmd)
+            self.assertEqual(cmd[cmd.index('--limit') + 1], '128')
+            self.assertEqual(cmd[cmd.index('--scaler-path') + 1], str(Path('runs/example/scaler.json')))
+            self.assertEqual(cmd[cmd.index('--run-dir') + 1], str(Path('runs/example') / model))
+            self.assertNotIn('--official-final', cmd)
 
     def test_invalid_args_and_official_gate(self):
         for argv in [ ['--mode','eval','--split','val_id','--ckpt','x','--run-dir','r'],
