@@ -252,7 +252,7 @@ def argomenti(nome, dati, device, run_dir, **override):
         model=nome, ablation="none", fixed_budget=False, mode="train", split=None, data_dir=None,
         run_dir=str(run_dir), device=device, val_batch=VAL_BATCH, num_workers=0,
         scaler_path=str(run_dir.parent / "scaler.json"), val_reduction="equal", fixed_manifest=True,
-        run_scope="exploratory", calibration_fraction=0., baselines=False, plots=False, official_final=False,
+        run_scope="exploratory", calibration_fraction=0., baselines=False, plots=True, official_final=False,
         manifest_sha256=MANIFEST_SHA256, subset_seed=SUBSET_SEED, limit=dati["limit"])
     vars(args).update(override)
     return args
@@ -315,7 +315,6 @@ def configura_iperparametri(nome, dati, device, run_dir):
         args.max_delay = chiedi("  Ritardo massimo per strato (giorni)", args.max_delay, int, minimo=1)
         if not si_no("  Ritardi apprendibili? (No = ablation fixed_delays, griglia fissa)", True):
             args.ablation = "fixed_delays"
-    args.plots = si_no("  Generare anche i grafici?", True)
     return args
 
 
@@ -388,12 +387,21 @@ def addestra_ridge(dati, sessione):
 
 # --------------------------------------------------------------------------- main
 
-def riepilogo(sessione, reports, runs, config):
-    titolo("RISULTATI (validation interna, WIS piu' basso e' meglio)")
+def salva_confronto(sessione, reports, runs, config):
+    """Aggiorna confronto_modelli(_macro).csv e sessione.json. Chiamata dopo la baseline e dopo
+    ogni modello: i file esistono e sono aggiornati anche se la sessione viene interrotta."""
     df = comparison_by_run(reports, runs, section="overall", metrics=METRICHE)
     df.to_csv(sessione / "confronto_modelli.csv", index=False)
     macro = comparison_by_run(reports, runs, section="macro_overall", metrics=METRICHE)
     macro.to_csv(sessione / "confronto_modelli_macro.csv", index=False)
+    (sessione / "sessione.json").write_text(json.dumps(dict(config, schema=EXPLORATORY_SUMMARY_SCHEMA, run=runs), indent=2, default=str),
+                                            encoding="utf-8")
+    return df
+
+
+def riepilogo(sessione, reports, runs, config):
+    titolo("RISULTATI (validation interna, WIS piu' basso e' meglio)")
+    df = salva_confronto(sessione, reports, runs, config)
     cols = [c for c in ("run_id", "model", "split", "n_windows_population", "n_windows_evaluated",
                         "n_valid", "mae", "rmse", "mase", "wis", "crps", "picp", "mpiw")
             if c in df.columns]
@@ -404,8 +412,6 @@ def riepilogo(sessione, reports, runs, config):
             print("\nClassifica per run (WIS sulla selection interna):")
             for row in rank_by_run(df).itertuples():
                 print(f"  {row.split}  {row.run_id:24s}  {row.model:28s} {row.wis:.4f}")
-    (sessione / "sessione.json").write_text(json.dumps(dict(config, schema=EXPLORATORY_SUMMARY_SCHEMA, run=runs), indent=2, default=str),
-                                            encoding="utf-8")
     print(f"\nTutto salvato in: {sessione}")
     print("  confronto_modelli.csv, sessione.json, scaler.json, baseline/ e una cartella per modello")
     print("  (best.pt, history.json, *_metrics.json/.csv, *_predictions.npz, plots/).")
@@ -428,6 +434,7 @@ def esperimento_libero():
         modelli_ok = verifica_compatibilita(dati, device)
         print("\n  Calcolo delle baseline di persistenza (riferimento per tutti i modelli)...")
         baseline_reports = valuta_baseline(dati, device, sessione)
+        salva_confronto(sessione, baseline_reports, [], config)
 
         # CICLO INTERNO (Fase 2): menu dei modelli, il preprocessing resta in memoria.
         reports, runs = list(baseline_reports), []
@@ -445,23 +452,34 @@ def esperimento_libero():
                 return
             if scelta == len(opzioni) - 1:  # torna alla Fase 1
                 break
+            def esegui(nome, funzione):
+                """Un modello che fallisce non ferma gli altri; il confronto si aggiorna dopo ogni successo."""
+                try:
+                    r, info = funzione()
+                except Exception as exc:
+                    print(f"\n  ERRORE durante il training di {nome}: {type(exc).__name__}: {exc}")
+                    return False
+                reports.extend(r); runs.append(info)
+                salva_confronto(sessione, reports, runs, config)
+                return True
+
             try:
                 if scelta < len(modelli_ok):
-                    r, info = addestra(modelli_ok[scelta], dati, device, sessione, baseline_reports)
-                    reports += r; runs.append(info)
+                    nome = modelli_ok[scelta]
+                    esegui(nome, lambda: addestra(nome, dati, device, sessione, baseline_reports))
                 elif scelta == len(modelli_ok):
-                    for nome in modelli_ok:
-                        r, info = addestra(nome, dati, device, sessione, baseline_reports, chiedi_hp=False)
-                        reports += r; runs.append(info)
+                    falliti = [nome for nome in modelli_ok if not esegui(
+                        nome, lambda nome=nome: addestra(nome, dati, device, sessione, baseline_reports, chiedi_hp=False))]
+                    if falliti:
+                        print(f"\n  Modelli NON completati: {', '.join(falliti)} (cartelle incomplete, esclusi dal confronto).")
+                    else:
+                        print(f"\n  Tutti i {len(modelli_ok)} modelli completati.")
                 elif (sessione / "ridge").exists():
                     print("  Ridge gia' addestrato in questa sessione.")
                 else:
-                    r, info = addestra_ridge(dati, sessione)
-                    reports += r; runs.append(info)
+                    esegui("ridge", lambda: addestra_ridge(dati, sessione))
             except KeyboardInterrupt:
                 print("\n  Training interrotto: torno al menu (la cartella del run resta incompleta).")
-            except Exception as exc:
-                print(f"\n  ERRORE durante il training: {type(exc).__name__}: {exc}")
 
         # Torna al preprocessing: chiude la sessione corrente e libera la RAM.
         riepilogo(sessione, reports, runs, config)
@@ -478,8 +496,8 @@ def esperimento_libero():
 
 STAGES = ("M0", "M1", "M2", "M3", "M4")
 DESCRIZIONI_STAGE = {
-    "M0": "pilota: i 4 modelli (cnn_grud, tft, gru_compact, tsmixer) su un sottoinsieme, per misurare i tempi",
-    "M1": "i 4 modelli sul fit completo + baseline Ridge",
+    "M0": "pilota: i 5 modelli (cnn_grud, tft, gru_compact, tsmixer, tcn_delay) su un sottoinsieme, per misurare i tempi",
+    "M1": "i 5 modelli sul fit completo + baseline Ridge",
     "M2": "4 ablation (no_decay, no_attention, no_calendar, no_future_weather)",
     "M3": "le 2 famiglie migliori x 3 varianti di iperparametri, con early stopping",
     "M4": "i 2 vincitori di M3 ripetuti con i seed 43 e 44 -> campaign_summary.json",

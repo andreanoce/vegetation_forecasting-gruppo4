@@ -9,11 +9,11 @@
     "ridge_alpha_per_training_row": 0.001
   },
   "budget": {
-    "general_epochs_max": 264,
-    "general_runs_max": 18,
+    "general_epochs_max": 272,
+    "general_runs_max": 19,
     "general_steps_max": {
-      "128": 83424,
-      "256": 41712
+      "128": 85952,
+      "256": 42976
     },
     "optional_ft_runs_max": 18,
     "optional_ft_steps_max": {
@@ -101,6 +101,12 @@
       "kernel": 5,
       "name": "cnn_grud"
     },
+    "D": {
+      "ff_dim": 128,
+      "hidden": 64,
+      "n_blocks": 3,
+      "name": "tcn_delay"
+    },
     "G": {
       "future_input": 35,
       "hidden": 64,
@@ -147,7 +153,8 @@
         "C",
         "T",
         "G",
-        "M"
+        "M",
+        "D"
       ],
       "ranking_allowed": false,
       "selection_limit_each": 512
@@ -157,12 +164,13 @@
       "epochs": 8,
       "id": "M1",
       "lr_schedule": "constant",
-      "max_runs": 4,
+      "max_runs": 5,
       "models": [
         "C",
         "T",
         "G",
-        "M"
+        "M",
+        "D"
       ],
       "seeds": [
         42
@@ -224,6 +232,10 @@
         "C": {
           "channels": 48,
           "hidden": 96
+        },
+        "D": {
+          "ff_dim": 64,
+          "hidden": 32
         },
         "G": {
           "hidden": 32

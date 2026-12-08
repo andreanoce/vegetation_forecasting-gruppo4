@@ -895,3 +895,21 @@ Stato risultante dal perimetro documentale R.5, con le chiusure documentali da c
 Bilancio dopo esito positivo R.5: 21 risolti (di cui tre documentali), 14 mitigati/condizionati o limiti esplicitati, 1 decisione metodologica aperta, 3 rinviati. Totale 39.
 
 Restano esplicitamente pendenti: ratifica supporto WIS, dipendenza selection/calibration, coincidenze TRAIN/ID, attestazione numerica dello snapshot reale e supporto fit, scelta definitiva delle architetture ammesse, eventuale M5. Non si introducono nuove scelte di metodologia. La procedura di verifica R.5 controlla la patch, tutte le impronte del candidato (incluse quelle dei documenti personali in locale), i link interni, il piano e i comandi in modalita non operativa; riutilizza le evidenze R.4 senza rieseguire la suite completa per sole modifiche documentali. Nessun training, freeze operativo, calibration, valutazione ufficiale, commit, push o merge. R.6 non autorizzata da questo aggiornamento.
+
+## A.1 — TCN-Delay ammessa nella campagna (8 dicembre 2026)
+
+**Decisione.** TCN-Delay (`tcn_delay`) diventa la quinta famiglia di riferimento della campagna, con sigla D, accanto a C/T/G/M.
+
+**Motivazione.** Prima la campagna addestrava solo C/T/G/M. Una famiglia esclusa da M1 non può ottenere una WIS sulla selection, quindi non può mai diventare finalista. L'amendment arriva prima di qualsiasi training scientifico: nessun risultato M1-M4 o ufficiale ha guidato la scelta.
+
+**Modifiche al piano** (`configs/experiment_plan.json`):
+- `reference_models.D`: `tcn_delay`, hidden 64, 3 blocchi, ff_dim 128 (configurazione base del modello).
+- M0 e M1 includono D; M1 `max_runs` passa da 4 a 5.
+- M3 `reduced_capacity.D`: hidden 32, ff_dim 64.
+- Budget M1-M4: 19 training, 272 epoche, 42.976 step con batch 256 (85.952 con batch 128).
+- Ablation M2, M4 e M5 invariati: `fixed_delays` resta fuori dal piano; A3/A4 si applicano a D se D è il migliore riferimento M1.
+- SHA-256 del piano: da `f0accc2f843bd05d0ec08672ce72072907f8e9af3529b15874fdd2cd0c451395` a `8764c0ce7d4a199dbfec10e8158883aa45d371f4f0b9eb13430da0bd96b37684`.
+
+**Codice.** `CAMPAIGN_REFERENCES` nel registry, `PLAN_SHA256`, cap di 19 run in `campaign.complete`, test della campagna, del registry e del final protocol.
+
+**Da ratificare.** Lo `status` del piano resta una proposta: l'amendment va approvato dal gruppo insieme alla scelta definitiva delle famiglie.

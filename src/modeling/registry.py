@@ -12,7 +12,7 @@ MODEL_MODULES = {
 
 AVAILABLE_MODELS = tuple(MODEL_MODULES)
 HISTORICAL_MODELS = ("cnn_grud", "tft")
-CAMPAIGN_REFERENCES = {"C": "cnn_grud", "T": "tft", "G": "gru_compact", "M": "tsmixer"}
+CAMPAIGN_REFERENCES = {"C": "cnn_grud", "T": "tft", "G": "gru_compact", "M": "tsmixer", "D": "tcn_delay"}
 CAMPAIGN_MODELS = tuple(CAMPAIGN_REFERENCES.values())
 
 

@@ -24,7 +24,7 @@ class TestRegistryR3(unittest.TestCase):
         self.assertEqual(registry.AVAILABLE_MODELS, names)
         self.assertEqual(pipeline.MODELS, names[:2])
         self.assertEqual(pipeline.MODEL_CHOICES, names)
-        self.assertEqual(final_contract.FAMILIES, names[:4])
+        self.assertEqual(final_contract.FAMILIES, names[:5])
         self.assertEqual(ablations.FAMILIES, names)
         self.assertIs(training.MODELS, registry.MODEL_MODULES)
         self.assertIs(training.load_model_module, registry.load_model_module)
