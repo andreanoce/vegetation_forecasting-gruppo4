@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from typing import Any, Mapping, Sequence
 
 import numpy as np
@@ -201,3 +202,30 @@ class MaskedPinballLoss(nn.Module):
             target_valid=target_valid,
             return_components=return_components,
         )
+
+
+def info_nce(emb_a: torch.Tensor, emb_b: torch.Tensor, logit_scale: torch.Tensor,
+             same_group: torch.Tensor | None = None) -> torch.Tensor:
+    """InfoNCE simmetrica stile CLIP: la riga i di `emb_a` deve riconoscere la riga i di `emb_b`.
+
+    - emb_a, emb_b: (N, D), coppie positive sulla diagonale; vengono normalizzate L2.
+    - logit_scale: log(1/temperatura), scalare apprendibile (clamp a log(100) come in CLIP).
+    - same_group: (N, N) bool opzionale; True fuori diagonale = falso negativo da escludere
+      (es. finestre della stessa area). La diagonale resta sempre il positivo.
+    Con meno di due coppie non c'e' contrasto: ritorna zero agganciato al grafo.
+    """
+    if emb_a.ndim != 2 or emb_a.shape != emb_b.shape:
+        raise ValueError("InfoNCE: embedding con shape diverse o non 2D.")
+    n = emb_a.shape[0]
+    if n < 2:
+        return emb_a.sum() * 0.0 + emb_b.sum() * 0.0 + logit_scale * 0.0
+    a = nn.functional.normalize(emb_a, dim=-1)
+    b = nn.functional.normalize(emb_b, dim=-1)
+    logits = (a @ b.T) * logit_scale.clamp(max=math.log(100.0)).exp()
+    if same_group is not None:
+        if same_group.shape != (n, n):
+            raise ValueError("InfoNCE: same_group deve avere shape (N, N).")
+        eye = torch.eye(n, dtype=torch.bool, device=logits.device)
+        logits = logits.masked_fill(same_group.to(logits.device) & ~eye, float("-inf"))
+    labels = torch.arange(n, device=logits.device)
+    return 0.5 * (nn.functional.cross_entropy(logits, labels) + nn.functional.cross_entropy(logits.T, labels))

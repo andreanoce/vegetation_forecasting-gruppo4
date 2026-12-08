@@ -16,11 +16,11 @@ Prevedere NDVI, GNDVI ed EVI alle prossime tre acquisizioni satellitari clear-sk
 | TFT (`tft`) | Giornaliera | T |
 | GRU Compact (`gru_compact`) | Compatta, per acquisizione | G |
 | TSMixer (`tsmixer`) | Compatta, mixing causale | M |
-| TCN-Delay (`tcn_delay`) | Giornaliera, ritardi apprendibili | Disponibile, fuori da M0-M4 |
+| TCN-Delay (`tcn_delay`) | Giornaliera, ritardi apprendibili | D |
 
 Le baseline sono Persistence puntuale e probabilistica, Ridge History puntuale e OOF probabilistica, e Ridge Weather Future puntuale (diagnostica). L'eventuale Ridge calibrata appartiene al Final Protocol. Nessun modello vincitore è stato ancora determinato.
 
-Il train ufficiale contiene 104.699 finestre: 55.298 appartengono alle 31 aree crop60. Il protocollo usa 40.408 finestre fit, 5.491 selection e 5.520 calibration; 3.879 sono escluse dal taglio temporale e 49.401 sono fuori crop60. Scaler e pesi sono stimati solo sul fit. Gli split ID/OOD-S/OOD-T sono riservati alla valutazione dopo il doppio freeze. Il piano corrente prevede quattro pilot M0, 18 training M1-M4 (al massimo 264 epoche) e M5 opzionale. Le famiglie ammesse definitivamente, il supporto WIS e M5 richiedono decisione collegiale.
+Il train ufficiale contiene 104.699 finestre: 55.298 appartengono alle 31 aree crop60. Il protocollo usa 40.408 finestre fit, 5.491 selection e 5.520 calibration; 3.879 sono escluse dal taglio temporale e 49.401 sono fuori crop60. Scaler e pesi sono stimati solo sul fit. Gli split ID/OOD-S/OOD-T sono riservati alla valutazione dopo il doppio freeze. Il piano corrente prevede cinque pilot M0, 20 training M1-M4 (al massimo 280 epoche) e M5 opzionale. Le famiglie ammesse definitivamente, il supporto WIS e M5 richiedono decisione collegiale.
 
 ## Installazione e quick start senza dati reali
 

@@ -419,7 +419,7 @@ def complete(root,c,p,evidence,previous,states,*,write=False):
     finals,statistics,recommended=finalist_statistics(p,previous)
     runs=[r for s in STAGES[1:] for r in previous[s]]
     epochs=sum(r['epochs'] for r in runs);steps=sum(r['steps'] for r in runs)
-    require(len(runs)==p['budget']['general_runs_max']==18 and epochs<=p['budget']['general_epochs_max'] and steps<=p['budget']['general_steps_max'][str(c['batch'])],'Cap scientifico superato.')
+    require(len(runs)==p['budget']['general_runs_max']==20 and epochs<=p['budget']['general_epochs_max'] and steps<=p['budget']['general_steps_max'][str(c['batch'])],'Cap scientifico superato.')
     stats,pops,_,_=evidence.populations(0)
     data=selection_tables(root,previous,states,stats,pops,finals)
     tables=dict(zip(METRIC_FILES,(data[0],statistics,*data[1:])))
@@ -515,7 +515,7 @@ def execute(a):
         previous,states=walk(root,c,p,evidence)
         if c['debug']:
             require(list(previous)==['M0'] and states[0]['ridge'] is not None and not (root/SUMMARY).exists(),'Smoke incompleto o summary improprio.')
-            print('VALIDAZIONE P.5.7: smoke, 4 modelli + Ridge, budget e report appaiati. Freeze non autorizzato.')
+            print('VALIDAZIONE P.5.7: smoke, 5 modelli + Ridge, budget e report appaiati. Freeze non autorizzato.')
         elif list(previous)==list(STAGES):
             s=complete(root,c,p,evidence,previous,states);print('Campagna scientifica verificata:',s['scientific_runs'],s['scientific_epochs'],s['scientific_steps'])
         else:print('Stage verificati:',list(previous),'; campagna non completa.')

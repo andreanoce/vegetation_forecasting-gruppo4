@@ -41,7 +41,7 @@ Tre insiemi del registry non vanno confusi:
 
 - `AVAILABLE_MODELS`: CNN-GRU-D, TFT, GRU Compact, TSMixer, TCN-Delay.
 - `HISTORICAL_MODELS`: CNN-GRU-D e TFT, espansione di `all` nell'ingresso P.5.2.
-- `CAMPAIGN_REFERENCES`: C/T/G/M, i quattro riferimenti del piano corrente; TCN-Delay resta esplorativa.
+- `CAMPAIGN_REFERENCES`: C/T/G/M/D, i cinque riferimenti del piano corrente (D = TCN-Delay, amendment A.1).
 
 Il launcher distingue esperimento libero e protocollo completo. Nel primo il riepilogo mantiene run e ricette distinti, inclusi ID di fit/selection, scaler e checkpoint; non media indiscriminatamente per nome di modello. Nel secondo coordina le CLI di campagna e Final Protocol, fermandosi ai gate. Il launcher non sostituisce le approvazioni del gruppo.
 
@@ -51,7 +51,7 @@ Il launcher distingue esperimento libero e protocollo completo. Nel primo il rie
 - `code_identity()` comprende i sorgenti Python sotto `src/` e `scripts/eda/`, i due launcher root e configurazioni scientifiche. Il protocollo aggiunge l'hash di `requirements.txt`; la campagna registra inoltre versioni, interprete e piattaforma. Non è una certificazione universale del runtime o dei dati.
 - L'adapter [official.py](../src/evaluation/official.py) carica l'oracolo originale [metrics.py](../src/evaluation/metrics.py), che conserva i byte originali (impronta SHA-256 verificata). Non usare il wrapper al posto dello script fisico quando si verifica l'oracolo.
 - `greenearthnet.metrics.e32.v1` identifica MASE docente, RelMAE, CRPS trapezoidale e WIS distinti. `greenearthnet.window_counts.v1` distingue popolazione, finestre valutate e target validi; i campi legacy mantengono le proprie semantiche. I report storici non sono convertiti in artefatti nuovi per autorizzare il freeze.
-- Il codice operativo R.4 ha SHA-256 `2beb68e66c4423efae026babf8db4720e8ef5ee2d279ac5856ecada14fd80a73`; il piano ha SHA-256 `f0accc2f843bd05d0ec08672ce72072907f8e9af3529b15874fdd2cd0c451395`. La fase R.5 modifica solo documentazione. Worktree scientifico pulito e attestazione reale restano passaggi distinti.
+- Il codice operativo R.4 ha SHA-256 `2beb68e66c4423efae026babf8db4720e8ef5ee2d279ac5856ecada14fd80a73`; il piano R.4 aveva SHA-256 `f0accc2f843bd05d0ec08672ce72072907f8e9af3529b15874fdd2cd0c451395`; dopo l'amendment A.1 era `8764c0ce7d4a199dbfec10e8158883aa45d371f4f0b9eb13430da0bd96b37684`; dopo l'amendment A.2 è `f92d990b077e47b69a3f0c896f256cf2ecb4527cb0549180834775f382d9116a`. La fase R.5 modifica solo documentazione. Worktree scientifico pulito e attestazione reale restano passaggi distinti.
 
 Le protezioni implementate sono controlli di processo e provenienza, non una sandbox. Gli hash degli ID e del manifest non dimostrano l'integrità numerica degli NPZ. L'inferenza custom/Hidden non legge le etichette; gli split ufficiali supervisionati sono riservati al Final Protocol.
 

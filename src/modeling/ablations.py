@@ -3,14 +3,15 @@ from __future__ import annotations
 
 from src.modeling.registry import AVAILABLE_MODELS as FAMILIES
 
-ABLATIONS = ('none', 'no_decay', 'no_attention', 'no_calendar', 'no_future_weather', 'fixed_delays')
+ABLATIONS = ('none', 'no_decay', 'no_attention', 'no_calendar', 'no_future_weather', 'fixed_delays',
+             'contrastive_aux')
 
 
 def validate_ablation(family, value):
     if family not in FAMILIES or value not in ABLATIONS:
         raise ValueError(f'Famiglia o ablation sconosciuta: {family}/{value}')
     if ((value == 'no_decay' and family != 'cnn_grud') or (value == 'no_attention' and family != 'tft')
-            or (value == 'fixed_delays' and family != 'tcn_delay')):
+            or (value in ('fixed_delays', 'contrastive_aux') and family != 'tcn_delay')):
         raise ValueError(f'Ablation {value} incompatibile con {family}.')
     return value
 
@@ -63,4 +64,8 @@ def configure_model(model, family, hp):
         # Posizioni dei tap congelate alla griglia uniforme iniziale: stessi parametri, ritardi fissi.
         for delay in model.delay_parameters():
             delay.requires_grad_(False)
+    if value == 'contrastive_aux':
+        # Intervento additivo (non una rimozione): pinball + lambda * InfoNCE in training.
+        # Il riferimento con lambda = 0 e' la ricetta 'none' della stessa famiglia.
+        model.enable_contrastive()
     return model
