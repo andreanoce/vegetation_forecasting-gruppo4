@@ -16,8 +16,11 @@ Menu principale con due modalita':
 
 [2] Protocollo completo
     Coordina run_campaign.py (init, M0–M4, ratifica WIS, verifica e approvazione) e
-    src/scripts/final_protocol.py (freeze, calibrate, evaluate) come sottoprocessi. Si ferma
+    src/scripts/final_protocol.py (freeze, calibrate) come sottoprocessi. Si ferma
     quando serve l'approvazione del gruppo e riprende da dove era rimasto.
+    A checkpoint pronti chiede se andare avanti con i test tramite run_evaluation.py
+    (dataset di test indicato da chi lancia) oppure uscire. La valutazione ufficiale su
+    val_id/ood_s/ood_t non viene lanciata da qui: quei test sono stati dichiarati sporchi.
     Risultati in risultati_addestramento/protocollo_<data_ora>/.
 """
 from __future__ import annotations
@@ -595,14 +598,6 @@ def percorsi(root):
                 freeze=root / "freeze", calibrazione=root / "calibrazione")
 
 
-def ultimo_ufficiale(p):
-    tentativi = sorted(p["calibrazione"].glob("official_attempt_*"))
-    if not tentativi:
-        return None, None
-    s = tentativi[-1] / "session.json"
-    return tentativi[-1], (leggi_json(s).get("status") if s.is_file() else None)
-
-
 def prossimo_passo(p, cfg):
     """Ricava lo stato SOLO dai file prodotti da run_campaign e final_protocol."""
     c = p["campagna"]
@@ -630,8 +625,7 @@ def prossimo_passo(p, cfg):
         return "attesa-calibrazione"
     if not (calibration / "final.json").is_file() or not (calibration / "final.sha256").is_file():
         return "calibrate"
-    _, stato = ultimo_ufficiale(p)
-    return "fine" if stato == "completed" else "evaluate"
+    return "fine"
 
 
 def stampa_stato(p, cfg, passo):
@@ -651,7 +645,6 @@ def stampa_stato(p, cfg, passo):
          "approvazione del gruppo compilata (almeno 3 nomi, motivazione, endpoint)")
     riga((p["freeze"] / "selection.json").is_file(), "freeze: congela i 2 finalisti (final_protocol.py freeze)")
     riga((p["calibrazione"] / "final.json").is_file(), "calibrate: calibrazione sulle aree riservate")
-    riga(passo == "fine", "evaluate: valutazione UFFICIALE su val_id, ood_s, ood_t (una sola volta)")
 
 
 def scegli_dispositivo_esplicito():
@@ -748,36 +741,48 @@ def istruzioni_approvazione(p):
   Poi rilancia questo programma e scegli "Continua un protocollo esistente".""")
 
 
-def passo_evaluate(p):
-    if not controlla_lock(p, phase="calibrazione", name=".official.lock"):
+CHECKPOINT_FINALI = PROJECT_ROOT / "checkpoints_finali"
+
+
+def copia_checkpoint_finali(p):
+    """Copia i .pt dei 2 finalisti (seed 42, dal freeze) e i pesi dell'ensemble in checkpoints_finali/."""
+    import shutil
+    sorgenti = sorted(p["freeze"].glob("*.pt"))
+    if len(sorgenti) != 2:
+        print(f"  Attesi 2 checkpoint finalisti in {p['freeze']}, trovati {len(sorgenti)}.")
         return False
-    fd = p["calibrazione"] / "final.sha256"
-    titolo("VALUTAZIONE UFFICIALE SUI TEST")
-    print("  Si puo' fare UNA SOLA VOLTA: dopo, final_protocol blocca ogni nuova valutazione\n"
-          "  (salvo un errore tecnico documentato).")
-    if not si_no("  Procedere con la valutazione ufficiale?", False):
-        return False
-    extra = []
-    cartella, stato = ultimo_ufficiale(p)
-    if cartella is not None and stato != "completed":
-        motivo = input("  Motivo tecnico per ripetere il tentativo precedente: ").strip()
-        if not motivo:
+    extra = p["calibrazione"] / "ensemble_calibration.json"
+    if extra.is_file():
+        sorgenti.append(extra)
+    CHECKPOINT_FINALI.mkdir(exist_ok=True)
+    vecchi = [f for f in CHECKPOINT_FINALI.iterdir()
+              if f.suffix == ".pt" or f.name == "ensemble_calibration.json"]
+    if vecchi:
+        print("  In checkpoints_finali/ ci sono gia': " + ", ".join(f.name for f in vecchi))
+        if not si_no("  Sostituirli con quelli di questo protocollo?", False):
             return False
-        extra = ["--retry-reason", motivo]
-    return lancia("-m", "src.scripts.final_protocol", "evaluate", "--manifest", p["calibrazione"] / "final.json",
-                  "--sha256", fd.read_text(encoding="utf-8").strip(), "--execute-official", *extra)
+        for f in vecchi:
+            f.unlink()
+    for f in sorgenti:
+        shutil.copy2(f, CHECKPOINT_FINALI / f.name)
+        print(f"  copiato {f.name} -> {CHECKPOINT_FINALI / f.name}")
+    return True
 
 
-def mostra_risultati_ufficiali(p):
-    import pandas as pd
-    cartella, _ = ultimo_ufficiale(p)
-    csv = cartella / "comparison.csv"
-    titolo("RISULTATI UFFICIALI (val_id, ood_s, ood_t)")
-    df = pd.read_csv(csv)
-    preferite = [c for c in ("model", "split", "kind", "mae", "rmse", "wis", "picp", "mpiw") if c in df.columns]
-    with pd.option_context("display.width", 160, "display.max_columns", 30, "display.float_format", "{:.4f}".format):
-        print(df[preferite or df.columns].to_string(index=False))
-    print(f"\n  File completi in: {cartella}\n  (metrics.csv, area_stats.csv, paired_area_bootstrap.csv, predizioni .npz)")
+def fine_campagna(p):
+    """A campagna e calibrazione finite: test con run_evaluation.py oppure uscita."""
+    titolo("CAMPAGNA COMPLETATA: CHECKPOINT PRONTI")
+    print(f"  Finalisti congelati (seed 42): {', '.join(f.name for f in sorted(p['freeze'].glob('*.pt')))}")
+    print(f"  Cartella freeze:       {p['freeze']}")
+    print(f"  Cartella calibrazione: {p['calibrazione']}")
+    scelta = scegli("Vuoi andare avanti con i test?", [
+        ("Vai avanti con i test", "Copia i checkpoint in checkpoints_finali/ e lancia run_evaluation.py "
+                                  "(chiede il percorso del dataset di test e il modello da valutare)."),
+    ], zero="Esci")
+    if scelta == -1:
+        return
+    if copia_checkpoint_finali(p):
+        lancia("run_evaluation.py", "--checkpoint-dir", CHECKPOINT_FINALI)
 
 
 def esegui_passo(p, cfg, passo, *, automatico=False):
@@ -814,14 +819,12 @@ def esegui_passo(p, cfg, passo, *, automatico=False):
         sha = (p["freeze"] / "selection.sha256").read_text(encoding="utf-8").strip()
         return lancia("-m", "src.scripts.final_protocol", "calibrate", "--manifest", p["freeze"] / "selection.json",
                       "--sha256", sha, "--run-dir", p["calibrazione"])
-    if passo == "evaluate":
-        return passo_evaluate(p)
     return False
 
 
 def apri_protocollo():
     esistenti = sorted(d for d in RESULTS_ROOT.glob("protocollo_*") if (d / "protocollo.json").is_file())
-    opz = [("Nuovo protocollo completo", "M0 -> ratifica WIS -> M1–M4 -> approvazione -> freeze -> calibrazione -> test ufficiali. "
+    opz = [("Nuovo protocollo completo", "M0 -> ratifica WIS -> M1–M4 -> approvazione -> freeze -> calibrazione -> test (run_evaluation.py). "
                                            "Richiede un commit pulito e molte ore di calcolo."),
            ("Nuova prova veloce (smoke)", "Solo M0 su 128 finestre con batch 8: verifica che la pipeline funzioni. "
                                            "Niente freeze ne' test.")]
@@ -854,7 +857,7 @@ def protocollo_completo():
         passo = prossimo_passo(p, cfg)
         stampa_stato(p, cfg, passo)
         if passo == "fine":
-            mostra_risultati_ufficiali(p)
+            fine_campagna(p)
             return
         if passo == "fine-smoke":
             print("\n  Prova smoke completata e verificata: la pipeline funziona. Ora puoi avviare il protocollo completo.")
@@ -898,8 +901,8 @@ def main():
     while True:
         scelta = scegli("Cosa vuoi fare?", [
             ("Esperimento libero", "Scegli i modelli. Training sul fit e risultati esplorativi sulla selection interna."),
-            ("Protocollo completo", "Lancia run_campaign.py e final_protocol.py: numeri UFFICIALI sui test "
-                                    "per i 2 finalisti scelti dalla campagna."),
+            ("Protocollo completo", "Lancia run_campaign.py e final_protocol.py fino ai checkpoint dei 2 finalisti, "
+                                    "poi chiede se fare i test con run_evaluation.py."),
         ], zero="Esci")
         if scelta == -1:
             return

@@ -82,12 +82,41 @@ def test_declining_automatic_campaign_does_not_train(monkeypatch):
     run.assert_not_called()
 
 
-def test_official_evaluation_still_requires_explicit_consent(tmp_path, monkeypatch):
-    monkeypatch.setattr(ui, "controlla_lock", Mock(return_value=True))
-    prompt = Mock(return_value=False)
+def test_official_evaluation_is_not_a_step(tmp_path, monkeypatch):
     launch = Mock(return_value=True)
-    monkeypatch.setattr(ui, "si_no", prompt)
     monkeypatch.setattr(ui, "lancia", launch)
     assert not ui.esegui_passo({"calibrazione": tmp_path}, {}, "evaluate", automatico=True)
-    prompt.assert_called_once_with("  Procedere con la valutazione ufficiale?", False)
     launch.assert_not_called()
+
+
+def _protocollo_calibrato(tmp_path):
+    p = ui.percorsi(tmp_path)
+    for d in (p["freeze"], p["calibrazione"]):
+        d.mkdir(parents=True)
+    for name in ("cnn_grud.pt", "tsmixer.pt"):
+        (p["freeze"] / name).write_bytes(b"x")
+    (p["calibrazione"] / "ensemble_calibration.json").write_text("{}", encoding="utf-8")
+    return p
+
+
+def test_end_of_campaign_exit_runs_nothing(tmp_path, monkeypatch):
+    p = _protocollo_calibrato(tmp_path)
+    launch = Mock(return_value=True)
+    monkeypatch.setattr(ui, "lancia", launch)
+    monkeypatch.setattr(ui, "scegli", Mock(return_value=-1))
+    monkeypatch.setattr(ui, "CHECKPOINT_FINALI", tmp_path / "checkpoints_finali")
+    ui.fine_campagna(p)
+    launch.assert_not_called()
+    assert not (tmp_path / "checkpoints_finali").exists()
+
+
+def test_end_of_campaign_tests_use_run_evaluation(tmp_path, monkeypatch):
+    p = _protocollo_calibrato(tmp_path)
+    dest = tmp_path / "checkpoints_finali"
+    launch = Mock(return_value=True)
+    monkeypatch.setattr(ui, "lancia", launch)
+    monkeypatch.setattr(ui, "scegli", Mock(return_value=0))
+    monkeypatch.setattr(ui, "CHECKPOINT_FINALI", dest)
+    ui.fine_campagna(p)
+    assert sorted(f.name for f in dest.iterdir()) == ["cnn_grud.pt", "ensemble_calibration.json", "tsmixer.pt"]
+    launch.assert_called_once_with("run_evaluation.py", "--checkpoint-dir", dest)
