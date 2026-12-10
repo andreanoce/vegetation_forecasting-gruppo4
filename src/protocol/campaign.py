@@ -14,7 +14,7 @@ import pandas as pd
 import torch
 
 from src.protocol import final_protocol as f
-from src.protocol.campaign_gates import WIS_RATIFICATION, check_wis_ratification, wis_template
+from src.protocol.campaign_gates import WIS_RATIFICATION, check_wis_ratification, ensure_wis_ratification, wis_template
 from src.protocol.session_recovery import exclusive, interruption_evidence
 from src.protocol.campaign_design import (STAGES, stage_recipes, finalist_statistics, score,
                                       training_args, training_command, promote_m2, winners_m3)
@@ -351,7 +351,9 @@ def stage_records(root,stage,previous,evidence,p,*,execute=False,retry_reason=No
 
 
 def walk(root,c,p,evidence,*,execute_stage=None,retry_reason=None):
-    if execute_stage in STAGES[1:] or (root / 'M1' / STAGE_FILE).is_file():
+    if execute_stage in STAGES[1:]:
+        ensure_wis_ratification(root)
+    elif (root / 'M1' / STAGE_FILE).is_file():
         check_wis_ratification(root)
     previous={};states=[]
     for stage in STAGES:
@@ -487,7 +489,7 @@ def approval_template(root,path):
     dest=output_path(path,DATA_DIR);dest.parent.mkdir(parents=True,exist_ok=True)
     record=dict(schema=f.APPROVAL_SCHEMA,metric_schema=METRIC_SCHEMA,
                 decision='pending_group_review',approved_by=[],approved_on='',selection_reason='',
-                conventions=f.CONVENTIONS,conventions_confirmed=False,wis_support_ratified=False,
+                conventions=f.CONVENTIONS,conventions_confirmed=False,wis_support_ratified=True,
                 campaign_summary=str(summary_path),campaign_summary_sha256=sha256(summary_path),
                 designated_endpoint='',
                 allowed_endpoints=[m+'_calibrated' for m in sorted(s['finalists'])]+['ensemble_calibrated','ridge_history_calibrated'])

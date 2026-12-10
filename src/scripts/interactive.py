@@ -60,7 +60,7 @@ from src.preprocessing.batch_validation import verify_batch
 from src.evaluation.service import evaluate_and_save
 from src.modeling.checkpoints import checkpoint_info
 from src.protocol.inputs import prepare_scaler
-from src.protocol.campaign_gates import WIS_RATIFICATION, check_wis_ratification
+from src.protocol.campaign_gates import ensure_wis_ratification
 from src.modeling.training import fit_model, observed_vi_mean
 from src.modeling.registry import AVAILABLE_MODELS as MODELS, load_model_module
 from src.protocol.advanced_protocol import sample_subset, provenance_with_areas
@@ -605,8 +605,6 @@ def prossimo_passo(p, cfg):
         return "init"
     stages = ("M0",) if cfg["smoke"] else STAGES
     for s in stages:
-        if s == "M1" and not (c / WIS_RATIFICATION).is_file():
-            return "register-wis" if p["wis"].is_file() else "wis-template"
         if not (c / s / "stage.json").is_file():
             return s
     if cfg["smoke"]:
@@ -639,9 +637,8 @@ def stampa_stato(p, cfg, passo):
     if cfg["smoke"]:
         riga(cfg.get("smoke_verificato", False), "verify: controllo della prova (run_campaign.py verify)")
         return
-    riga((c / WIS_RATIFICATION).is_file(), "Ratifica WIS del gruppo, prima di M1")
     riga(p["approval"].is_file(), "approval-template: crea il file di approvazione da compilare")
-    riga(passo not in ("init", *STAGES, "wis-template", "register-wis", "approval-template", "attesa-approvazione"),
+    riga(passo not in ("init", *STAGES, "approval-template", "attesa-approvazione"),
          "approvazione del gruppo compilata (almeno 3 nomi, motivazione, endpoint)")
     riga((p["freeze"] / "selection.json").is_file(), "freeze: congela i 2 finalisti (final_protocol.py freeze)")
     riga((p["calibrazione"] / "final.json").is_file(), "calibrate: calibrazione sulle aree riservate")
@@ -690,7 +687,7 @@ def controlla_lock(p, *, phase="campagna", name=".campaign.lock"):
 def passo_stage(p, cfg, stage, *, automatico=False):
     if stage != "M0":
         try:
-            check_wis_ratification(p["campagna"])
+            ensure_wis_ratification(p["campagna"])
         except (ValueError, OSError) as exc:
             print(f"  {exc}")
             return False
@@ -707,13 +704,6 @@ def passo_stage(p, cfg, stage, *, automatico=False):
     if stage != "M0" and not automatico and not si_no(f"  Avviare {stage}? Puo' richiedere ore.", True):
         return False
     return lancia("run_campaign.py", "run", "--run-dir", p["campagna"], "--stage", stage, *extra)
-
-
-def istruzioni_wis(p):
-    print(f"  Il gruppo deve ratificare il supporto WIS prima di M1. Aprire {p['wis']}.")
-    print("  Dopo la decisione compilare approved_by, approved_on e wis_reason,")
-    print("  impostare decision a ratify_wis_support e wis_support_ratified a true,")
-    print("  quindi riprendere il protocollo per registrare il file.")
 
 
 def passo_approval(p):
@@ -735,7 +725,6 @@ def istruzioni_approvazione(p):
   - "approved_on": la data
   - "selection_reason": perche' avete scelto quel modello
   - "conventions_confirmed": true (dopo aver controllato "conventions")
-  - "wis_support_ratified": true (confermare la ratifica registrata prima di M1)
   - "designated_endpoint": uno tra {a.get('allowed_endpoints')}
   Se il gruppo ha autorizzato M5, completalo prima di avviare il freeze.
   Poi rilancia questo programma e scegli "Continua un protocollo esistente".""")
@@ -797,17 +786,6 @@ def esegui_passo(p, cfg, passo, *, automatico=False):
             cfg["smoke_verificato"] = True
             p["config"].write_text(json.dumps(cfg, indent=2), encoding="utf-8")
         return ok
-    if passo == "wis-template":
-        if lancia("run_campaign.py", "wis-template", "--run-dir", p["campagna"], "--out", p["wis"]):
-            istruzioni_wis(p)
-        return False
-    if passo == "register-wis":
-        try:
-            check_wis_ratification(p["campagna"], p["wis"])
-        except (ValueError, OSError):
-            istruzioni_wis(p)
-            return False
-        return lancia("run_campaign.py", "register-wis", "--run-dir", p["campagna"], "--ratification", p["wis"])
     if passo == "approval-template":
         return passo_approval(p)
     if passo == "attesa-approvazione":
@@ -824,7 +802,7 @@ def esegui_passo(p, cfg, passo, *, automatico=False):
 
 def apri_protocollo():
     esistenti = sorted(d for d in RESULTS_ROOT.glob("protocollo_*") if (d / "protocollo.json").is_file())
-    opz = [("Nuovo protocollo completo", "M0 -> ratifica WIS -> M1–M4 -> approvazione -> freeze -> calibrazione -> test (run_evaluation.py). "
+    opz = [("Nuovo protocollo completo", "M0 -> M1–M4 -> approvazione -> freeze -> calibrazione -> test (run_evaluation.py). "
                                            "Richiede un commit pulito e molte ore di calcolo."),
            ("Nuova prova veloce (smoke)", "Solo M0 su 128 finestre con batch 8: verifica che la pipeline funzioni. "
                                            "Niente freeze ne' test.")]

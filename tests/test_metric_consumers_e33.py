@@ -264,7 +264,7 @@ def test_e33_campaign_version_gate(tmp_path):
         approval=read_json(path)
         assert approval["schema"]==final.APPROVAL_SCHEMA
         assert approval["decision"]=="pending_group_review"
-        assert approval["wis_support_ratified"] is False
+        assert approval["wis_support_ratified"] is True
         assert approval["conventions_confirmed"] is False
         assert approval["approved_by"]==[]
         with pytest.raises(ValueError):

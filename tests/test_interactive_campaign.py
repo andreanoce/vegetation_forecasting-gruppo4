@@ -10,7 +10,7 @@ def test_automatic_stage_keeps_wis_and_lock_checks(tmp_path, monkeypatch):
     lock = Mock(return_value=True)
     prompt = Mock()
     launch = Mock(return_value=True)
-    monkeypatch.setattr(ui, "check_wis_ratification", wis)
+    monkeypatch.setattr(ui, "ensure_wis_ratification", wis)
     monkeypatch.setattr(ui, "controlla_lock", lock)
     monkeypatch.setattr(ui, "si_no", prompt)
     monkeypatch.setattr(ui, "lancia", launch)
@@ -27,7 +27,7 @@ def test_automatic_stage_keeps_wis_and_lock_checks(tmp_path, monkeypatch):
 
 
 def test_single_stage_still_requires_confirmation(tmp_path, monkeypatch):
-    monkeypatch.setattr(ui, "check_wis_ratification", Mock())
+    monkeypatch.setattr(ui, "ensure_wis_ratification", Mock())
     monkeypatch.setattr(ui, "controlla_lock", Mock(return_value=True))
     prompt = Mock(return_value=False)
     launch = Mock(return_value=True)
@@ -40,7 +40,7 @@ def test_single_stage_still_requires_confirmation(tmp_path, monkeypatch):
 
 def test_retry_requires_technical_reason(tmp_path, monkeypatch):
     (tmp_path / "M2").mkdir()
-    monkeypatch.setattr(ui, "check_wis_ratification", Mock())
+    monkeypatch.setattr(ui, "ensure_wis_ratification", Mock())
     monkeypatch.setattr(ui, "controlla_lock", Mock(return_value=True))
     monkeypatch.setattr("builtins.input", Mock(return_value=""))
     launch = Mock(return_value=True)
@@ -51,7 +51,7 @@ def test_retry_requires_technical_reason(tmp_path, monkeypatch):
 
 def test_automatic_campaign_confirms_once_and_stops_before_freeze(monkeypatch):
     p, cfg = {}, {"smoke": False}
-    stages = ["register-wis", "M1", "M2", "M3", "M4", "approval-template"]
+    stages = ["M1", "M2", "M3", "M4", "approval-template"]
     monkeypatch.setattr(ui, "apri_protocollo", Mock(return_value=(p, cfg)))
     monkeypatch.setattr(ui, "prossimo_passo", Mock(side_effect=[*stages, "attesa-approvazione"]))
     monkeypatch.setattr(ui, "stampa_stato", Mock())

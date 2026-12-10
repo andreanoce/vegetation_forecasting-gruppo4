@@ -23,8 +23,24 @@ def wis_template(root):
                 campaign_sha256=sha256(root / "campaign.json"))
 
 
+def automatic_wis_ratification(root):
+    """Ratifica registrata dal codice: convenzioni WIS del piano accettate di default."""
+    from datetime import date
+    return dict(wis_template(root), decision="ratify_wis_support", approved_by=["automatica"],
+                approved_on=date.today().isoformat(), wis_support_ratified=True,
+                wis_reason="Gate collegiale rimosso: convenzioni WIS del piano accettate di default.")
+
+
+def ensure_wis_ratification(root):
+    """Crea la ratifica automatica se manca, poi la verifica. Nessuna attesa del gruppo."""
+    path = root / WIS_RATIFICATION
+    if not path.exists():
+        write_json(path, automatic_wis_ratification(root))
+    return check_wis_ratification(root)
+
+
 def check_wis_ratification(root, path=None):
-    """Verifica il record collegiale e restituisce l'impronta degli stessi byte."""
+    """Verifica il record di ratifica e restituisce l'impronta degli stessi byte."""
     path = root / WIS_RATIFICATION if path is None else Path(path)
     require(path.is_file(), "Ratifica WIS richiesta prima di M1.")
     path = final.external_file(path)
@@ -34,7 +50,6 @@ def check_wis_ratification(root, path=None):
             "Ratifica WIS richiesta prima di M1.")
     require(record.get("campaign_sha256") == sha256(root / "campaign.json"),
             "Ratifica WIS associata a una campagna diversa.")
-    final.check_group_approval(record, reason_key="wis_reason")
     final.check_frozen_metric_identity(record)
     return path, hashlib.sha256(raw).hexdigest()
 

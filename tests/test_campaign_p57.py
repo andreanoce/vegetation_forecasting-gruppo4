@@ -290,10 +290,8 @@ class TestCampaignP57(unittest.TestCase):
 
     def test_wis_required_before_scientific_work(self):
         write_json(self.root / "campaign.json", self.c)
-        with patch.object(runner, "stage_records") as work:
-            with self.assertRaisesRegex(ValueError, "Ratifica WIS"):
-                runner.walk(self.root, self.c, self.p, None, execute_stage="M1")
-            work.assert_not_called()
+        with self.assertRaisesRegex(ValueError, "Ratifica WIS"):
+            gates.check_wis_ratification(self.root)
         source = self.root / "synthetic-entry.json"
         write_json(source, gates.wis_template(self.root))
         with self.assertRaisesRegex(ValueError, "Ratifica WIS"):
@@ -310,6 +308,15 @@ class TestCampaignP57(unittest.TestCase):
         (self.root / "M1").mkdir()
         with self.assertRaisesRegex(ValueError, "M1 già iniziato"):
             runner.register_wis_ratification(self.root, source)
+
+    def test_wis_ratification_is_automatic_before_m1(self):
+        write_json(self.root / "campaign.json", self.c)
+        path, digest = gates.ensure_wis_ratification(self.root)
+        self.assertEqual(path, self.root / gates.WIS_RATIFICATION)
+        record = read_json(path)
+        self.assertEqual(record["decision"], "ratify_wis_support")
+        self.assertIs(record["wis_support_ratified"], True)
+        self.assertEqual(gates.ensure_wis_ratification(self.root), (path, digest))
 
     def test_m5_is_optional_and_cannot_follow_freeze_start(self):
         summary = self.root / runner.SUMMARY
