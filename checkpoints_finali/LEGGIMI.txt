@@ -1,0 +1,2 @@
+Copiare qui i due checkpoint finalisti (<famiglia>.pt, seed 42) e, se presente, ensemble_calibration.json.
+run_evaluation.py li legge automaticamente da questa cartella.
