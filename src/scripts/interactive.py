@@ -694,7 +694,7 @@ def controlla_lock(p, *, phase="campagna", name=".campaign.lock"):
     return False
 
 
-def passo_stage(p, cfg, stage):
+def passo_stage(p, cfg, stage, *, automatico=False):
     if stage != "M0":
         try:
             check_wis_ratification(p["campagna"])
@@ -711,7 +711,7 @@ def passo_stage(p, cfg, stage):
             return False
         extra += ["--retry-reason", motivo]
     print(f"\n  {stage}: {DESCRIZIONI_STAGE[stage]}")
-    if stage != "M0" and not si_no(f"  Avviare {stage}? Puo' richiedere ore.", True):
+    if stage != "M0" and not automatico and not si_no(f"  Avviare {stage}? Puo' richiedere ore.", True):
         return False
     return lancia("run_campaign.py", "run", "--run-dir", p["campagna"], "--stage", stage, *extra)
 
@@ -780,12 +780,12 @@ def mostra_risultati_ufficiali(p):
     print(f"\n  File completi in: {cartella}\n  (metrics.csv, area_stats.csv, paired_area_bootstrap.csv, predizioni .npz)")
 
 
-def esegui_passo(p, cfg, passo):
+def esegui_passo(p, cfg, passo, *, automatico=False):
     """Ritorna True se si puo' proseguire automaticamente con il passo successivo."""
     if passo == "init":
         return passo_init(p, cfg)
     if passo in STAGES:
-        return passo_stage(p, cfg, passo)
+        return passo_stage(p, cfg, passo, automatico=automatico)
     if passo == "verify-smoke":
         ok = lancia("run_campaign.py", "verify", "--run-dir", p["campagna"])
         if ok:
@@ -867,11 +867,21 @@ def protocollo_completo():
             return
         scelta = scegli(f"Prossimo passo: {passo}", [
             ("Esegui solo questo passo", ""),
-            ("Esegui tutti i passi fino al prossimo stop", "Si ferma in caso di errore o quando serve l'approvazione del gruppo."),
+            ("Esegui tutti i passi fino al prossimo stop", "Una sola conferma per gli stage scientifici; stop per errori o approvazioni del gruppo."),
         ], zero="Torna al menu principale")
         if scelta == -1:
             return
-        while esegui_passo(p, cfg, passo) and scelta == 1:
+        automatico = scelta == 1
+        autorizzato = False
+        while True:
+            # Una conferma per gli stage scientifici rimanenti; i gate
+            # WIS, freeze, valutazione ufficiale e retry restano invariati.
+            if automatico and passo in STAGES[1:] and not autorizzato:
+                if not si_no(f"  Avviare tutti gli stage scientifici da {passo} a M4? Puo' richiedere ore.", False):
+                    return
+                autorizzato = True
+            if not esegui_passo(p, cfg, passo, automatico=automatico) or not automatico:
+                break
             passo = prossimo_passo(p, cfg)
             if passo in ("fine", "fine-smoke", "attesa-approvazione", "attesa-calibrazione"):
                 break
