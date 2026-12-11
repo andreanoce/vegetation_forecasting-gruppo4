@@ -15,9 +15,14 @@ def main():
                         help="Conferma di aver verificato che anche i processi figli sono terminati.")
     parser.add_argument("--interrupted", action="append", type=Path, default=[],
                         help="Percorso di attempt.json o session.json interrotto, ripetibile.")
+    parser.add_argument(
+        "--previous-host-stopped", action="store_true",
+        help="Attesta che la VM precedente e tutti i suoi worker sono terminati."
+    )
     args = parser.parse_args()
     receipt = recover_lock(root_path(args.root), args.lock, reason=args.reason,
-                           workers_stopped=args.workers_stopped, interrupted=args.interrupted)
+                           workers_stopped=args.workers_stopped, interrupted=args.interrupted,
+                           previous_host_stopped=args.previous_host_stopped)
     print("Ricevuta di recovery:", receipt)
 
 

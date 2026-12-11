@@ -20,7 +20,7 @@ Menu principale con due modalita':
     quando serve l'approvazione del gruppo e riprende da dove era rimasto.
     A checkpoint pronti chiede se andare avanti con i test tramite run_evaluation.py
     (dataset di test indicato da chi lancia) oppure uscire. La valutazione ufficiale su
-    val_id/ood_s/ood_t non viene lanciata da qui: quei test sono stati dichiarati sporchi.
+    val_id/ood_s/ood_t non viene lanciata da qui; resta disponibile nella CLI del Final Protocol.
     Risultati in risultati_addestramento/protocollo_<data_ora>/.
 """
 from __future__ import annotations
@@ -609,21 +609,42 @@ def prossimo_passo(p, cfg):
             return s
     if cfg["smoke"]:
         return "verify-smoke" if not cfg.get("smoke_verificato") else "fine-smoke"
+    if not (c / "campaign_summary.json").is_file():
+        return "complete-summary"
     if not p["approval"].is_file():
         return "approval-template"
     if leggi_json(p["approval"]).get("decision") != "approve_selection_freeze":
         return "attesa-approvazione"
-    if not (p["freeze"] / "selection.json").is_file():
+    freeze = p["freeze"]
+    if not freeze.exists():
         return "freeze"
-    calibration = p["calibrazione"]
-    session = calibration / "session.json"
-    if (p["freeze"] / "calibration_started.json").exists() and (
-        not session.is_file() or leggi_json(session).get("status") != "completed"
-    ):
-        return "attesa-calibrazione"
-    if not (calibration / "final.json").is_file() or not (calibration / "final.sha256").is_file():
-        return "calibrate"
-    return "fine"
+    if not (freeze / "selection.json").is_file() or not (freeze / "selection.sha256").is_file():
+        return "attesa-freeze"
+
+    marker = freeze / "calibration_started.json"
+    if not marker.exists():
+        return "attesa-calibrazione" if p["calibrazione"].exists() else "calibrate"
+
+    try:
+        record = leggi_json(marker)
+        calibration = Path(record["calibration_dir"])
+        if (not calibration.is_absolute()
+                or calibration.resolve() != calibration
+                or calibration.parent != p["root"].resolve()
+                or not calibration.name.startswith("calibrazione")
+                or record["selection_sha256"] != sha256(freeze / "selection.json")):
+            return "attesa-calibrazione"
+
+        p["calibrazione"] = calibration
+        session = leggi_json(calibration / "session.json")
+
+        if (session.get("status") == "completed"
+                and (calibration / "final.json").is_file()
+                and (calibration / "final.sha256").is_file()):
+            return "fine"
+    except (OSError, ValueError, TypeError, KeyError):
+        pass
+    return "attesa-calibrazione"
 
 
 def stampa_stato(p, cfg, passo):
@@ -778,6 +799,11 @@ def esegui_passo(p, cfg, passo, *, automatico=False):
     """Ritorna True se si puo' proseguire automaticamente con il passo successivo."""
     if passo == "init":
         return passo_init(p, cfg)
+    if passo == "complete-summary":
+        if not controlla_lock(p):
+            return False
+        return lancia("run_campaign.py", "complete-summary",
+                      "--run-dir", p["campagna"])
     if passo in STAGES:
         return passo_stage(p, cfg, passo, automatico=automatico)
     if passo == "verify-smoke":
@@ -835,7 +861,13 @@ def protocollo_completo():
         passo = prossimo_passo(p, cfg)
         stampa_stato(p, cfg, passo)
         if passo == "fine":
-            fine_campagna(p)
+            digest = (p["calibrazione"] / "final.sha256").read_text(
+                encoding="utf-8"
+            ).strip()
+            if lancia("-m", "src.scripts.final_protocol", "check-final",
+                      "--manifest", p["calibrazione"] / "final.json",
+                      "--sha256", digest):
+                fine_campagna(p)
             return
         if passo == "fine-smoke":
             print("\n  Prova smoke completata e verificata: la pipeline funziona. Ora puoi avviare il protocollo completo.")
@@ -843,8 +875,13 @@ def protocollo_completo():
         if passo == "attesa-approvazione":
             istruzioni_approvazione(p)
             return
+        if passo == "attesa-freeze":
+            print("  Freeze incompleto: conservare gli artefatti e verificare il lock.")
+            return
         if passo == "attesa-calibrazione":
-            print(f"  Calibrazione in corso o interrotta. Verifica gli artefatti in {p['calibrazione']}.")
+            print(f"  Calibrazione non completata o incoerente: {p['calibrazione']}.")
+            print("  Dopo revisione tecnica e arresto dei worker, usare la CLI")
+            print("  calibrate con --retry-reason e --workers-stopped.")
             return
         scelta = scegli(f"Prossimo passo: {passo}", [
             ("Esegui solo questo passo", ""),
@@ -864,7 +901,7 @@ def protocollo_completo():
             if not esegui_passo(p, cfg, passo, automatico=automatico) or not automatico:
                 break
             passo = prossimo_passo(p, cfg)
-            if passo in ("fine", "fine-smoke", "attesa-approvazione", "attesa-calibrazione"):
+            if passo in ("fine", "fine-smoke", "attesa-approvazione", "attesa-freeze", "attesa-calibrazione"):
                 break
 
 

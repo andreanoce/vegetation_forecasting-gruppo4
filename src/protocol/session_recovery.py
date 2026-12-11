@@ -61,8 +61,8 @@ def file_digest(path):
     return sha256(path) if path.is_file() else None
 
 
-def recover_lock(root, lock_name, *, reason, workers_stopped=False, interrupted=()):
-    """Archivia un lock orfano dello stesso host e attesta gli stati interrotti dichiarati."""
+def recover_lock(root, lock_name, *, reason, workers_stopped=False, interrupted=(), previous_host_stopped=False):
+    """Archivia un lock orfano, anche cross-host previa attestazione esplicita."""
     if lock_name not in LOCKS or not isinstance(reason, str) or not reason.strip() or workers_stopped is not True:
         raise ValueError("Serve un lock valido, una motivazione e la verifica dei processi figli.")
     if os.name != "posix":
@@ -82,9 +82,21 @@ def recover_lock(root, lock_name, *, reason, workers_stopped=False, interrupted=
         except (ValueError, UnicodeError) as exc:
             raise ValueError("Lock storico o illeggibile: proprietario non verificabile.") from exc
         if (not isinstance(owner, dict) or owner.get("schema") != OWNER_SCHEMA
-                or owner.get("host") != socket.gethostname() or type(owner.get("pid")) is not int
-                or owner["pid"] < 1 or process_is_alive(owner["pid"])):
-            raise ValueError("Processo attivo, host diverso o proprietario non verificabile.")
+                or not isinstance(owner.get("host"), str) or not owner["host"].strip()
+                or type(owner.get("pid")) is not int or owner["pid"] < 1):
+            raise ValueError("Proprietario del lock non verificabile.")
+
+        recovery_host = socket.gethostname()
+        cross_host = owner["host"] != recovery_host
+
+        if cross_host:
+            if previous_host_stopped is not True:
+                raise ValueError(
+                    "Host diverso: confermare esplicitamente "
+                    "che la VM precedente e tutti i worker sono terminati."
+                )
+        elif process_is_alive(owner["pid"]):
+            raise ValueError("Processo attivo: recovery vietato.")
         inputs = {}
         for candidate in interrupted:
             path = Path(candidate).expanduser().absolute()
@@ -102,7 +114,11 @@ def recover_lock(root, lock_name, *, reason, workers_stopped=False, interrupted=
         out.mkdir()
         (out / lock_name).write_bytes(raw)
         receipt = dict(schema=RECOVERY_SCHEMA, lock_name=lock_name, lock_sha256=hashlib.sha256(raw).hexdigest(),
-                       reason=reason.strip(), attempts=inputs)
+                       reason=reason.strip(), attempts=inputs,
+                       owner_host=owner["host"], owner_pid=owner["pid"],
+                       recovery_host=recovery_host,
+                       recovery_mode="cross_host" if cross_host else "same_host",
+                       previous_host_stopped=bool(cross_host and previous_host_stopped))
         (out / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
         if lock.read_bytes() != raw:
             raise ValueError("Il lock è cambiato durante il recovery.")

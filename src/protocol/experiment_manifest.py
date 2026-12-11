@@ -1,6 +1,6 @@
 """Identita' fissa delle partizioni (fit / selection / calibration), senza dipendere dal seed del modello.
 
-Protocollo dei docenti: aree crop >= 60%, 20% casuale delle finestre come validation interna,
+Protocollo dei docenti: aree crop >= 60%, circa il 20% delle finestre come validation interna temporale,
 divisa a meta' in selection e calibration (src.preprocessing.splitting, src/scripts/build_experiment_manifest.py).
 """
 from __future__ import annotations

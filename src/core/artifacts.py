@@ -29,3 +29,15 @@ def write_json(path, value):
         tmp.replace(path)
     finally:
         tmp.unlink(missing_ok=True)
+
+
+def write_bytes_atomic(path, payload):
+    """Pubblica un artefatto completo tramite sostituzione atomica."""
+    path = Path(path)
+    tmp = path.with_name(f".artifact-{uuid4().hex}.tmp")
+    try:
+        with tmp.open("xb") as stream:
+            stream.write(payload)
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)

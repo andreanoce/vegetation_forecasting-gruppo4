@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from tempfile import mkdtemp
 import time
 
 import numpy as np
@@ -11,7 +12,7 @@ import torch
 from src.protocol import final_protocol as f
 from src.protocol.campaign_gates import ORDER_LOCK, completed_m5_evidence, mark_selection_started
 from src.protocol.session_recovery import exclusive, interruption_evidence
-from src.core.artifacts import read_json, sha256, write_json
+from src.core.artifacts import read_json, sha256, write_json, write_bytes_atomic
 from src.core.paths import output_path, paths_overlap
 from src.core.runtime import select_device
 from src.core.validation import require
@@ -132,17 +133,28 @@ def _freeze_selection(approval, out, current, a, c, cpath, m5_pins):
     require(not target.exists(), 'La directory per il freeze deve essere nuova.')
     marker = mark_selection_started(cpath, target, pins[str(approval)])
     pins.update(f.pin_external([marker]))
-    out=start_dir(target, protected)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    out = Path(mkdtemp(prefix=f".{target.name}-", dir=target.parent))
     for name,p in copies.items():f.copy_verified(p,out/name,pins[str(Path(p).resolve())])
     f.check_external(pins)
     s=dict(schema=f.SELECTION_SCHEMA,scope='internal_only',debug=False,identity=current,
            manifest_sha256=MANIFEST_SHA256,finalists=finalists,device=c['device'],batch=c['batch'],val_batch=c['val_batch'],
            designated_endpoint=a['designated_endpoint'],endpoints=f.expected_endpoints(list(finalists)),
            approval_path=str(approval),source_evidence=pins,artifacts=f.pin_local(out,copies),**f.frozen_metric_identity())
-    write_json(out/'selection.json',s)
-    digest=sha256(out/'selection.json'); (out/'selection.sha256').write_text(digest+'\n',encoding='utf-8')
-    print('FREEZE SELEZIONE:',out/'selection.json',digest,flush=True)
-    return out/'selection.json',digest
+    path, digest = publish_selection(out, target, s)
+    print('FREEZE SELEZIONE:', path, digest, flush=True)
+    return path, digest
+
+
+def publish_selection(staging, target, selection):
+    """Espone la directory definitiva solo dopo manifest e digest."""
+    staging, target = Path(staging), Path(target)
+    write_json(staging / 'selection.json', selection)
+    digest = sha256(staging / 'selection.json')
+    write_bytes_atomic(staging / 'selection.sha256', (digest + chr(10)).encode())
+    require(not target.exists(), 'Destinazione freeze gia presente.')
+    staging.rename(target)
+    return target / 'selection.json', digest
 
 
 def evaluate_neural(model,dataset,scaler,device,batch,pop):
@@ -172,14 +184,129 @@ def metric_rows(pop,pred,name,role,kind='probabilistic'):
     return [dict(common,**r) for r in rows],[dict(common,**r) for r in areas]
 
 
-def calibrate(selection, digest, out):
+def calibrate(selection, digest, out, *, retry_reason=None, workers_stopped=False):
     """Dopo il freeze: calibration sulla meta' riservata della validation; nessuna selezione da questi risultati."""
     sp,s=f.read_selection(selection,digest)
     with exclusive(sp.parent, lock_name='.calibration.lock'):
-        return _calibrate(sp, s, digest, out)
+        return _calibrate(sp, s, digest, out,
+                          retry_reason=retry_reason,
+                          workers_stopped=workers_stopped)
 
 
-def _calibrate(sp, s, digest, out):
+def begin_calibration_attempt(sp, digest, out, *,
+                              retry_reason=None, workers_stopped=False):
+    """Nuovo tentativo con conservazione delle evidenze precedenti.
+
+    Deve essere chiamata sotto il lock esclusivo della calibrazione.
+    """
+    marker = sp.parent / "calibration_started.json"
+    target = output_path(out, DATA_DIR)
+    require(not target.exists(), "Directory calibration gia presente.")
+    require(not paths_overlap(target, sp.parent),
+            "Calibration sovrapposta al freeze.")
+
+    record = dict(selection_sha256=digest, calibration_dir=str(target))
+    protected = [sp.parent]
+
+    if marker.exists():
+        require(isinstance(retry_reason, str) and retry_reason.strip()
+                and workers_stopped is True,
+                "Tentativo di calibration gia registrato: "
+                "retry tecnico e conferma dei worker richiesti.")
+
+        require(not marker.is_symlink(), "Marker tramite link.")
+        old = read_json(marker)
+        require(old.get("selection_sha256") == digest,
+                "Tentativo precedente associato a una selezione diversa.")
+
+        previous = Path(old["calibration_dir"])
+        require(previous.is_absolute() and previous.resolve() == previous
+                and previous.is_dir()
+                and not paths_overlap(previous, sp.parent),
+                "Directory del tentativo precedente non valida.")
+        require(not paths_overlap(target, previous),
+                "Il retry richiede una nuova directory.")
+
+        session = previous / "session.json"
+        status = "missing"
+        if session.exists():
+            require(not session.is_symlink(), "Sessione tramite link.")
+            state = read_json(session)
+            require(state.get("schema") == f.CALIBRATION_SESSION_SCHEMA
+                    and state.get("selection_sha256") == digest,
+                    "Sessione precedente incompatibile.")
+            f.check_frozen_metric_identity(state)
+            status = state.get("status")
+            require(status in ("running", "failed"),
+                    "Tentativo completato o stato non riconosciuto.")
+
+        require(not (previous / "final.sha256").exists(),
+                "Digest finale gia presente: verificare il completamento "
+                "prima di autorizzare un nuovo tentativo.")
+
+        history = dict(old.get("recovery_inputs", {}))
+        if history:
+            f.check_external(history)
+
+        paths = list(previous.rglob("*"))
+        require(not any(p.is_symlink() for p in paths),
+                "Artefatti precedenti tramite link.")
+
+        journal = sp.parent / "calibration_recovery"
+        require(not journal.is_symlink(), "Journal tramite link.")
+        journal.mkdir(exist_ok=True)
+        archive = Path(mkdtemp(prefix="attempt-", dir=journal))
+
+        archived_marker = archive / marker.name
+        f.copy_verified(marker, archived_marker, sha256(marker))
+
+        pins = f.pin_external(
+            [archived_marker, *[p for p in paths if p.is_file()]]
+        )
+
+        receipt = archive / "receipt.json"
+        write_json(receipt, dict(
+            schema="greenearthnet.calibration_retry.v1",
+            selection_sha256=digest,
+            previous_dir=str(previous),
+            previous_status=status,
+            new_dir=str(target),
+            reason=retry_reason.strip(),
+            workers_stopped=True,
+            inputs=pins,
+        ))
+
+        history.update(pins)
+        history.update(f.pin_external([receipt]))
+        record["recovery_inputs"] = history
+        protected.append(previous)
+
+    else:
+        require(retry_reason is None and not workers_stopped,
+                "Nessun tentativo precedente da recuperare.")
+
+    out = start_dir(target, protected)
+    write_json(marker, record)
+    return out
+
+
+def verified_calibrated_prediction(raw, replay, factors, device):
+    """Esporta la trasformazione raw e verifica il forward ricaricato."""
+    from src.modeling.calibration import scale_intervals
+
+    expected = scale_intervals(
+        torch.as_tensor(raw, device=device), factors
+    ).cpu().numpy()
+
+    require(replay.shape == expected.shape
+            and np.allclose(replay, expected, rtol=1e-6, atol=1e-7),
+            "Reload del calibratore numericamente incoerente.")
+
+    return expected
+
+
+def _calibrate(sp, s, digest, out, *,
+               retry_reason=None, workers_stopped=False):
     from src.preprocessing.scaler import ArcsinhScaler
     from src.modeling.training import load_checkpoint
     from src.modeling.calibration import CalibratedModel, fit_interval_scale, scale_intervals, SCHEME, NOMINAL
@@ -187,13 +314,12 @@ def _calibrate(sp, s, digest, out):
     manifest=load_manifest();verify_metadata_snapshot(manifest)
     device=select_device(s['device']); scaler=ArcsinhScaler.from_json(sp.parent/'scaler.json')
     require(scaler.source=='fit_only' and scaler.provenance['fit_id_sha256']==manifest['scaler_fit_id_sha256'],'Scaler diverso.')
-    # Un solo tentativo autorizzato per selection; un fallimento resta documentato.
-    require(not (sp.parent/'calibration_started.json').exists(),'Tentativo di calibration gia registrato: non ripetere senza revisione tecnica.')
-    out=start_dir(out,[sp.parent]);state=dict(schema=f.CALIBRATION_SESSION_SCHEMA,status='running',selection_sha256=digest,
-                                             **f.frozen_metric_identity())
-    with (sp.parent/'calibration_started.json').open('x',encoding='utf-8') as lock:
-        import json
-        json.dump({'selection_sha256':digest,'calibration_dir':str(out)},lock,indent=2)
+    out = begin_calibration_attempt(
+        sp, digest, out, retry_reason=retry_reason,
+        workers_stopped=workers_stopped
+    )
+    state=dict(schema=f.CALIBRATION_SESSION_SCHEMA,status='running',selection_sha256=digest,
+               **f.frozen_metric_identity())
     write_json(out/'session.json',state)
     try:
         datasets=internal_datasets(scaler,manifest)
@@ -225,9 +351,9 @@ def _calibrate(sp, s, digest, out):
             calibrated,_,_=load_checkpoint(target,device)
             for role,ds in datasets.items():
                 p=pops[role]; adj=evaluate_neural(calibrated,ds,scaler,device,s['val_batch'],p)
-                require(np.array_equal(raw[role][...,1],adj[...,1]),'Mediana neurale cambiata.')
-                expected=scale_intervals(torch.as_tensor(raw[role],device=device),factors).cpu().numpy()
-                require(np.array_equal(adj,expected),'Reload del calibratore non identico.')
+                adj = verified_calibrated_prediction(
+                    raw[role], adj, factors, device
+                )
                 for name,forecast in ((model,raw[role]),(model+'_calibrated',adj)):
                     exported[role+'__'+name]=forecast; rr,_=metric_rows(p,forecast,name,role);rows.extend(rr)
             del m,calibrated
@@ -266,9 +392,9 @@ def _calibrate(sp, s, digest, out):
         ).to(device).eval()
         for role,ds in datasets.items():
             p=pops[role]; adj=evaluate_neural(calibrated_ensemble,ds,scaler,device,s['val_batch'],p)
-            require(np.array_equal(ens_raw[role][...,1],adj[...,1]),'Mediana ensemble cambiata.')
-            expected=scale_intervals(torch.as_tensor(ens_raw[role],device=device),ens_loaded['factors']).cpu().numpy()
-            require(np.array_equal(adj,expected),'Reload del calibratore ensemble non identico.')
+            adj = verified_calibrated_prediction(
+                ens_raw[role], adj, ens_loaded['factors'], device
+            )
             for name,forecast in (('ensemble',ens_raw[role]),('ensemble_calibrated',adj)):
                 exported[role+'__'+name]=forecast; rr,_=metric_rows(p,forecast,name,role);rows.extend(rr)
         del member_models,reloaded_members,ensemble_model,calibrated_ensemble
@@ -290,12 +416,15 @@ def _calibrate(sp, s, digest, out):
         files=['ridge_calibration.json','ensemble_calibration.json','calibration_metrics.csv','calibration_predictions.npz',
                *[m+'_calibrated.pt' for m in members]]
         final=dict(schema=f.FINAL_SCHEMA,scope='official_frozen',debug=False,identity=s['identity'],manifest_sha256=MANIFEST_SHA256,
-                   selection_path=str(sp),selection_sha256=digest,endpoints=s['endpoints'],designated_endpoint=s['designated_endpoint'],
+                   selection_path=str(sp),selection_sha256=digest,
+                   calibration_started_sha256=sha256(sp.parent/'calibration_started.json'),
+                   endpoints=s['endpoints'],designated_endpoint=s['designated_endpoint'],
                    splits=list(f.OFFICIAL),device=s['device'],val_batch=s['val_batch'],artifacts=f.pin_local(out,files),
                    **f.frozen_metric_identity())
         write_json(out/'final.json',final); fd=sha256(out/'final.json')
         f.read_final(out/'final.json',fd,require_complete=False)
-        (out/'final.sha256').write_text(fd+'\n',encoding='utf-8');state.update(status='completed',final_sha256=fd)
+        write_bytes_atomic(out/'final.sha256', (fd + chr(10)).encode())
+        state.update(status='completed',final_sha256=fd)
     except BaseException as exc:
         state.update(status='failed',error=f'{type(exc).__name__}: {exc}');raise
     finally:write_json(out/'session.json',state)

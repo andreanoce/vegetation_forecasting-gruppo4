@@ -447,7 +447,14 @@ def _read_final(path, digest, *, current=None, verify_sources=True, require_comp
     if not legacy:
         require(all(f[k]==s[k] for k in ('metric_schema','conventions','wis_support_ratified')),
                 'Convenzioni mutate tra i due freeze.')
-    lock=read_json(sp.parent/'calibration_started.json')
+    marker = sp.parent/'calibration_started.json'
+    require(not marker.is_symlink(), 'Registro calibration tramite link.')
+    if not legacy:
+        require(f.get('calibration_started_sha256') == sha256(marker),
+                'Registro calibration alterato.')
+    lock=read_json(marker)
+    if 'recovery_inputs' in lock:
+        check_external(lock['recovery_inputs'])
     require(lock.get('selection_sha256')==f['selection_sha256'] and
             (legacy and bool(lock.get('calibration_dir')) or lock.get('calibration_dir')==str(path.parent)),
             'Tentativo calibration non autorizzato.')

@@ -32,6 +32,9 @@ def parse_args(argv=None):
         if mode == 'check-final':
             a.add_argument('--legacy-selection',type=Path,help='Copia spostata del freeze di selezione v1.')
         if mode in ('calibrate','predict-hidden'):a.add_argument('--run-dir',type=Path,required=True)
+        if mode=='calibrate':
+            a.add_argument('--retry-reason')
+            a.add_argument('--workers-stopped', action='store_true')
         if mode=='evaluate':a.add_argument('--execute-official',action='store_true');a.add_argument('--retry-reason')
         if mode=='predict-hidden':
             a.add_argument('--execute-hidden',action='store_true');a.add_argument('--data-dir',type=Path,required=True)
@@ -64,7 +67,10 @@ def main(argv=None):
             print('Freeze storico verificato in sola lettura; non autorizza calibration.')
         else:
             f.read_selection(a.manifest,a.sha256);print('Freeze selezione verificato; nessun accesso ufficiale.')
-    elif a.mode=='calibrate':calibrate(a.manifest,a.sha256,a.run_dir)
+    elif a.mode=='calibrate':
+        calibrate(a.manifest, a.sha256, a.run_dir,
+                  retry_reason=a.retry_reason,
+                  workers_stopped=a.workers_stopped)
     elif a.mode=='check-final':
         if a.legacy_readonly:
             f.inspect_legacy_final(a.manifest,a.sha256,selection_path=a.legacy_selection)

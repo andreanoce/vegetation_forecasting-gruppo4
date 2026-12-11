@@ -265,7 +265,10 @@ class TestFinalProtocolP56(unittest.TestCase):
                     rows.extend(rr)
             pd.DataFrame(rows).to_csv(fp/'calibration_metrics.csv',index=False)
         write_json(sp/'calibration_started.json',dict(selection_sha256=sd,calibration_dir=str(fp)))
-        identity={} if legacy else f.frozen_metric_identity()
+        identity={} if legacy else dict(
+            f.frozen_metric_identity(),
+            calibration_started_sha256=sha256(sp/'calibration_started.json')
+        )
         final=dict(schema=f.LEGACY_FINAL_SCHEMA if legacy else f.FINAL_SCHEMA,
                    scope='official_frozen',debug=False,identity=IDENTITY,manifest_sha256=s['manifest_sha256'],
                    selection_path=str(sp/'selection.json'),selection_sha256=sd,endpoints=s['endpoints'],designated_endpoint=s['designated_endpoint'],
@@ -284,6 +287,17 @@ class TestFinalProtocolP56(unittest.TestCase):
         self.write_calibration_session(path.parent,final['selection_sha256'],new)
         with patch.object(f,'load_manifest',return_value=m):
             with self.assertRaisesRegex(ValueError,'Fattori non riproducibili'):f.read_final(path,new,current=IDENTITY)
+
+    def test_calibration_marker_tamper_rejected(self):
+        path,digest,m,final=self.fixture_final()
+        marker=Path(final['selection_path']).parent/'calibration_started.json'
+        with patch.object(f,'load_manifest',return_value=m):
+            f.read_final(path,digest,current=IDENTITY)
+            record=json.loads(marker.read_text())
+            record['modified']=True
+            write_json(marker,record)
+            with self.assertRaisesRegex(ValueError,'Registro calibration alterato'):
+                f.read_final(path,digest,current=IDENTITY)
 
     def test_ensemble_designated_and_factor_tamper_rejected(self):
         path,digest,m,final=self.fixture_final(designated_endpoint='ensemble_calibrated')

@@ -1,10 +1,8 @@
 """Esecuzione, verifica e ricevute della campagna interna M0–M4."""
 from __future__ import annotations
 
-import importlib.metadata
 import math
 from pathlib import Path
-import platform
 import subprocess
 import sys
 import time
@@ -21,9 +19,10 @@ from src.protocol.campaign_design import (STAGES, stage_recipes, finalist_statis
 from src.modeling.checkpoints import load_fixed_checkpoint
 from src.modeling.ensemble import combine_raw_predictions
 from src.protocol.inputs import INTERNAL, prepare_scaler
-from src.core.artifacts import read_json, sha256, write_json
+from src.core.artifacts import read_json, sha256, write_json, write_bytes_atomic
 from src.core.paths import output_path, paths_overlap
 from src.core.runtime import run_child, select_device
+from src.protocol.runtime_identity import runtime_identity, runtime_compatible
 from src.core.validation import require
 from src.protocol.experiment_manifest import (
     MANIFEST_PATH, MANIFEST_SHA256, PLAN_SHA256, SUBSET_SEED,
@@ -44,13 +43,6 @@ METRIC_FILES=('run_scores.csv','finalist_seeds.csv','selection_metrics.csv','sel
               'selection_paired_bootstrap.csv','selection_comparison.csv')
 
 
-def runtime_identity():
-    """Versioni installate, interprete e piattaforma: non e' un lockfile universale."""
-    return dict(python=platform.python_version(),executable=str(Path(sys.executable).absolute()),
-                system=platform.system(),machine=platform.machine(),torch=str(torch.__version__),numpy=str(np.__version__),
-                packages=sorted([f"{d.metadata['Name']}=={d.version}" for d in importlib.metadata.distributions() if d.metadata['Name']]))
-
-
 def root_path(path):
     root=Path(path).expanduser().resolve()
     data=Path(DATA_DIR).resolve()
@@ -69,7 +61,7 @@ def init(root, scaler_path, device, batch, *, smoke=False):
     require(not scaler_path.is_relative_to(root),'Scaler sorgente sovrapposto alla campagna.')
     root.mkdir(parents=True,exist_ok=False)
     scaler.to_json(root/'scaler.json')
-    c=dict(schema=SCHEMA,metric_schema=METRIC_SCHEMA,scope='internal_only',debug=bool(smoke),identity=identity,runtime=runtime_identity(),
+    c=dict(schema=SCHEMA,metric_schema=METRIC_SCHEMA,scope='internal_only',debug=bool(smoke),identity=identity,runtime=runtime_identity(device),
            manifest_sha256=MANIFEST_SHA256,subset_seed=SUBSET_SEED,device=device,batch=batch,
            val_batch=8 if smoke else p['common']['val_batch'],scaler_sha256=sha256(root/'scaler.json'))
     write_json(root/'campaign.json',c)
@@ -81,10 +73,12 @@ def open_campaign(root):
     c=read_json(root/'campaign.json');p=plan()
     require(c.get('schema')==SCHEMA and c.get('metric_schema')==METRIC_SCHEMA and c['scope']=='internal_only' and type(c['debug']) is bool
             and c['manifest_sha256']==MANIFEST_SHA256 and c['subset_seed']==SUBSET_SEED,'Campagna incompatibile.')
-    require(c['identity']==f.protocol_identity(clean=not c['debug']) and c['runtime']==runtime_identity(),
-            'Codice, commit o ambiente modificati dopo init; non mescolare le campagne.')
+    require(c['identity']==f.protocol_identity(clean=not c['debug']),
+            'Codice o commit modificati dopo init; non mescolare le campagne.')
     require(c['device'] in ('cpu','mps','cuda') and c['batch'] in ((8,) if c['debug'] else (128,256))
             and c['val_batch']==(8 if c['debug'] else p['common']['val_batch']), 'Ricetta comune non conforme.')
+    require(runtime_compatible(c['runtime'], runtime_identity(c['device'])),
+            'Runtime scientifico incompatibile con init.')
     require(sha256(root/'scaler.json')==c['scaler_sha256'], 'Scaler campagna alterato.')
     return c,p
 
@@ -289,6 +283,9 @@ def run_attempt(root,recipe,evidence,*,execute=False,retry_reason=None, verifier
         status=read_json(state_path);cmd=command(a/'run')
         require(status['recipe']==recipe and status['command']==cmd and status['identity']==evidence.c['identity'], 'Tentativo con ricetta/identita diversa.')
         require(status.get('retry_reason') is None if i==1 else bool(status.get('retry_reason','').strip()),'Retry senza motivazione.')
+        if 'runtime' in evidence.c:
+            require(runtime_compatible(evidence.c['runtime'], status.get('runtime')),
+                    'Runtime del tentativo incompatibile con la campagna.')
         pins.update(f.pin_external([state_path]))
         if log_path.exists():
             pins.update(f.pin_external([log_path]))
@@ -305,10 +302,17 @@ def run_attempt(root,recipe,evidence,*,execute=False,retry_reason=None, verifier
             require(status['status'] == 'failed', 'Stato del tentativo non riconosciuto.')
     require(execute,'Run mancante o fallito; nessuna verifica positiva.')
     require(not attempts or bool(retry_reason and retry_reason.strip()),'Retry tecnico richiede --retry-reason.')
+    attempt_runtime = None
+    if 'runtime' in evidence.c:
+        attempt_runtime = runtime_identity(evidence.c['device'])
+        require(runtime_compatible(evidence.c['runtime'], attempt_runtime),
+                'Runtime modificato prima del tentativo.')
     a=folder/f'attempt_{len(attempts)+1:03d}';a.mkdir(parents=True,exist_ok=False)
     cmd=command(a/'run')
     status=dict(schema='greenearthnet.campaign_attempt.v1',status='running',recipe=recipe,command=cmd,
                 identity=evidence.c['identity'],retry_reason=retry_reason if attempts else None)
+    if attempt_runtime is not None:
+        status['runtime'] = attempt_runtime
     write_json(a/'attempt.json',status);t0=time.perf_counter()
     print('RUN',recipe['stage'],recipe['id'],'log:',a/'execution.log',flush=True)
     try:
@@ -445,7 +449,7 @@ def complete(root,c,p,evidence,previous,states,*,write=False):
         path=root/name;payload=pd.DataFrame(rows).to_csv(index=False).encode('utf-8')
         if path.exists():require(path.read_bytes()==payload,f'Tabella alterata: {name}')
         else:
-            require(write,'Tabella campagna mancante.');path.write_bytes(payload)
+            require(write,'Tabella campagna mancante.');write_bytes_atomic(path, payload)
     pins=f.pin_external([root/'campaign.json',root/'scaler.json',*(root/name for name in METRIC_FILES),*(root/s/STAGE_FILE for s in STAGES)])
     for state in states:pins.update(state['inputs'])
     f.check_external(pins)
@@ -527,6 +531,13 @@ def execute(a):
                 stream.write('\n')
         return
     evidence=Evidence(root,c)
+    if a.mode=='complete-summary':
+        require(not c['debug'], 'Summary scientifico non ammesso nello smoke.')
+        with exclusive(root):
+            previous,states=walk(root,c,p,evidence)
+            complete(root,c,p,evidence,previous,states,write=True)
+        print('Summary completato senza nuovi addestramenti.')
+        return
     if a.mode=='verify':
         require(not (root/'.campaign.lock').exists(),'Campagna in esecuzione.')
         evidence.replay_neural = a.replay_neural
