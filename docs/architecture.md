@@ -1,0 +1,60 @@
+# Architettura software e ingressi
+
+**GreenEarthNet · Gruppo 4 | Candidato R.4, 7 dicembre 2026**
+
+Questa guida descrive l'organizzazione consolidata in R.3-R.4, non una nuova architettura predittiva. Il [README](../README.md) contiene il quick start; [dataset](data.md), [modelli](models.md) e [esperimenti](experiments.md) contengono i dettagli scientifici.
+
+## 1. Responsabilità e flusso
+
+| Pacchetto | Responsabilità | File di riferimento |
+|---|---|---|
+| `src/core/` | Identità, hash, JSON, seed, device, percorsi, validazioni | [identity.py](../src/core/identity.py), [runtime.py](../src/core/runtime.py), [artifacts.py](../src/core/artifacts.py), [paths.py](../src/core/paths.py) |
+| `src/preprocessing/` | Lettura NPZ/JSON, split, fit-only scaler, preprocessing e batch | [raw_data.py](../src/preprocessing/raw_data.py), [splitting.py](../src/preprocessing/splitting.py), [scaler.py](../src/preprocessing/scaler.py), [preprocessing.py](../src/preprocessing/preprocessing.py), [dataset.py](../src/preprocessing/dataset.py), [contracts.py](../src/preprocessing/contracts.py) |
+| `src/modeling/` | Registry, cinque reti, ablation, teste quantiliche, loss, training, checkpoint, calibratore | [registry.py](../src/modeling/registry.py), [models/](../src/modeling/models/), [quantiles.py](../src/modeling/quantiles.py), [training.py](../src/modeling/training.py), [integrated.py](../src/modeling/integrated.py), [checkpoints.py](../src/modeling/checkpoints.py) |
+| `src/evaluation/` | Persistence e Ridge, evaluator, metriche, report, grafici, controllo artefatti | [evaluator.py](../src/evaluation/evaluator.py), [report_metrics.py](../src/evaluation/report_metrics.py), [service.py](../src/evaluation/service.py), [advanced_metrics.py](../src/evaluation/advanced_metrics.py), [ridge_runner.py](../src/evaluation/ridge_runner.py), [plots.py](../src/evaluation/plots.py) |
+| `src/protocol/` | Identità e verifica delle popolazioni, ricette, campagna, gate, workflow e recovery | [experiment_manifest.py](../src/protocol/experiment_manifest.py), [campaign_design.py](../src/protocol/campaign_design.py), [campaign.py](../src/protocol/campaign.py), [final_protocol.py](../src/protocol/final_protocol.py), [final_workflow.py](../src/protocol/final_workflow.py), [session_recovery.py](../src/protocol/session_recovery.py) |
+| `src/scripts/` | Punti di ingresso: parsing degli argomenti e dispatch verso i servizi | [scripts/](../src/scripts/) |
+
+Il flusso logico è: CLI -> protocollo e servizi -> Data Contract e modelli -> evaluator -> artefatti e verificatori. `src/core/` fornisce utility condivise. Non si tratta di una gerarchia di import strettamente lineare: i servizi cooperano e il protocollo invoca i runner; non occorre importare una CLI per riusare i servizi applicativi. 
+
+`src/config.py` centralizza le feature, i percorsi e i valori comuni. I tre file in [configs/](../configs/) fissano lista crop60, manifest e piano. Le label di supervisione e gli ID non entrano in `model_inputs`; le reti ricevono solo le feature ammesse. Il training usa una loss comune; l'evaluator produce metriche raw, applicando l'inversa quando necessario.
+
+## 2. Ingressi pubblici
+
+| Operazione | Comando |
+|---|---|
+| Piano, init, stage M0-M4, status, verify, template e ratifica WIS | `python -m src.scripts.campaign` (oppure `python run_campaign.py`) |
+| Check del preprocessing, pipeline/train esplorativi, eval interna, predict custom debug | `python -m src.scripts.pipeline`, `python -m src.scripts.orchestrator` |
+| Trainer/inferenza di una rete e parser specifici | `python -m src.scripts.train` |
+| Launcher interattivo | `python -m src.scripts.interactive` (oppure `python main_interattivo.py`) |
+| Baseline Ridge fit-only e report | `python -m src.scripts.run_ridge` |
+| Evaluation avanzata interna | `python -m src.scripts.run_advanced_evaluation` |
+| M5 opzionale | `python -m src.scripts.run_m5` |
+| Freeze, calibrazione, V ufficiale, Hidden | `python -m src.scripts.final_protocol` |
+| Verifica offline V | `python -m src.scripts.verify_official_evaluation` |
+| Recovery tecnico | `python -m src.scripts.recover_session` |
+| Manifest da metadati | `python -m src.scripts.build_experiment_manifest` |
+
+Tutto il codice si importa da `src/`; i vecchi pacchetti ponte (`Modelli/`, `src/Prep/`, `src/Eval/`, wrapper in `scripts/`) sono stati rimossi. In radice restano solo i due launcher `run_campaign.py` e `main_interattivo.py`; `scripts/eda/` contiene le analisi esplorative storiche. Non si promette la compatibilità di qualunque vecchio checkpoint.
+
+Tre insiemi del registry non vanno confusi:
+
+- `AVAILABLE_MODELS`: CNN-GRU-D, TFT, GRU Compact, TSMixer, TCN-Delay.
+- `HISTORICAL_MODELS`: CNN-GRU-D e TFT, espansione di `all` nell'ingresso P.5.2.
+- `CAMPAIGN_REFERENCES`: C/T/G/M/D, i cinque riferimenti del piano corrente (D = TCN-Delay, amendment A.1).
+
+Il launcher distingue esperimento libero e protocollo completo. Nel primo il riepilogo mantiene run e ricette distinti, inclusi ID di fit/selection, scaler e checkpoint; non media indiscriminatamente per nome di modello. Nel secondo coordina le CLI di campagna e Final Protocol, fermandosi ai gate. Il launcher non sostituisce le approvazioni del gruppo.
+
+## 3. Artefatti, identità e protezioni
+
+- I checkpoint sono di inferenza (state dict, ricetta, scaler, ordine feature/target/quantili, provenance e identità del codice); non sono resume dell'optimizer o dell'epoca. I tentativi falliti si conservano; recovery/retry segue il [protocollo](experiments.md).
+- `code_identity()` comprende i sorgenti Python sotto `src/` e `scripts/eda/`, i due launcher root e configurazioni scientifiche. Il protocollo aggiunge l'hash di `requirements.txt`; la campagna registra inoltre versioni, interprete e piattaforma. Non è una certificazione universale del runtime o dei dati.
+- L'adapter [official.py](../src/evaluation/official.py) carica l'oracolo originale [metrics.py](../src/evaluation/metrics.py), che conserva i byte originali (impronta SHA-256 verificata). Non usare il wrapper al posto dello script fisico quando si verifica l'oracolo.
+- `greenearthnet.metrics.e32.v1` identifica MASE docente, RelMAE, CRPS trapezoidale e WIS distinti. `greenearthnet.window_counts.v1` distingue popolazione, finestre valutate e target validi; i campi legacy mantengono le proprie semantiche. I report storici non sono convertiti in artefatti nuovi per autorizzare il freeze.
+- Il codice operativo R.4 ha SHA-256 `2beb68e66c4423efae026babf8db4720e8ef5ee2d279ac5856ecada14fd80a73`; il piano R.4 aveva SHA-256 `f0accc2f843bd05d0ec08672ce72072907f8e9af3529b15874fdd2cd0c451395`; dopo l'amendment A.1 era `8764c0ce7d4a199dbfec10e8158883aa45d371f4f0b9eb13430da0bd96b37684`; dopo l'amendment A.2 è `f92d990b077e47b69a3f0c896f256cf2ecb4527cb0549180834775f382d9116a`. La fase R.5 modifica solo documentazione. Worktree scientifico pulito e attestazione reale restano passaggi distinti.
+
+Le protezioni implementate sono controlli di processo e provenienza, non una sandbox. Gli hash degli ID e del manifest non dimostrano l'integrità numerica degli NPZ. L'inferenza custom/Hidden non legge le etichette; gli split ufficiali supervisionati sono riservati al Final Protocol.
+
+## 4. Validazione e manutenzione
+
+La suite in [tests/](../tests/) usa pytest, anche per i casi unittest. R.4 ha attestato 222 test, 65 sottotest, rendering e output sintetici, ripetizioni CPU/MPS delle cinque reti. Per i limiti e le prove storiche consultare [esperimenti](experiments.md). Una modifica documentale non giustifica il riaddestramento dei modelli; una modifica funzionale richiede regressioni adeguate e una nuova identità operativa.

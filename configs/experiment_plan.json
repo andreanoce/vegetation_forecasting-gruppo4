@@ -1,0 +1,342 @@
+{
+  "baselines": {
+    "B0": "persistence",
+    "B1": "persistence_empirical_fit",
+    "B2": "ridge_history_point",
+    "B3": "ridge_history_oof_quantile_bank_then_reserved_cal_bank",
+    "B4": "ridge_weather_future_diagnostic",
+    "oof_fit_only_spatial_folds": 3,
+    "ridge_alpha_per_training_row": 0.001
+  },
+  "budget": {
+    "general_epochs_max": 280,
+    "general_runs_max": 20,
+    "general_steps_max": {
+      "128": 88480,
+      "256": 44240
+    },
+    "optional_ft_runs_max": 18,
+    "optional_ft_steps_max": {
+      "128": 4239,
+      "256": 2133
+    }
+  },
+  "calibration": {
+    "after_model_freeze": true,
+    "calibration_half_of_internal_validation": true,
+    "conditional_lead": false,
+    "fit_only_baseline_bank_before_freeze": true,
+    "median_unchanged_neural": true,
+    "nominal": 0.8,
+    "parent_immutable": true,
+    "raw_interval_scale": "empirical_order_statistic_per_index",
+    "ridge_reserved_residual_bank_after_freeze": true
+  },
+  "common": {
+    "augmentation": false,
+    "batch_fallback_all_runs": 128,
+    "batch_preferred": 256,
+    "debug_pilot_subset_seed": 2026,
+    "deployment_seed": 42,
+    "device_preference": "mps",
+    "drop_last": false,
+    "dropout": 0.1,
+    "dtype": "float32",
+    "gradient_clip_norm": 1.0,
+    "lr": 0.001,
+    "mps_fallback": false,
+    "optimizer": "AdamW",
+    "scaler": "fit_only",
+    "scaler_fit_id_sha256": "d48586f508c726ce334598dcaa81f2c4955a9b41d84f122d1e32e7e0e7ba9e1c",
+    "seeds": [
+      42,
+      43,
+      44
+    ],
+    "train_windows": 40408,
+    "val_batch": 128,
+    "weight_decay": 0.0001,
+    "workers": 0
+  },
+  "ensemble": {
+    "after_model_freeze": true,
+    "calibration": "empirical_order_statistic_per_index",
+    "calibration_half_of_internal_validation": true,
+    "combination": "convex_raw_quantile_average",
+    "designated_endpoint_allowed": "ensemble_calibrated",
+    "endpoints": [
+      "ensemble",
+      "ensemble_calibrated"
+    ],
+    "extra_training_runs": 0,
+    "median_unchanged_after_calibration": true,
+    "members": "two_finalist_families_deployment_seed",
+    "scale": "raw",
+    "scheme": "convex_raw_quantile_ensemble_v1",
+    "seed": 42,
+    "selection_preview_from_m3_predictions": true,
+    "weights": "uniform"
+  },
+  "manifest_file": "split_manifest.json",
+  "manifest_sha256": "078058e83e98764621dd46de8d934e45454dbd5f476d762b673354c07de25a65",
+  "official_evaluation": {
+    "area_bootstrap_replicates": 2000,
+    "bootstrap_seed": 2026,
+    "default_finetune_endpoints": false,
+    "ensemble_endpoints": [
+      "uncalibrated",
+      "calibrated"
+    ],
+    "hidden_mode": "predict",
+    "lead_bins": [
+      "1-5",
+      "6-10",
+      "11-15",
+      "16-20",
+      "21-25",
+      "26-30",
+      "31+"
+    ],
+    "neural_endpoints": [
+      "uncalibrated",
+      "calibrated"
+    ],
+    "no_fit": true,
+    "no_tuning": true,
+    "requires_freeze": true,
+    "splits": [
+      "val_id",
+      "ood_s",
+      "ood_t"
+    ]
+  },
+  "open_questions": [
+    "MASE definition",
+    "CRPS definition",
+    "dataset snapshot count mismatch",
+    "hidden export format",
+    "group approval and measured hardware budget"
+  ],
+  "reference_models": {
+    "C": {
+      "channels": 64,
+      "hidden": 128,
+      "kernel": 5,
+      "name": "cnn_grud"
+    },
+    "D": {
+      "ff_dim": 128,
+      "hidden": 64,
+      "n_blocks": 3,
+      "name": "tcn_delay"
+    },
+    "G": {
+      "future_input": 35,
+      "hidden": 64,
+      "history_input": 30,
+      "name": "gru_compact"
+    },
+    "M": {
+      "ff_dim": 128,
+      "hidden": 64,
+      "n_blocks": 4,
+      "name": "tsmixer"
+    },
+    "T": {
+      "heads": 1,
+      "hidden": 64,
+      "name": "tft"
+    }
+  },
+  "schema": "greenearthnet.experimental_design.v1",
+  "selection": {
+    "checkpoint_metric": "split_normalized_pinball_selection",
+    "internal_validation": "crop60_areas_temporal_20pct_half_selection_half_calibration",
+    "max_relative_ablation_split_wis_degradation": 0.02,
+    "min_relative_ablation_gain": 0.01,
+    "ranking_before_calibration": true,
+    "ranking_metric": "split_raw_wis_selection",
+    "relative_tie_band": 0.01,
+    "replicate_seed_mean": true,
+    "tie_guard_max_relative_split_wis_degradation": 0.02,
+    "tie_order": [
+      "fewer_trainable_parameters",
+      "comparable_training_seconds",
+      "lexicographic_id"
+    ],
+    "within_split": "pooled_valid_targets"
+  },
+  "stages": [
+    {
+      "debug": true,
+      "epochs": 1,
+      "fit_limit": 2048,
+      "id": "M0",
+      "model_ids": [
+        "C",
+        "T",
+        "G",
+        "M",
+        "D"
+      ],
+      "ranking_allowed": false,
+      "selection_limit_each": 512
+    },
+    {
+      "early_stopping": false,
+      "epochs": 8,
+      "id": "M1",
+      "lr_schedule": "constant",
+      "max_runs": 5,
+      "models": [
+        "C",
+        "T",
+        "G",
+        "M",
+        "D"
+      ],
+      "seeds": [
+        42
+      ]
+    },
+    {
+      "early_stopping": false,
+      "epochs": 8,
+      "id": "M2",
+      "lr_schedule": "constant",
+      "max_runs": 5,
+      "seeds": [
+        42
+      ],
+      "variants": [
+        {
+          "flags": {
+            "hidden_decay": false,
+            "input_decay": false
+          },
+          "id": "A1",
+          "parent": "C"
+        },
+        {
+          "flags": {
+            "attention": false
+          },
+          "id": "A2",
+          "parent": "T"
+        },
+        {
+          "flags": {
+            "calendar": false
+          },
+          "id": "A3",
+          "parent": "best_M1_reference"
+        },
+        {
+          "flags": {
+            "future_weather_values_masks_aggregates": false
+          },
+          "id": "A4",
+          "parent": "best_M1_reference"
+        },
+        {
+          "flags": {
+            "contrastive_aux_infonce": {
+              "embed_dim": 32,
+              "lambda": 0.1,
+              "negatives": "exclude_same_window_and_same_area_overlapping_period",
+              "tau_init": 0.07,
+              "vi_input": "delta_from_last_observed"
+            }
+          },
+          "id": "A5",
+          "parent": "D"
+        }
+      ]
+    },
+    {
+      "configs": [
+        "reference",
+        "lr_0.0005",
+        "reduced_capacity"
+      ],
+      "early_stopping_patience": 5,
+      "epochs": 20,
+      "families_max": 2,
+      "id": "M3",
+      "max_runs": 6,
+      "reduced_capacity": {
+        "C": {
+          "channels": 48,
+          "hidden": 96
+        },
+        "D": {
+          "ff_dim": 64,
+          "hidden": 32
+        },
+        "G": {
+          "hidden": 32
+        },
+        "M": {
+          "ff_dim": 64,
+          "hidden": 32,
+          "n_blocks": 3
+        },
+        "T": {
+          "hidden": 48
+        }
+      },
+      "scheduler": {
+        "factor": 0.5,
+        "patience": 2,
+        "type": "ReduceLROnPlateau"
+      },
+      "seeds": [
+        42
+      ]
+    },
+    {
+      "configs": "best_M3_per_family",
+      "early_stopping_patience": 5,
+      "epochs": 20,
+      "id": "M4",
+      "max_runs": 4,
+      "scheduler": "same_as_M3",
+      "seeds": [
+        43,
+        44
+      ]
+    },
+    {
+      "budget_match": "equal_additional_optimizer_updates",
+      "climates": [
+        "Csa",
+        "Dfb"
+      ],
+      "confirmation_seeds": [
+        43,
+        44
+      ],
+      "default_official_routing": false,
+      "epochs": 3,
+      "freeze_encoder": false,
+      "id": "M5",
+      "lr": 0.0001,
+      "max_runs": 18,
+      "min_fit_areas": 3,
+      "min_fit_csv_groups": 100,
+      "min_fit_windows": 500,
+      "optional": true,
+      "pilot_seed": 42,
+      "reference": "general",
+      "required_selection_presence": true,
+      "requires_finalist_family": "C",
+      "trained_variants": [
+        "fine_tuned",
+        "general_matched",
+        "from_scratch"
+      ],
+      "weight_decay": 0.0001
+    }
+  ],
+  "status": "proposal_pending_group_review_and_implementation"
+}
