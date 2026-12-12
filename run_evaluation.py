@@ -23,6 +23,7 @@ from src.config import QUANTILES  # noqa: E402
 from src.evaluation import metrics as M  # noqa: E402
 
 ENSEMBLE = "ensemble"
+CAL = "_calibrated"
 BATCH_SIZE = 128
 
 
@@ -49,6 +50,43 @@ def ensemble_weights(ckpt_dir: Path, members: list[str]) -> list[float]:
             raise SystemExit(f"Membri in {path.name} {record.get('members')} diversi dai checkpoint {members}.")
         return list(validate_weights(len(members), record["weights"]))
     return list(validate_weights(len(members)))
+
+
+def _sha256(path: Path) -> str:
+    import hashlib
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def calibration_factors(ckpt_dir: Path, paths: list[Path], finalists: list[str]) -> dict[str, list[float]]:
+    """Fattori di calibrazione disponibili: <famiglia>_calibrated.pt e ensemble_calibration.json.
+
+    Ogni file calibrato deve derivare esattamente dal checkpoint non calibrato presente
+    (sha256 del genitore), altrimenti l'avvio si interrompe.
+    """
+    import torch
+    shas = {p.stem: _sha256(p) for p in paths}
+    out = {}
+    for p in paths:
+        cal = ckpt_dir / f"{p.stem}{CAL}.pt"
+        if not cal.exists():
+            continue
+        record = torch.load(cal, map_location="cpu", weights_only=True).get("calibration") or {}
+        if record.get("parent_sha256") != shas[p.stem]:
+            raise SystemExit(f"{cal.name} non deriva da {p.name} (sha256 del genitore diverso).")
+        out[p.stem + CAL] = list(record["factors"])
+    path = ckpt_dir / "ensemble_calibration.json"
+    if path.exists():
+        record = json.loads(path.read_text(encoding="utf-8"))
+        if "factors" in record:
+            members = record.get("member_sha256", {})
+            if members and any(members.get(m) != shas.get(m) for m in finalists):
+                raise SystemExit(f"{path.name} riferisce checkpoint diversi da quelli in {ckpt_dir}.")
+            out[ENSEMBLE + CAL] = list(record["factors"])
+    return out
 
 
 def load_models(paths: list[Path], device):
@@ -128,11 +166,23 @@ def metric_rows(name: str, split: str, pred: np.ndarray, target: np.ndarray, nai
     return rows
 
 
-def ask_choice(finalists: list[str]) -> list[str]:
-    options = [*finalists, ENSEMBLE]
+def model_options(finalists: list[str], calibrated: list[str]) -> list[str]:
+    """Finalisti ed ensemble, ciascuno seguito dalla versione calibrata se disponibile."""
+    options = []
+    for name in [*finalists, ENSEMBLE]:
+        options.append(name)
+        if name + CAL in calibrated:
+            options.append(name + CAL)
+    return options
+
+
+def ask_choice(options: list[str]) -> list[str]:
     print("\nQuale modello valutare?")
     for i, name in enumerate(options, 1):
-        label = "ensemble dei due finalisti" if name == ENSEMBLE else f"finalista {i}"
+        base = name.removesuffix(CAL)
+        label = "ensemble dei due finalisti" if base == ENSEMBLE else "finalista"
+        if name.endswith(CAL):
+            label += ", intervalli calibrati"
         print(f"  {i}. {name}  ({label})")
     print(f"  {len(options) + 1}. tutti")
     while True:
@@ -146,17 +196,17 @@ def ask_choice(finalists: list[str]) -> list[str]:
         print("Scelta non valida, riprova.")
 
 
-def resolve_choice(arg: str | None, finalists: list[str]) -> list[str]:
-    options = [*finalists, ENSEMBLE]
+def resolve_choice(arg: str | None, options: list[str]) -> list[str]:
     if arg is None:
-        return ask_choice(finalists)
+        return ask_choice(options)
     if arg == "tutti":
         return options
-    if arg in ("1", "2", "3"):
+    numbers = [str(i) for i in range(1, len(options) + 1)]
+    if arg in numbers:
         return [options[int(arg) - 1]]
     if arg in options:
         return [arg]
-    raise SystemExit(f"--model non valido: {arg}. Ammessi: {options + ['1', '2', '3', 'tutti']}")
+    raise SystemExit(f"--model non valido: {arg}. Ammessi: {options + numbers + ['tutti']}")
 
 
 
@@ -186,12 +236,15 @@ def main(argv=None) -> Path:
     parser.add_argument("--checkpoint-dir", type=Path, default=CHECKPOINT_DIR)
     parser.add_argument("--out", type=Path, default=OUTPUT_DIR)
     parser.add_argument("--model", default=None,
-                        help="Nome famiglia, 'ensemble', 1/2/3 o 'tutti'. Se omesso viene chiesto.")
+                        help="Nome famiglia, 'ensemble', con suffisso '_calibrated' per la versione "
+                             "calibrata, numero del menu o 'tutti'. Se omesso viene chiesto.")
     parser.add_argument("--device", default="auto")
     a = parser.parse_args(argv)
     a.data_dir = [d for d in a.data_dir if valid_data_dir(d, verbose=True)] or [ask_data_dir()]
 
     from src.core.runtime import select_device
+    import torch
+    from src.modeling.calibration import scale_intervals
     from src.modeling.ensemble import combine_raw_predictions
     from src.preprocessing.dataset import GreenEarthNetDataset
 
@@ -200,9 +253,14 @@ def main(argv=None) -> Path:
     paths = find_finalists(a.checkpoint_dir.resolve())
     models, scaler = load_models(paths, device)
     finalists = sorted(models)
-    selected = resolve_choice(a.model, finalists)
-    needed = finalists if ENSEMBLE in selected else selected
-    weights = ensemble_weights(a.checkpoint_dir.resolve(), finalists) if ENSEMBLE in selected else None
+    if [p.stem for p in paths] != finalists:
+        raise SystemExit(f"I nomi dei file {[p.name for p in paths]} devono essere <famiglia>.pt ({finalists}).")
+    factors = calibration_factors(a.checkpoint_dir.resolve(), paths, finalists)
+    print("  calibrazioni disponibili: " + (", ".join(factors) or "nessuna"))
+    selected = resolve_choice(a.model, model_options(finalists, list(factors)))
+    bases = {name.removesuffix(CAL) for name in selected}
+    needed = finalists if ENSEMBLE in bases else sorted(bases)
+    weights = ensemble_weights(a.checkpoint_dir.resolve(), finalists) if ENSEMBLE in bases else None
 
     out = a.out.resolve() / datetime.now().strftime("valutazione_%Y%m%d_%H%M%S")
     out.mkdir(parents=True, exist_ok=False)
@@ -222,8 +280,12 @@ def main(argv=None) -> Path:
             if ids is not None and not np.array_equal(ids, model_ids):
                 raise SystemExit("I finalisti hanno restituito finestre in ordine diverso.")
             ids = model_ids
-        if ENSEMBLE in selected:
+        if ENSEMBLE in bases:
             preds[ENSEMBLE] = combine_raw_predictions([preds[m] for m in finalists], weights)
+        for name in selected:
+            if name.endswith(CAL):
+                raw = torch.as_tensor(preds[name.removesuffix(CAL)])
+                preds[name] = scale_intervals(raw, factors[name]).numpy()
         target, naive = align(ids, refs, prefix=data_dir.name)
         for name in selected:
             rows.extend(metric_rows(name, split, preds[name], target, naive))
@@ -234,7 +296,8 @@ def main(argv=None) -> Path:
     table.to_csv(out / "metrics.csv", index=False)
     (out / "run_info.json").write_text(json.dumps(dict(
         checkpoints=[p.name for p in paths], finalists=finalists, evaluated=selected,
-        ensemble_weights=weights, calibrated=False, test_dirs=[str(d) for d in a.data_dir],
+        ensemble_weights=weights, calibration_factors={n: factors[n] for n in selected if n in factors},
+        test_dirs=[str(d) for d in a.data_dir],
         quantiles=list(QUANTILES)), indent=2), encoding="utf-8")
 
     cols = [c for c in ("model", "split", "vi", "n_items", "rmse", "mae", "mase", "crps", "pinball_loss",

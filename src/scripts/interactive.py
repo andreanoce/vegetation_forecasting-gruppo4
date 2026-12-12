@@ -758,15 +758,17 @@ CHECKPOINT_FINALI = PROJECT_ROOT / "checkpoints_finali"
 
 
 def copia_checkpoint_finali(p):
-    """Copia i .pt dei 2 finalisti (seed 42, dal freeze) e i pesi dell'ensemble in checkpoints_finali/."""
+    """Copia in checkpoints_finali/ i .pt dei 2 finalisti (seed 42, dal freeze), le loro
+    versioni calibrate e ensemble_calibration.json (pesi e fattori dell'ensemble)."""
     import shutil
     sorgenti = sorted(p["freeze"].glob("*.pt"))
     if len(sorgenti) != 2:
         print(f"  Attesi 2 checkpoint finalisti in {p['freeze']}, trovati {len(sorgenti)}.")
         return False
-    extra = p["calibrazione"] / "ensemble_calibration.json"
-    if extra.is_file():
-        sorgenti.append(extra)
+    for f in [*(p["calibrazione"] / f"{s.stem}_calibrated.pt" for s in sorgenti),
+              p["calibrazione"] / "ensemble_calibration.json"]:
+        if f.is_file():
+            sorgenti.append(f)
     CHECKPOINT_FINALI.mkdir(exist_ok=True)
     vecchi = [f for f in CHECKPOINT_FINALI.iterdir()
               if f.suffix == ".pt" or f.name == "ensemble_calibration.json"]
