@@ -6,89 +6,138 @@ Gianluca Addorisio · Gabriele Di Marzio · Andrea Nocera
 
 ## Obiettivo
 
-Prevedere NDVI, GNDVI ed EVI alle prossime tre acquisizioni satellitari clear-sky, a partire dalle tre acquisizioni storiche, dal meteo osservato e dalle covariate future perturbate fornite dal benchmark derivato da GreenEarthNet. Le acquisizioni sono irregolari: i tre orizzonti non rappresentano tre giorni consecutivi. Ogni rete produce quantili 0.1, 0.5 e 0.9 per ciascun indice e step; l'intervallo q10-q90 ha copertura nominale dell'80%, non garantita a priori.
+Prevedere NDVI, GNDVI ed EVI alle prossime tre acquisizioni satellitari clear-sky, a partire dalle tre acquisizioni storiche, dal meteo osservato e dalle covariate future perturbate fornite dal benchmark derivato da GreenEarthNet. Le acquisizioni sono irregolari: circa 14 giorni è un orizzonte indicativo, non tre giorni consecutivi. I modelli elaborano serie temporali aggregate sui pixel agricoli validi, non immagini satellitari. Gli indici sono proxy dello stato vegetativo, non misure dirette della resa o dello stress idrico.
+
+Ogni rete produce i quantili 0.1, 0.5 e 0.9 per ciascun indice e step (27 valori per finestra; output `(B,3,3,3)`). La mediana è la previsione puntuale; q10–q90 definisce un intervallo predittivo di livello nominale 80%.
 
 ## Modelli e protocollo
 
-| Famiglia | Rappresentazione | Ruolo nel piano corrente |
-|---|---|---|
-| CNN-GRU-D (`cnn_grud`) | Giornaliera | C |
-| TFT (`tft`) | Giornaliera | T |
-| GRU Compact (`gru_compact`) | Compatta, per acquisizione | G |
-| TSMixer (`tsmixer`) | Compatta, mixing causale | M |
-| TCN-Delay (`tcn_delay`) | Giornaliera, ritardi apprendibili | D |
+| Famiglia | Rappresentazione | Parametri di riferimento | Ruolo effettivo |
+|---|---|---:|---|
+| CNN-GRU-D (`cnn_grud`) | Giornaliera | 182.898 | Finalista, configurazione ridotta senza calendario |
+| TFT (`tft`) | Giornaliera | 366.996 | Confronto e ablation attention |
+| GRU Compact (`gru_compact`) | Per acquisizione | 39.660 | Finalista |
+| TSMixer (`tsmixer`) | Per acquisizione | 75.492 | Confronto |
+| TCN-Delay (`tcn_delay`) | Giornaliera | 59.202 | Confronto e variante InfoNCE |
 
-Le baseline sono Persistence puntuale e probabilistica, Ridge History puntuale e OOF probabilistica, e Ridge Weather Future puntuale (diagnostica). L'eventuale Ridge calibrata appartiene al Final Protocol. Nessun modello vincitore è stato ancora determinato.
+Le baseline sono Persistence puntuale/probabilistica, Ridge History puntuale/OOF/calibrata e Ridge Weather Future puntuale (diagnostica).
 
-Il train ufficiale contiene 104.699 finestre: 55.298 appartengono alle 31 aree crop60. Il protocollo usa 40.408 finestre fit, 5.491 selection e 5.520 calibration; 3.879 sono escluse dal taglio temporale e 49.401 sono fuori crop60. Scaler e pesi sono stimati solo sul fit. Gli split ID/OOD-S/OOD-T sono riservati alla valutazione dopo il doppio freeze. Il piano corrente prevede cinque pilot M0, 20 training M1-M4 (al massimo 280 epoche) e M5 opzionale. Le famiglie ammesse definitivamente, il supporto WIS e M5 richiedono decisione collegiale.
+Il TRAIN distribuito contiene 104.699 finestre; 55.298 appartengono alle 31 aree crop60. Il protocollo usa 40.408 finestre fit, 5.491 selection e 5.520 calibration; 3.879 sono escluse al taglio temporale e 49.401 sono fuori crop60. Scaler, coefficienti delle baseline e pesi neurali sono stimati sul fit; gli intervalli sono calibrati dopo la selezione. ID/OOD-S/OOD-T non sono filtrati crop60 e non guidano tuning o scelta del modello.
+
+La campagna M0–M4 è stata completata il 12 dicembre 2026: 20 training scientifici M1–M4, 279 epoche, 44.082 aggiornamenti, Tesla T4 (CUDA), batch 256. M5 (specializzazione climatica) non è stata eseguita. Il commit del training è [`bd3f20db9220f4e8934e0d1601a63f20e9876c6c`](https://github.com/andreanoce/vegetation_forecasting-gruppo4/commit/bd3f20db9220f4e8934e0d1601a63f20e9876c6c), distinto dalle revisioni successive del software.
+
+## Risultati
+
+L'endpoint designato nel freeze, prima dei test ufficiali, è **`ensemble_calibrated`**: CNN-GRU-D `no_calendar` (hidden 96, 48 canali; 105.714 parametri) e GRU Compact (hidden 64; 39.660 parametri), entrambe seed 42. Media 50/50 dei quantili raw, seguita da calibrazione empirica degli intervalli per indice. I due membri richiedono complessivamente 145.374 parametri e due forward; non è una media dei pesi delle reti.
+
+| Metrica pooled | ID | OOD-S | OOD-T |
+|---|---:|---:|---:|
+| Finestre | 3.336 | 25.576 | 6.511 |
+| MAE | 0,05294 | 0,06856 | 0,05735 |
+| RMSE | 0,08702 | 0,11327 | 0,09478 |
+| WIS | 0,03541 | 0,04606 | 0,03900 |
+| CRPS (trapezoidale) | 0,03183 | 0,04135 | 0,03487 |
+| Coverage | 75,96% | 74,05% | 73,24% |
+| Riduzione MAE vs Persistence | 23,57% | 25,47% | 21,35% |
+| Riduzione MAE vs migliore baseline statistica per split | 16,00% | 16,44% | 13,01% |
+
+Le metriche pooled sono in unità VI originali (eccetto le quantità adimensionali) e sono diagnostiche aggiuntive; non sostituiscono le metriche per VI/split richieste dai docenti. Il CRPS è l'approssimazione dello script docente sui tre quantili. Il confronto con la migliore baseline per split è descrittivo, non una nuova selezione.
+
+Tutte le cinque reti superano le baseline probabilistiche sulla selection M1. La CNN è la migliore rete individuale per WIS sulla selection in tutti e tre i seed; l'ensemble raw migliora la sua WIS dell'1,51%. La calibrazione migliora gli score probabilistici dell'ensemble nei test, ma rimane undercoverage rispetto all'80%. Nessuna superiorità rispetto al modello di riferimento dei docenti è qui attestata. Per risultati per VI, ablation, robustezza, limiti e provenienza: [esperimenti](docs/experiments.md).
 
 ## Installazione e quick start senza dati reali
 
-Dalla root del repository, con Python 3.13 (3.13.7 nell'ambiente R.4 su macOS arm64):
+Dalla root del repository, con Python 3.13 (3.13.7 nell'ambiente R.4 macOS arm64):
 
 ```bash
 python3.13 -m venv .venv
 source .venv/bin/activate
-python -m pip install -r requirements-dev.txt
+python -m pip install -r requirements.txt
 python -m pip check
+python run_evaluation.py --help
 ```
 
-Su Windows, usare `py -3.13 -m venv .venv` e `.\.venv\Scripts\Activate.ps1` in PowerShell. `requirements-dev.txt` include i requisiti runtime e pytest; per il solo runtime usare `python -m pip install -r requirements.txt`.
+Su Windows, usare `py -3.13 -m venv .venv` e `.\.venv\Scripts\Activate.ps1` in PowerShell. Per la suite sintetica installare `requirements-dev.txt` (include i requisiti runtime e pytest). I pin della repository e le versioni registrate nel training Colab non coincidono integralmente: vedere [riproducibilità](docs/experiments.md#6-riproducibilità-e-consegna). Non sostituire arbitrariamente i pin.
 
-Controllo sintetico isolato (shell POSIX/macOS/Linux):
+Controllo sintetico facoltativo (shell POSIX/macOS/Linux; non avvia il training scientifico):
 
 ```bash
 SYNTH=$(mktemp -d)
 mkdir -p "$SYNTH/data" "$SYNTH/mpl"
-export GREENEARTHNET_DATA_DIR="$SYNTH/data"
-export A51_TEST_DEVICE=cpu PYTORCH_ENABLE_MPS_FALLBACK=0
-export MPLBACKEND=Agg MPLCONFIGDIR="$SYNTH/mpl"
-python -m pytest -q
+GREENEARTHNET_DATA_DIR="$SYNTH/data" A51_TEST_DEVICE=cpu \
+  PYTORCH_ENABLE_MPS_FALLBACK=0 MPLBACKEND=Agg MPLCONFIGDIR="$SYNTH/mpl" \
+  python -m pytest -q
 python -m src.scripts.campaign plan
 python -m src.scripts.pipeline --mode pipeline --device cpu \
-    --run-dir "$SYNTH/dry-run-only" --dry-run
+  --run-dir "$SYNTH/dry-run-only" --dry-run
 ```
 
-La suite usa fixture sintetiche; il dry-run stampa comandi senza avviare training o creare il run. `all` nella CLI pipeline conserva il significato storico CNN-GRU-D + TFT, non l'intera campagna. L'oracolo originale è [src/evaluation/metrics.py](src/evaluation/metrics.py); i test E.3 accettano `TEACHER_METRICS_PATH` solo per una copia conforme alla sua impronta. Non impostare quella variabile per sostituire arbitrariamente l'oracolo.
+`all` nella CLI pipeline conserva il significato storico CNN-GRU-D + TFT, non l'intera campagna. Le evidenze storiche R.4 non costituiscono un nuovo collaudo del branch corrente.
 
-### Dati reali e campagne (solo dopo autorizzazione)
+## Dati e training
 
-Il dataset non è incluso. Estrarlo nella directory `DATA/` o impostare `GREENEARTHNET_DATA_DIR` sulla root autorizzata (dopo il quick start, sostituire il percorso sintetico). In PowerShell: `$env:GREENEARTHNET_DATA_DIR = "C:\percorso\DATA"`.
+Il dataset non è incluso. Estrarlo nella directory `DATA/` o impostare `GREENEARTHNET_DATA_DIR` sulla root autorizzata. Consultare [dataset e preprocessing](docs/data.md) per formato, partizioni, maschere e tensori. Per la ricetta di training, i comandi e il doppio freeze consultare [esperimenti](docs/experiments.md#5-esecuzione-e-artefatti). La procedura è documentata per riproducibilità: non occorre addestrare di nuovo, ricalibrare o rieseguire la sessione ufficiale completata.
 
-Le istruzioni per verificare lo snapshot, preparare lo scaler, eseguire il pilot, la campagna M0-M5 e il Final Protocol sono nella [guida agli esperimenti](docs/experiments.md). Anche lo smoke su subset reali richiede autorizzazione: non è la suite sintetica. La campagna non-debug e il freeze richiedono un worktree committato e pulito. Il candidato R.4/R.5 non autorizza queste operazioni.
+## Evaluation del modello finale
+
+Il launcher [`run_evaluation.py`](run_evaluation.py) consente di valutare checkpoint esistenti su dati esterni autorizzati con etichette (`<area>.npz` e `<area>.json`, inclusi `target` e `target_mask`). Non richiede il TRAIN per ricostruire lo scaler, perché questo è incorporato nei checkpoint. Il runner è distinto dal Final Protocol che ha prodotto la campagna ufficiale.
+
+Per l'endpoint designato sono necessari i seguenti file congelati, **non ancora pubblicati nel repository esaminato**:
+
+```text
+checkpoints_finali/
+  cnn_grud.pt
+  gru_compact.pt
+  ensemble_calibration.json
+  cnn_grud_calibrated.pt       # opzionale, solo per valutare la CNN calibrata
+  gru_compact_calibrated.pt    # opzionale, solo per valutare la GRU calibrata
+```
+
+I primi due file sono i checkpoint non calibrati seed 42; il JSON contiene membri, pesi, fattori e digest dei membri. Non usare le versioni calibrate come membri dell'ensemble. Verificare l'origine e gli hash secondo [architettura](docs/architecture.md#3-evaluation-di-consegna). È possibile fornire una cartella di checkpoint esterna mediante `--checkpoint-dir`.
+
+Quando saranno disponibili i file autorizzati e un dataset esterno etichettato, da root:
+
+```bash
+python run_evaluation.py --checkpoint-dir checkpoints_finali \
+  --data-dir /percorso/test_autorizzato --model ensemble_calibrated \
+  --device auto --out /percorso/output_esterno
+```
+
+`--device auto` seleziona CUDA, MPS o CPU secondo disponibilità. Il runner salva `metrics.csv` per indice/split, NPZ delle predizioni e `run_info.json` in una sottocartella temporale dell'output; non produce i report WIS/bootstrap completi del Final Protocol. Se non si specificano dataset o modello, il runner può chiederli interattivamente. Non utilizzare `ensemble` al posto di `ensemble_calibrated` se manca il JSON: cambierebbe l'endpoint. Non usare il runner custom per aggirare le protezioni degli split ufficiali configurati. Per input senza etichette il Final Protocol ha un ingresso distinto di sola predizione, soggetto a manifest e controlli.
+
+Il test nascosto dei docenti non è ancora disponibile. La comunicazione del 4 dicembre 2026 annuncia il medesimo formato NPZ/JSON con target e maschera; la procedura di consegna va confermata e collaudata senza riaprire i test già completati.
 
 ## Struttura software
 
 ```text
 src/
-  core/          # identita, runtime, artifact I/O, percorsi
+  core/          # identità, runtime, artifact I/O, percorsi
   preprocessing/ # split, dataset, scaler, Data Contract
-  modeling/      # registry, reti, loss, training, checkpoint
+  modeling/      # registry, reti, loss, training, checkpoint, ensemble
   evaluation/    # baseline, Ridge, metriche, report, grafici
   protocol/      # manifest, campagna, gate, freeze, recovery
-  scripts/       # punti di ingresso (python -m src.scripts.<nome>)
-  evaluation/metrics.py  # script originale dei docenti (non modificare)
+  scripts/       # ingressi CLI
 configs/         # piano, manifest e lista crop60
 scripts/eda/     # analisi storiche
 tests/          # suite sintetica
 docs/           # documentazione
+checkpoints_finali/ # destinazione dei checkpoint per la consegna (solo LEGGIMI tracciato)
+run_campaign.py
+main_interattivo.py
+run_evaluation.py
 ```
 
-I launcher in radice `run_campaign.py` e `main_interattivo.py` delegano a `src.scripts.campaign` e `src.scripts.interactive`. Dettagli: [architettura software](docs/architecture.md).
+Lo script originale dei docenti è [`src/evaluation/metrics.py`](src/evaluation/metrics.py). Non modificarlo. I launcher di campagna e interattivo delegano a `src.scripts.campaign` e `src.scripts.interactive`; l'evaluation di consegna ha un ingresso autonomo.
 
-## Stato delle evidenze
+## Stato della consegna e documentazione
 
-R.4 ratificata il 7 dicembre 2026: **222 test e 65 sottotest** sintetici CPU, 52/52 ingressi migrati verificati per import, rendering e artefatti sintetici verificati. Le cinque reti hanno superato forward, backward, aggiornamento AdamW e ripetizione a seed fissato su CPU e Apple MPS (fallback disabilitato). Determinismo globale non garantito; CUDA, training full-scale, attestazione numerica dello snapshot reale e valutazione ufficiale non ancora certificati.
+Campagna, freeze, calibrazione e valutazione dei tre split ufficiali sono completati. La pubblicazione dei checkpoint, dei manifest e dei risultati analitici è sospesa in attesa delle indicazioni dei docenti. Il codice in refactoring, l'esecuzione di consegna e la compatibilità dei checkpoint con la revisione finale devono essere ricontrollati. Nessuna relazione scientifica separata è prevista.
 
-La [EDA storica](docs/eda.md) conserva 44 evidenze raccolte sul precedente split; non rappresenta una valutazione sul protocollo crop60 attuale. Le sue popolazioni, metriche e risultati non vanno trasferiti direttamente alla nuova campagna. Le convenzioni E.3 sono conservate nel [protocollo](docs/experiments.md) e nel [Decision Log](decision_log.md). Restano aperte la dipendenza selection/calibration, le coincidenze TRAIN/ID e le altre decisioni scientifiche elencate nella guida.
-
-## Documentazione
-
-- [Architettura software e ingressi](docs/architecture.md)
-- [Dataset, preprocessing e partizioni correnti](docs/data.md)
+- [Architettura software ed evaluation](docs/architecture.md)
+- [Dataset, preprocessing e partizioni](docs/data.md)
 - [Modelli e baseline](docs/models.md)
-- [Campagna, metriche, validazione e Final Protocol](docs/experiments.md)
-- [Analisi esplorativa storica (EDA)](docs/eda.md)
-- [Decision Log e registro cumulativo dei rilievi](decision_log.md)
+- [Protocollo, risultati e riproducibilità](docs/experiments.md)
+- [EDA storica, precedente a crop60](docs/eda.md)
+- [Decision Log e cronologia](decision_log.md)
 
-Dati grezzi, checkpoint, ambienti virtuali e risultati rimangono locali. Il Decision Log conserva la cronologia: i passaggi storici non sono istruzioni operative correnti.
+Le evidenze storiche non costituiscono istruzioni operative correnti. Dati grezzi, archivi congelati, checkpoint e risultati rimangono locali fino all'autorizzazione alla pubblicazione.

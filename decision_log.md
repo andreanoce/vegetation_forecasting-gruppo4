@@ -1,5 +1,7 @@
 # Decision Log
 
+> Registro cronologico: per lo stato operativo al 12 dicembre 2026 vedere la sezione conclusiva. Le decisioni, i percorsi e i digest storici sono conservati nel loro contesto; non sono istruzioni correnti.
+
 Il documento raccoglie le decisioni metodologiche e implementative rilevanti del progetto.
 
 La primissima versione (Preprocessing Foundation), è dedicato al consolidamento dell'infrastruttura comune di preprocessing.
@@ -928,3 +930,25 @@ Restano esplicitamente pendenti: ratifica supporto WIS, dipendenza selection/cal
 **Codice.** Ricetta `contrastive_aux` in `ablations.py` (solo `tcn_delay`); `enable_contrastive` e `aux_loss` in `tcn_delay.py`; `info_nce` in `losses.py`; termine ausiliario solo in training in `run_epoch` (validation e checkpoint restano sulla sola pinball); area e periodo come metadati del batch in `contracts.py` (fuori da `MODEL_INPUT_KEYS`); A5 in `campaign_design.py`; cap di 20 run in `campaign.complete`; `PLAN_SHA256`; test dedicati in `tests/test_contrastive_aux.py` e aggiornamento dei test di campagna e final protocol. Nel menu interattivo, scegliendo TCN-Delay, si può addestrare anche la variante con la stessa ricetta e confrontarle sulla selection.
 
 **Da ratificare.** Lo `status` del piano resta una proposta: l'amendment, il budget aggiuntivo (+1 run, +8 epoche) e la scelta di λ vanno approvati dal gruppo.
+
+## 12 dicembre 2026 — Chiusura della campagna e allineamento documentale
+
+**Stato documentato:** campagna scientifica conclusa, doppio freeze e valutazione ufficiale completati. Le sezioni precedenti sono cronologiche: le indicazioni di attesa, i percorsi precedenti al consolidamento e le versioni A.1/A.2 del piano non rappresentano più lo stato operativo corrente. Non si riscrivono retroattivamente decisioni o hash.
+
+### Popolazioni e preprocessing
+
+Il TRAIN originale (104.699 finestre) è stato filtrato secondo la lista docente crop60, soltanto sul TRAIN: 55.298 finestre, 31 aree. Il taglio temporale e la reservation deterministica per finestra producono fit 40.408, selection 5.491, calibration 5.520, purged 3.879. Le 49.401 finestre fuori crop60 non partecipano alla campagna. Scaler, regressioni e pesi sono fit-only; selection e calibration sono disgiunte per ID, non indipendenti. Si conservano le rappresentazioni daily/compact, la normalizzazione arcsinh e le maschere del Data Contract. Le evidenze EDA storiche precedono il protocollo definitivo.
+
+### Campagna e selezione
+
+Commit di training `bd3f20db9220f4e8934e0d1601a63f20e9876c6c`; piano effettivo SHA-256 `641fdcf870dd6aa7185c08c1eb7d36915320c55a30562097427270126819fd27`. M0: pilot delle cinque famiglie, non ranking. M1–M4: 20 training scientifici, 279 epoche, 44.082 aggiornamenti, CUDA/Tesla T4, batch 256. M5 non eseguito. Le cinque reti di M1 superano le baseline probabilistiche sulla selection. M2 valuta quattro rimozioni e InfoNCE a seed 42; `no_calendar` migliora C, `no_future_weather` peggiora C del 6,23%, InfoNCE migliora D del 3,44%. `fixed_delays` non è una ricetta eseguita: nessun isolamento del contributo dei ritardi apprendibili. WIS raw sulla selection guida il confronto, pinball normalizzata la selezione del checkpoint per run. La ratifica WIS è registrata automaticamente (`approved_by: ["automatica"]`), non attestata come approvazione collegiale. Il freeze contiene i nominativi registrati, non una verifica indipendente del consenso.
+
+M3 seleziona C_H3 (`no_calendar`, hidden 96, 48 canali, 105.714 parametri) e G_H1 (hidden 64, 39.660 parametri). Il tuning riduce i parametri CNN del 42,20%, senza ridurre il tempo di training osservato a pari budget. M4 conferma il ranking individuale C > G sulla selection per seed 42/43/44. Il seed di consegna è 42 come previsto; i checkpoint non sono selezionati dal test. Ensemble raw a pesi 0.5/0.5 dei due quantili raw, 145.374 parametri totali, WIS selection migliore di C_H3 dell'1,51%. Endpoint designato `ensemble_calibrated`; fattori empirici per VI stimati dopo il freeze della selezione, senza cambiare la mediana o i pesi. Nessuna garanzia conformale dimostrata.
+
+### Valutazione, limiti e consegna
+
+`official_attempt_001` registra 12 endpoint sui tre split ufficiali, 36 combinazioni. MAE pooled dell'endpoint designato ID/OOD-S/OOD-T = 0.05294/0.06856/0.05735; WIS = 0.03541/0.04606/0.03900; coverage = 75,96%/74,05%/73,24%. Gli score per VI/split dei docenti e gli score pooled sono distinti; MASE e CRPS seguono `metrics.py` originale. L'ensemble supera la migliore baseline statistica in MAE del 13–16% circa; la Ridge calibrata peggiora fuori campione rispetto alla OOF. Restano dipendenza delle finestre, differenze di rappresentazione, undercoverage, incertezza sulla comparabilità del benchmark e assenza di risultati Hidden. Nessun nuovo training, modifica della selezione o ricalibrazione sui test. I conteggi e le evidenze di collisione non autorizzano una deduplicazione del dataset.
+
+Al momento dell'allineamento il `main` esaminato è `0501026d600f526aa4d7ff213cd434d728a8c16d`, distinto dall'identità scientifica congelata. `run_evaluation.py` è l'ingresso supervisionato di consegna; usa i due checkpoint non calibrati, lo scaler condiviso e il record originale `ensemble_calibration.json`. Non sostituisce le verifiche di V. Il formato Hidden etichettato è stato comunicato il 4 dicembre; il dataset non è disponibile. La pubblicazione degli artefatti rimane sospesa, nessuna relazione scientifica separata. Il refactoring del codice richiede controllo finale della documentazione e della compatibilità del runner, senza toccare la campagna conclusa.
+
+Riferimenti correnti: [dataset](docs/data.md), [modelli](docs/models.md), [esperimenti](docs/experiments.md), [architettura](docs/architecture.md). Evidenze locali: archivi della campagna, della sessione ufficiale e pacchetto analitico definitivo (incluso `consolidation/`); non dichiarati disponibili sul repository.

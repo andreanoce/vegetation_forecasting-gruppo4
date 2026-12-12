@@ -1,8 +1,8 @@
 # Architettura software e ingressi
 
-**GreenEarthNet · Gruppo 4 | Candidato R.4, 7 dicembre 2026**
+**GreenEarthNet · Gruppo 4 | Allineamento al 12 dicembre 2026**
 
-Questa guida descrive l'organizzazione consolidata in R.3-R.4, non una nuova architettura predittiva. Il [README](../README.md) contiene il quick start; [dataset](data.md), [modelli](models.md) e [esperimenti](experiments.md) contengono i dettagli scientifici.
+Questa guida descrive l'organizzazione software consolidata in R.3–R.4 e gli ingressi presenti su `main` al commit [`0501026d600f526aa4d7ff213cd434d728a8c16d`](https://github.com/andreanoce/vegetation_forecasting-gruppo4/commit/0501026d600f526aa4d7ff213cd434d728a8c16d). Il training è stato eseguito su una revisione precedente. Non è una nuova architettura predittiva. Il [README](../README.md) contiene il quick start; [dataset](data.md), [modelli](models.md) e [esperimenti](experiments.md) contengono i dettagli scientifici.
 
 ## 1. Responsabilità e flusso
 
@@ -10,51 +10,90 @@ Questa guida descrive l'organizzazione consolidata in R.3-R.4, non una nuova arc
 |---|---|---|
 | `src/core/` | Identità, hash, JSON, seed, device, percorsi, validazioni | [identity.py](../src/core/identity.py), [runtime.py](../src/core/runtime.py), [artifacts.py](../src/core/artifacts.py), [paths.py](../src/core/paths.py) |
 | `src/preprocessing/` | Lettura NPZ/JSON, split, fit-only scaler, preprocessing e batch | [raw_data.py](../src/preprocessing/raw_data.py), [splitting.py](../src/preprocessing/splitting.py), [scaler.py](../src/preprocessing/scaler.py), [preprocessing.py](../src/preprocessing/preprocessing.py), [dataset.py](../src/preprocessing/dataset.py), [contracts.py](../src/preprocessing/contracts.py) |
-| `src/modeling/` | Registry, cinque reti, ablation, teste quantiliche, loss, training, checkpoint, calibratore | [registry.py](../src/modeling/registry.py), [models/](../src/modeling/models/), [quantiles.py](../src/modeling/quantiles.py), [training.py](../src/modeling/training.py), [integrated.py](../src/modeling/integrated.py), [checkpoints.py](../src/modeling/checkpoints.py) |
+| `src/modeling/` | Registry, cinque reti, ablation, teste quantiliche, loss, training, checkpoint, ensemble, calibratore | [registry.py](../src/modeling/registry.py), [models/](../src/modeling/models/), [quantiles.py](../src/modeling/quantiles.py), [training.py](../src/modeling/training.py), [integrated.py](../src/modeling/integrated.py), [ensemble.py](../src/modeling/ensemble.py), [calibration.py](../src/modeling/calibration.py) |
 | `src/evaluation/` | Persistence e Ridge, evaluator, metriche, report, grafici, controllo artefatti | [evaluator.py](../src/evaluation/evaluator.py), [report_metrics.py](../src/evaluation/report_metrics.py), [service.py](../src/evaluation/service.py), [advanced_metrics.py](../src/evaluation/advanced_metrics.py), [ridge_runner.py](../src/evaluation/ridge_runner.py), [plots.py](../src/evaluation/plots.py) |
 | `src/protocol/` | Identità e verifica delle popolazioni, ricette, campagna, gate, workflow e recovery | [experiment_manifest.py](../src/protocol/experiment_manifest.py), [campaign_design.py](../src/protocol/campaign_design.py), [campaign.py](../src/protocol/campaign.py), [final_protocol.py](../src/protocol/final_protocol.py), [final_workflow.py](../src/protocol/final_workflow.py), [session_recovery.py](../src/protocol/session_recovery.py) |
-| `src/scripts/` | Punti di ingresso: parsing degli argomenti e dispatch verso i servizi | [scripts/](../src/scripts/) |
+| `src/scripts/` | Punti di ingresso: parsing e dispatch verso i servizi | [scripts/](../src/scripts/) |
 
-Il flusso logico è: CLI -> protocollo e servizi -> Data Contract e modelli -> evaluator -> artefatti e verificatori. `src/core/` fornisce utility condivise. Non si tratta di una gerarchia di import strettamente lineare: i servizi cooperano e il protocollo invoca i runner; non occorre importare una CLI per riusare i servizi applicativi. 
+Il flusso della campagna è CLI → protocollo e servizi → Data Contract → modelli → evaluator → artefatti e verificatori. `src/core/` fornisce utility condivise. I servizi cooperano; non si tratta di una gerarchia di import strettamente lineare. Non occorre importare una CLI per riusare i servizi applicativi.
 
-`src/config.py` centralizza le feature, i percorsi e i valori comuni. I tre file in [configs/](../configs/) fissano lista crop60, manifest e piano. Le label di supervisione e gli ID non entrano in `model_inputs`; le reti ricevono solo le feature ammesse. Il training usa una loss comune; l'evaluator produce metriche raw, applicando l'inversa quando necessario.
+`src/config.py` centralizza le feature, i percorsi e i valori comuni. I tre file in [configs/](../configs/) fissano lista crop60, manifest e piano. Le label di supervisione e gli ID non entrano in `model_inputs`; le reti ricevono solo le feature ammesse. Il trainer usa una loss comune; l'evaluator produce metriche raw, applicando l'inversa quando necessario.
+
+Il flusso di consegna è distinto: `run_evaluation.py` → due checkpoint seed 42 con scaler → dataset custom → inferenza raw allineata per ID → media dei quantili → eventuale calibrazione → metriche dei docenti sulle etichette lette separatamente.
 
 ## 2. Ingressi pubblici
 
 | Operazione | Comando |
 |---|---|
-| Piano, init, stage M0-M4, status, verify, template e ratifica WIS | `python -m src.scripts.campaign` (oppure `python run_campaign.py`) |
+| Piano, init, stage M0–M4, status, verify, template e ratifica WIS | `python -m src.scripts.campaign` oppure `python run_campaign.py` |
 | Check del preprocessing, pipeline/train esplorativi, eval interna, predict custom debug | `python -m src.scripts.pipeline`, `python -m src.scripts.orchestrator` |
 | Trainer/inferenza di una rete e parser specifici | `python -m src.scripts.train` |
-| Launcher interattivo | `python -m src.scripts.interactive` (oppure `python main_interattivo.py`) |
+| Launcher interattivo | `python -m src.scripts.interactive` oppure `python main_interattivo.py` |
 | Baseline Ridge fit-only e report | `python -m src.scripts.run_ridge` |
 | Evaluation avanzata interna | `python -m src.scripts.run_advanced_evaluation` |
-| M5 opzionale | `python -m src.scripts.run_m5` |
-| Freeze, calibrazione, V ufficiale, Hidden | `python -m src.scripts.final_protocol` |
+| M5 opzionale (non eseguita) | `python -m src.scripts.run_m5` |
+| Freeze, calibrazione, V ufficiale, predizione Hidden senza metriche | `python -m src.scripts.final_protocol` |
 | Verifica offline V | `python -m src.scripts.verify_official_evaluation` |
 | Recovery tecnico | `python -m src.scripts.recover_session` |
 | Manifest da metadati | `python -m src.scripts.build_experiment_manifest` |
+| Evaluation supervisionata di consegna su dati esterni | `python run_evaluation.py` |
 
-Tutto il codice si importa da `src/`; i vecchi pacchetti ponte (`Modelli/`, `src/Prep/`, `src/Eval/`, wrapper in `scripts/`) sono stati rimossi. In radice restano solo i due launcher `run_campaign.py` e `main_interattivo.py`; `scripts/eda/` contiene le analisi esplorative storiche. Non si promette la compatibilità di qualunque vecchio checkpoint.
+Tutto il codice dei servizi si importa da `src/`; i vecchi pacchetti ponte (`Modelli/`, `src/Prep/`, `src/Eval/`, wrapper in `scripts/`) sono stati rimossi. In radice sono presenti tre ingressi Python: due launcher (`run_campaign.py`, `main_interattivo.py`) e `run_evaluation.py`. `scripts/eda/` contiene le analisi esplorative storiche. Non si promette compatibilità con qualunque checkpoint precedente.
 
 Tre insiemi del registry non vanno confusi:
 
 - `AVAILABLE_MODELS`: CNN-GRU-D, TFT, GRU Compact, TSMixer, TCN-Delay.
-- `HISTORICAL_MODELS`: CNN-GRU-D e TFT, espansione di `all` nell'ingresso P.5.2.
-- `CAMPAIGN_REFERENCES`: C/T/G/M/D, i cinque riferimenti del piano corrente (D = TCN-Delay, amendment A.1).
+- `HISTORICAL_MODELS`: CNN-GRU-D e TFT, espansione di `all` nella pipeline P.5.2.
+- `CAMPAIGN_REFERENCES`: C/T/G/M/D, i cinque riferimenti della campagna eseguita.
 
-Il launcher distingue esperimento libero e protocollo completo. Nel primo il riepilogo mantiene run e ricette distinti, inclusi ID di fit/selection, scaler e checkpoint; non media indiscriminatamente per nome di modello. Nel secondo coordina le CLI di campagna e Final Protocol, fermandosi ai gate. Il launcher non sostituisce le approvazioni del gruppo.
+Il launcher distingue esperimento libero e protocollo completo. Nel primo il riepilogo mantiene run e ricette distinti, inclusi ID di fit/selection, scaler e checkpoint; non media indiscriminatamente per nome di modello. Nel secondo coordina le CLI di campagna, il doppio freeze e la valutazione. Può copiare i due checkpoint finalisti, le versioni calibrate e il JSON dell'ensemble in `checkpoints_finali/` e avviare il runner di consegna. L'eventuale sostituzione di file preesistenti passa da una richiesta interattiva. Per questa consegna non occorre rilanciare il launcher di training; usare copie verificate degli artefatti già prodotti. Il gate WIS corrente può registrare la ratifica automaticamente; ciò non attesta un'approvazione umana.
 
-## 3. Artefatti, identità e protezioni
+## 3. Evaluation di consegna
+
+### File richiesti e caricamento
+
+`run_evaluation.py` usa per default `checkpoints_finali/`. Cerca esattamente due file `.pt` non terminanti in `_calibrated`, in ordine alfabetico, verifica che i nomi corrispondano alle famiglie e che gli scaler incorporati coincidano. `load_checkpoint` ricostruisce ricetta, architettura e scaler dal checkpoint, verifica schema, ordine di feature/target/quantili, provenienza e compatibilità del manifest; carica i pesi con `strict=True` e pone il modello in `eval()`. Non occorre ricalcolare lo scaler, né allenare le reti.
+
+File da prelevare dagli archivi originali, se autorizzati (mantenere nomi e byte):
+
+| File | Origine nel protocollo congelato | SHA-256 |
+|---|---|---|
+| `cnn_grud.pt` | `freeze/` | `e81eaf07aa3e212a23b1102b40d094006345c00371fb9b37e64488998978f77b` |
+| `gru_compact.pt` | `freeze/` | `980c6696ac3e985f2655de1f91e5a7a94fde5e8ef97645fa8dd3a6d015da2600` |
+| `ensemble_calibration.json` | `calibrazione/` | `9b715ec36cea09be55eecf17079caf16ebe186eddf8118669f3fcc9ceb43e831` |
+| `cnn_grud_calibrated.pt` (opzionale) | `calibrazione/` | `4c6479d6821c85372ad4cfe9dd76e6bf896b691856d1e79cf55c002935d3729b` |
+| `gru_compact_calibrated.pt` (opzionale) | `calibrazione/` | `0de6ea1d73e19e221f2363a4ebc00ddaefa7b972adffbdb6c222fcdefae71fad` |
+
+Verifica locale su macOS: `shasum -a 256 checkpoints_finali/cnn_grud.pt checkpoints_finali/gru_compact.pt checkpoints_finali/ensemble_calibration.json`. I nomi e gli hash devono corrispondere alla tabella; verificare anche gli eventuali file opzionali. Non pubblicare prima delle indicazioni dei docenti. È possibile indicare una directory esterna con `--checkpoint-dir`, evitando di introdurre file nel repository.
+
+Il runner legge `weights` dal JSON dell'ensemble, valida i membri e la somma dei pesi e, se presente, controlla `member_sha256`. Per le versioni calibrate individuali estrae i fattori dai file `_calibrated.pt` e verifica il digest del parent. Esegue sempre i membri non calibrati, denormalizza in raw tramite l'evaluator, combina gli array allineati per ID e applica `scale_intervals` una sola volta all'endpoint richiesto. Per `ensemble_calibrated` sono obbligatori i fattori dell'ensemble (non quelli individuali); senza JSON adeguato il nome non è disponibile. `ensemble` da solo può usare pesi uniformi in assenza del JSON, ma non è l'endpoint designato.
+
+### Input, comandi e output
+
+Il runner legge i target e la persistenza con `load_references`, separatamente dall'inferenza. `GreenEarthNetDataset("custom", ...)` legge gli input senza etichette, con dropout disabilitati; il runner riconcilia i target in base a `sample_ids`. Richiede una o più cartelle di test con coppie NPZ/JSON e i campi `history`, `history_mask`, `target`, `target_mask`; ogni target ha shape `(N,3,3)`. I dati esterni devono essere fidati: il runner abilita pickle per NPZ object. Non usare dati non verificati.
+
+```bash
+python run_evaluation.py --checkpoint-dir checkpoints_finali \
+    --data-dir /percorso/test_autorizzato --model ensemble_calibrated \
+    --device auto --out /percorso/output_esterno
+```
+
+La CLI accetta `--data-dir` con più directory; usa il loro nome finale come etichetta di split e genera file per modello/split. Usare nomi distinti e controllare che tutti i percorsi esistano (la CLI scarta quelli non validi e, se nessuno resta, chiede un percorso). `--model tutti` valuta le opzioni effettivamente disponibili; senza `--model` compare il menu. `auto` preferisce CUDA, poi MPS, poi CPU. Batch inference 128. L'output è `risultati_valutazione/valutazione_<timestamp>/` di default, oppure sotto `--out`. Produce `metrics.csv` per split e VI, `run_info.json` e NPZ con `sample_ids`, `y_pred`, `y_true`, `naive`. Scegliere una destinazione nuova, fuori da DATA e dalle sorgenti congelate.
+
+**Limiti del runner e verifica di consegna.** Non carica `final.json` e non sostituisce le verifiche di provenienza del Final Protocol. Il controllo dei digest dei membri nel JSON è condizionato alla presenza del campo; per la consegna usare il record originale, non un JSON ricostruito. Il runner non calcola WIS, macro-area o bootstrap, non valuta Ridge e non applica il blocco di sessione V completata. `Dataset.custom` rifiuta percorsi sovrapposti agli split ufficiali configurati; `load_references` viene però chiamato prima del Dataset e legge le label. Per gli split ufficiali già valutati non usare questo ingresso, non copiare/rinominare i dati per aggirare il controllo, non ripetere V. L'ingresso destinato a dati senza etichette è `final_protocol predict-hidden`, che richiede il freeze e i relativi controlli ed esporta predizioni, non metriche. Il test annunciato dai docenti il 4 dicembre è etichettato, ma non ancora disponibile.
+
+## 4. Artefatti, identità e protezioni
 
 - I checkpoint sono di inferenza (state dict, ricetta, scaler, ordine feature/target/quantili, provenance e identità del codice); non sono resume dell'optimizer o dell'epoca. I tentativi falliti si conservano; recovery/retry segue il [protocollo](experiments.md).
-- `code_identity()` comprende i sorgenti Python sotto `src/` e `scripts/eda/`, i due launcher root e configurazioni scientifiche. Il protocollo aggiunge l'hash di `requirements.txt`; la campagna registra inoltre versioni, interprete e piattaforma. Non è una certificazione universale del runtime o dei dati.
-- L'adapter [official.py](../src/evaluation/official.py) carica l'oracolo originale [metrics.py](../src/evaluation/metrics.py), che conserva i byte originali (impronta SHA-256 verificata). Non usare il wrapper al posto dello script fisico quando si verifica l'oracolo.
+- `code_identity()` comprende sorgenti Python sotto `src/` e `scripts/`, i launcher `main_interattivo.py` e `run_campaign.py`, i JSON sotto `configs/` e la lista crop60. Il root `run_evaluation.py` non è incluso in questo hash; per la consegna va quindi controllato esplicitamente tramite commit/digest. La funzione sul `main` esaminato considera dirty le modifiche tracciate, non i file non tracciati; l'hash del codice comprende comunque i file che soddisfano i pattern. Il protocollo aggiunge l'hash di `requirements.txt`; la campagna registra inoltre versioni, interprete e piattaforma. Non è una certificazione universale del runtime o dei dati.
+- L'adapter [official.py](../src/evaluation/official.py) carica l'oracolo originale [metrics.py](../src/evaluation/metrics.py), che conserva i byte originali (SHA-256 `c22102d45fff2e384181b17fc8e943b216e120d2193acd3b41f52dee5bc8f9ad`). Non usare un wrapper al posto dello script fisico quando si verifica l'oracolo.
 - `greenearthnet.metrics.e32.v1` identifica MASE docente, RelMAE, CRPS trapezoidale e WIS distinti. `greenearthnet.window_counts.v1` distingue popolazione, finestre valutate e target validi; i campi legacy mantengono le proprie semantiche. I report storici non sono convertiti in artefatti nuovi per autorizzare il freeze.
-- Il codice operativo R.4 ha SHA-256 `2beb68e66c4423efae026babf8db4720e8ef5ee2d279ac5856ecada14fd80a73`; il piano R.4 aveva SHA-256 `f0accc2f843bd05d0ec08672ce72072907f8e9af3529b15874fdd2cd0c451395`; dopo l'amendment A.1 era `8764c0ce7d4a199dbfec10e8158883aa45d371f4f0b9eb13430da0bd96b37684`; dopo l'amendment A.2 è `f92d990b077e47b69a3f0c896f256cf2ecb4527cb0549180834775f382d9116a`. La fase R.5 modifica solo documentazione. Worktree scientifico pulito e attestazione reale restano passaggi distinti.
+- Il codice della campagna ha SHA-256 `ef16b9ae5ecbff572f654f507a0c902b4bf938ff276da331a23869bf99cc563b` secondo il manifest, non l'identità delle revisioni R.4 o del software successivo. Piano e manifest vincolanti sono indicati in [esperimenti](experiments.md).
 
-Le protezioni implementate sono controlli di processo e provenienza, non una sandbox. Gli hash degli ID e del manifest non dimostrano l'integrità numerica degli NPZ. L'inferenza custom/Hidden non legge le etichette; gli split ufficiali supervisionati sono riservati al Final Protocol.
+Le protezioni sono controlli di processo e provenienza, non una sandbox. Gli hash degli ID e del manifest non dimostrano l'integrità numerica degli NPZ. Le approvazioni registrate non provano autonomamente il consenso umano. L'inferenza custom/Hidden non legge le etichette nel Dataset; il runner supervisionato separato le legge per le metriche.
 
-## 4. Validazione e manutenzione
+## 5. Validazione e manutenzione
 
-La suite in [tests/](../tests/) usa pytest, anche per i casi unittest. R.4 ha attestato 222 test, 65 sottotest, rendering e output sintetici, ripetizioni CPU/MPS delle cinque reti. Per i limiti e le prove storiche consultare [esperimenti](experiments.md). Una modifica documentale non giustifica il riaddestramento dei modelli; una modifica funzionale richiede regressioni adeguate e una nuova identità operativa.
+La suite in [tests/](../tests/) usa pytest, anche per i casi unittest. R.4 ha attestato 222 test, 65 sottotest, rendering e output sintetici, ripetizioni CPU/MPS delle cinque reti. La campagna successiva ha usato CUDA/Tesla T4 secondo i log; non dimostra equivalenza fra backend o determinismo globale. Questi sono controlli storici distinti; nessun nuovo collaudo del branch corrente è attestato da questa revisione documentale.
+
+Prima della consegna, dopo il refactoring: ricontrollare ingressi, import e requirements, CLI e percorsi, compatibilità dei checkpoint con le ricette e lo scaler, modalità `ensemble_calibrated`, ordine dei quantili, fattori e digest, output per VI/split su fixture sintetiche etichettate. Una modifica documentale non giustifica riaddestramento; una modifica funzionale richiede regressioni adeguate. Non modificare la campagna congelata per adattarla alla struttura attuale.

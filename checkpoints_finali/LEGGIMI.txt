@@ -1,2 +1,19 @@
-Copiare qui i due checkpoint finalisti (<famiglia>.pt, seed 42) e, se presente, ensemble_calibration.json.
-run_evaluation.py li legge automaticamente da questa cartella.
+Checkpoint di consegna GreenEarthNet - Gruppo 4
+
+Endpoint designato: ensemble_calibrated.
+File minimi (seed 42, invariati, provenienza verificata):
+  cnn_grud.pt                  dal freeze/ dell'archivio della campagna
+  gru_compact.pt               dal freeze/
+  ensemble_calibration.json    da calibrazione/
+File opzionali per i singoli finalisti calibrati:
+  cnn_grud_calibrated.pt       da calibrazione/
+  gru_compact_calibrated.pt    da calibrazione/
+
+I due membri devono essere quelli NON calibrati. Il runner combina i quantili raw
+con pesi 0.5/0.5 e applica successivamente i fattori del JSON all'ensemble.
+Non ricalibrare, rinominare checkpoint di altre ricette o mescolare sessioni.
+Vedere README.md e docs/architecture.md per CLI, digest e formato dei dati.
+
+Questi artefatti sono ancora locali: pubblicazione sospesa fino alle indicazioni
+dei docenti. Non aggiungerli al commit documentale (i .pt in questa directory
+sono esplicitamente ammessi da .gitignore).

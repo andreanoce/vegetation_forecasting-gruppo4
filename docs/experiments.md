@@ -1,249 +1,189 @@
 # Esperimenti e valutazione
 
 **Forecasting Vegetation Health from Satellite Time Series · Gruppo 4**
+Stato al 12 dicembre 2026: campagna e valutazione ufficiale completate; endpoint congelato `ensemble_calibrated`. Questa pagina documenta gli esperimenti, non autorizza una nuova campagna.
 
-Il piano corrente confronta baseline statistiche e cinque architetture neurali (C/T/G/M/D) sugli stessi dati, con un budget predefinito. TCN-Delay (D) è stata aggiunta al piano con l'amendment A.1 (8 dicembre 2026), prima di qualsiasi training scientifico. L'ammissione definitiva delle famiglie e l'eventuale M5 richiedono una decisione collegiale. Selezione, calibrazione e valutazione ufficiale sono operazioni separate. Il codice e i controlli sono stati validati, ma la campagna scientifica completa non è ancora stata eseguita: nessun modello vincitore o risultato ufficiale è disponibile.
+## 1. Regole comuni e piano
 
-## 1. Regole comuni
+Si confrontano baseline statistiche e cinque architetture neurali (C/T/G/M/D). Le versioni storiche del piano e gli amendment A.1/A.2 sono nel [Decision Log](../decision_log.md). Il piano effettivamente congelato include l'ensemble equiponderato. Il [dataset](data.md) definisce le popolazioni: 40.408 fit, 5.491 selection, 5.520 calibration. Il filtro crop60 riguarda soltanto TRAIN. Scaler, regressioni e pesi neurali sono stimati sul fit; selection determina il ranking interno, calibration stima gli intervalli dopo il freeze. Gli ID sono appaiati per confronto; le finestre non sono indipendenti.
 
-Il [dataset e preprocessing](data.md) definisce le popolazioni, dalle 31 aree crop ≥ 60% indicate dai docenti: 40.408 finestre fit, 5.491 di selection e 5.520 di calibration (validation temporale di circa il 20% delle finestre, divisa a metà). Lo scaler è fit-only e comune. Il manifest delle partizioni e il piano sono versionati in [`configs/`](../configs/). Il seed dei sottoinsiemi diagnostici (2026) è indipendente dai seed dei modelli (42, 43, 44). Tutti i confronti sono appaiati per ID, target e maschere.
+Configurazione comune: AdamW, lr iniziale 0.001 salvo variante 0.0005, weight decay 0.0001, dropout 0.1, clipping del gradiente a 1, float32, nessuna augmentation. Batch 256, validation batch 128, `num_workers=0`; seed di riferimento 42, repliche 43/44, subset diagnostici seed 2026. La campagna è stata eseguita su CUDA (Tesla T4), non sul backend MPS preferito nel piano originario.
 
-Configurazione comune: AdamW, learning rate 0.001, weight decay 0.0001, dropout 0.1, gradient clipping 1, float32, nessuna augmentation. Il batch preferito è 256 (128 se il pilot richiede meno memoria), validation batch 128, `num_workers=0`. Il backend è lo stesso per tutte le ricette della campagna; non cambiarlo a metà. Il piano non va adattato dopo aver osservato i risultati ufficiali.
+Il checkpoint di ogni run è scelto tramite pinball loss normalizzata sulla selection; il confronto fra run usa WIS raw pooled sulla selection prima della calibrazione. Un'ablation è promuovibile per guadagno relativo almeno 1% con guardrail di peggioramento per split non superiore al 2% (ridondante nel caso della sola selection). Il tuning confronta riferimento, lr dimezzato e capacità ridotta. Per robustezza sono previste repliche e una fascia di equivalenza operativa dell'1% sullo score medio con guardrail del 2%, privilegiando parametri, tempo di training comparabile e infine ID lessicografico. Tali soglie non sono test statistici. Il seed di consegna 42 è fissato dal piano, non scelto a posteriori.
 
-## 2. Campagna di training
+## 2. Campagna effettivamente eseguita
 
-Il runner di campagna riconosce M0-M4; M5 ha una procedura dedicata. Queste sigle non sono le milestone di sviluppo.
+| Stage | Scopo | Run neurali | Epoche aggregate | Aggiornamenti |
+|---|---|---:|---:|---:|
+| M0 | Pilot, 2.048 fit / 512 selection | 5 | 5 | 40 |
+| M1 | Confronto delle famiglie | 5 | 40 | 6.320 |
+| M2 | Quattro rimozioni e InfoNCE | 5 | 40 | 6.320 |
+| M3 | Tuning di C e G | 6 | 119 | 18.802 |
+| M4 | Repliche delle finaliste | 4 | 80 | 12.640 |
+| **M1–M4** | **Budget scientifico** | **20** | **279** | **44.082** |
+| M5 | Fine-tuning climatico facoltativo | 0 | 0 | 0 |
 
-| Stage | Scopo | Training neurali | Epoche max per training |
-|---|---|---:|---:|
-| `M0` | Pilot di funzionamento e costo, su 2.048 finestre fit | 5 | 1 |
-| `M1` | Confronto delle cinque famiglie di riferimento | 5 | 8 |
-| `M2` | Quattro ablation e la variante `contrastive_aux` di TCN-Delay | 5 | 8 |
-| `M3` | Tuning di due famiglie, tre ricette per famiglia | 6 | 20 |
-| `M4` | Repliche delle due finaliste con seed 43 e 44 | 4 | 20 |
-| `M5` | Fine-tuning climatico opzionale e separato | fino a 18 | 3 |
+Il pilot non determina il ranking; il pacchetto di analisi interna registra 26 tentativi verificati (25 run neurali incluso M0 e un run Ridge), senza retry. M1/M2 usano otto epoche fisse, M3/M4 massimo 20 con ReduceLROnPlateau (factor 0.5, patience 2), early stopping patience 5; G_H3 termina alla 19ª epoca. Non risultano training M5. Il budget programmato era 280 epoche/44.240 aggiornamenti escluso M0.
 
-Il pilot usa 512 finestre della sola selection `train_val`, non produce un ranking. I cinque riferimenti sono C=CNN-GRU-D, T=TFT, G=GRU Compact, M=TSMixer, D=TCN-Delay. Il runner M0-M4 non esegue M5; M5 ha un ingresso dedicato. M1 comprende anche Ridge full-fit e OOF; le baseline di persistenza vengono esportate nelle ricette M3. M1 e M2 usano otto epoche fisse, senza scheduler né early stopping, pur conservando il checkpoint con migliore loss interna. M3 e M4 usano al massimo 20 epoche, ReduceLROnPlateau (factor 0.5, patience 2) ed early stopping (patience 5). Budget massimo M1–M4: 20 training, 280 epoche aggregate e 44.240 aggiornamenti con batch 256 (88.480 con batch 128), pari a 280 x ceil(40.408 / batch). Pilot, baseline e retry tecnici non rientrano nel cap neurale.
+### M1: riferimenti
 
-### Criterio di scelta
+| ID | Modello | Parametri | MAE selection | WIS selection |
+|---|---|---:|---:|---:|
+| C | `cnn_grud` | 182,898 | 0.036859 | 0.024596 |
+| G | `gru_compact` | 39,660 | 0.038657 | 0.025729 |
+| M | `tsmixer` | 75,492 | 0.038795 | 0.026104 |
+| T | `tft` | 366,996 | 0.040267 | 0.027104 |
+| D | `tcn_delay` | 59,202 | 0.042647 | 0.028772 |
 
-Per selezionare il checkpoint all'interno di un training si usa la pinball loss normalizzata sulla selection. Oggi `INTERNAL=(train_val,)`: i riferimenti storici alle due validation spaziale e temporale non si applicano; riduzione equa e pooled fra split coincidono con una sola selection. Per confrontare modelli si usa la WIS in scala originale sulla selection, prima della calibrazione:
+Persistence probabilistica WIS 0.035802; Ridge History OOF 0.032541. Tutte le cinque reti migliorano entrambe sulla selection. Le baseline puntuali non ricevono WIS. Il confronto daily/compact coinvolge rappresentazione, feature, capacità e architettura, non identifica l'effetto isolato del tipo di rete.
 
-$$S=\mathrm{WIS}_{selection}.$$
+### M2: ablation e variante contrastiva
 
-Il minor valore è preferibile. La distinzione fra loss di checkpoint e score di confronto è intenzionale.
+| Ricetta | Parent M1 | Intervento | WIS | Guadagno WIS relativo |
+|---|---|---|---:|---:|
+| A1 | C | `no_decay` | 0.024796 | −0,81% |
+| A2 | T | `no_attention` | 0.026247 | +3,16% |
+| A3 | C | `no_calendar` | 0.024042 | +2,25% |
+| A4 | C | `no_future_weather` | 0.026127 | −6,23% |
+| A5 | D | `contrastive_aux` | 0.027781 | +3,44% |
 
-- **Ablation:** confrontare le cinque ricette con i rispettivi riferimenti; calendario e meteo futuro sono rimossi sullo stesso migliore riferimento M1. La ricetta A5 (`contrastive_aux`) aggiunge invece un termine alla loss di TCN-Delay e si confronta con il riferimento D di M1 (vedi [Modelli](models.md#3-ablation-study)); se è promossa, nel report la versione con λ=0 diventa l'ablation del modello finale. Promuovere un'ablation soltanto se migliora S almeno dell'1% e rispetta il guardrail del 2% sullo score per split. Nel protocollo corrente la sola selection rende quel guardrail ridondante rispetto al guadagno richiesto. Una sola ricetta per famiglia; scegliere le due famiglie migliori, senza combinare ablation.
-- **Tuning:** per ogni famiglia promossa, confrontare la configurazione selezionata con lr 0.001, la stessa con lr 0.0005 e la versione a capacità ridotta con lr 0.001 (CNN hidden 96, channels 48; TFT hidden 48; GRU Compact hidden 32; TSMixer hidden 32, 3 blocchi, ff_dim 64; TCN-Delay hidden 32, ff_dim 64). Conservare l'ablation promossa. Scegliere la configurazione con minore S, seed 42.
-- **Robustezza:** ripetere le due configurazioni con seed 43 e 44. Confrontare media, deviazione standard, range e score per split dei tre seed. Entro l'1% dal miglior medio e senza peggioramento per split superiore al 2%, preferire meno parametri addestrabili, poi minor tempo medio di training sullo stesso backend e infine ID lessicografico. Le soglie sono regole operative, non test statistici.
+A3 e A4 sono appaiate al migliore riferimento M1 (CNN-GRU-D). Rimuovere il meteo futuro peggiora lo score ai tre step (3,75%, 5,51%, 8,43%) e in 25/28 aree della selection. A3 è promossa per C; G rimane senza ablation. A2 e A5 migliorano le rispettive famiglie, che non entrano in finale. Non sono disponibili test ufficiali di TCN-Delay/InfoNCE né un confronto scientifico `fixed_delays`: impossibile isolare il contributo dei ritardi apprendibili. Le ablation sono a seed singolo; nessuna prova causale o generalizzazione universale. Vedere [modelli](models.md#3-ablation-study).
 
-Le statistiche multi-seed non sono il risultato del checkpoint finale: il seed 42 è fissato come riferimento. Se Ridge risulta superiore, va riportato esplicitamente; il gruppo può designarla come endpoint probabilistico di consegna. L'interpretazione considera anche errori per indice, area e orizzonte. Non è prevista una selezione automatica dai risultati del test.
+### M3: tuning e configurazioni definitive
 
-### Fine-tuning climatico opzionale
+| Ricetta | Hidden | LR | Parametri | Epoche | WIS selection |
+|---|---:|---:|---:|---:|---:|
+| C_H1 | 128 | 0.001 | 182,898 | 20 | 0.023496 |
+| C_H2 | 128 | 0.0005 | 182,898 | 20 | 0.023841 |
+| C_H3 | 96 | 0.001 | 105,714 | 20 | 0.023386 |
+| G_H1 | 64 | 0.001 | 39,660 | 20 | 0.024881 |
+| G_H2 | 64 | 0.0005 | 39,660 | 20 | 0.025696 |
+| G_H3 | 32 | 0.001 | 13,740 | 19 | 0.025772 |
 
-Dopo M4 e prima del freeze, soltanto se CNN-GRU-D è fra le finaliste e il gruppo decide di approfondire Csa e Dfb. Ciascuna classe deve avere almeno 500 finestre, 100 gruppi CSV e tre aree fit, oltre a presenza nella selection. Lo stesso checkpoint generale non calibrato, scaler e seed sono utilizzati per i confronti: general, fine-tuned, general matched su un subset di pari numerosità del fit (classe inclusa), from scratch sulla classe. I tre aggiornamenti usano tre epoche, lr e wd 0.0001, senza congelare encoder o CNN e con lo stesso numero di step. Il budget cumulativo di pretraining non è uguale allo scratch.
+Finaliste: C_H3 (`no_calendar`, hidden 96, channels 48, kernel 5, 105.714 parametri) e G_H1 (`none`, hidden 64, 39.660 parametri). C_H3 riduce i parametri del 42,20% rispetto a C_H1 e migliora la WIS dello 0,47%, ma il tempo di training passa da 1.115,55 a 1.120,47 s a pari epoche e aggiornamenti. Non è dimostrato un risparmio di tempo o latenza di inferenza.
 
-Riportare class e complemento; passare da seed 42 a 43/44 solo se il fine-tuning migliora sia general sia matched almeno dell'1%. Massimo 18 training aggiuntivi, 54 epoche e 2.133 step batch 256 (4.239 batch 128). Nessun routing specialistico automatico, né riutilizzo dei fattori di calibrazione del parent. La selection è già stata usata per il modello generale: l'analisi non è indipendente.
+### M4: robustezza a seed fissati
 
-## 3. Metriche
+| Famiglia/configurazione | Seed 42 | Seed 43 | Seed 44 | Media WIS | SD campionaria |
+|---|---:|---:|---:|---:|---:|
+| C_H3 | 0.023386 | 0.023567 | 0.023388 | 0.023447 | 0.000104 |
+| G_H1 | 0.024881 | 0.025009 | 0.025160 | 0.025017 | 0.000140 |
 
-Tutte le metriche di valutazione utilizzano target validi e predizioni in scala originale. L'unità è un elemento (finestra, acquisizione, indice); ogni finestra contiene fino a nove elementi validi. La loss pinball misura la qualità delle previsioni quantiliche.
+C mantiene il miglior ranking individuale nei tre seed (vantaggio medio 6,28% rispetto a G). Tre seed sulla stessa selection quantificano soltanto una variabilità limitata; non sono tre split indipendenti. I checkpoint congelati sono quelli seed 42, non una media multi-seed.
 
-| Metrica | Definizione e interpretazione |
+### Ensemble e freeze
+
+L'ensemble usa i due finalisti seed 42 e media equiponderata dei quantili nella scala originale. Non richiede nuovi training e ha 145.374 parametri complessivi, con due forward. Sulla selection l'ensemble raw ottiene MAE 0.034650 e WIS 0.023033 (−1,51% rispetto a C_H3). Il vantaggio incrementale è contenuto; la preview deriva dalle predizioni M3, non dalla calibration o dai test. Il freeze designa `ensemble_calibrated` prima dell'evaluation ufficiale. Il record WIS riporta `approved_by: ["automatica"]`; i nominativi nell'approval del freeze documentano quanto registrato, non sono una verifica indipendente del consenso.
+
+## 3. Calibrazione e metriche
+
+I fattori empirici sono stimati sulle 5.520 finestre calibration dopo il freeze, per indice, su predizioni raw. Per ogni target dichiarato valido e finito, si calcola il minimo fattore non negativo che includerebbe il target nell'intervallo riscalato simmetricamente rispetto alle due semilarghezze originali. Se queste sono positive, la statistica d'ordine `ceil(0.8*n)` determina il fattore dell'indice; si moltiplicano le semilarghezze, senza cambiare la mediana o i pesi neurali. Per Ridge la banca dei residui riservata per step/VI sostituisce la banca OOF nell'endpoint calibrato: anche q50 può cambiare. Il supporto del calibratore non usa il filtro aggiuntivo `abs(target)<=1` delle metriche (R1-025); Ridge richiede anche anchor finita. La calibration empirica non offre garanzia conformale dimostrata con queste finestre dipendenti.
+
+| Indice | Fattore ensemble | Target calibration |
+|---|---:|---:|
+| NDVI | 1.0579568148 | 16.560 |
+| GNDVI | 1.0367516279 | 16.560 |
+| EVI | 1.0789551735 | 16.560 |
+
+Il coverage pooled raw è 78,01% sulla selection e 78,08% sulla calibration; dopo calibrazione circa 80% sulla calibration. Fuori campione resta sotto il nominale. L'ensemble si combina **prima** di applicare i fattori propri dell'ensemble. Non mediare le versioni calibrate individualmente.
+
+### Convenzioni ufficiali e diagnostiche interne
+
+Le metriche in scala VI originale escludono target mascherati, non finiti o con valore assoluto maggiore di 1 (estremi inclusi). Le predizioni non sono clippate. L'unità è un elemento (finestra, acquisizione, indice); ogni finestra contribuisce fino a nove elementi validi. Lo [script dei docenti](../src/evaluation/metrics.py) valuta per VI e split, con `target` NaN dove mascherato, anchor ultimo VI storico valido, quantili ordinati e q50 come previsione puntuale.
+
+| Metrica | Definizione |
 |---|---|
-| MAE, RMSE | Errore assoluto medio e radice dell'errore quadratico medio sulla mediana q50 |
-| WMAPE | Somma degli errori assoluti divisa per somma dei valori assoluti dei target |
-| RelMAE | Rapporto tra MAE del modello e MAE della persistenza sugli stessi elementi con riferimento storico finito |
-| Pinball | Media delle loss sui quantili 0.1, 0.5, 0.9 |
-| WIS | Due volte la pinball media dei tre quantili 0.1, 0.5 e 0.9; criterio interno di ranking. Supporto raw candidato, soggetto a ratifica collegiale. |
-| MASE (docenti) | MAE del modello sul supporto valido divisa per MAE della persistenza sul supporto finito disponibile. |
-| CRPS (docenti) | Due volte l'integrale trapezoidale della pinball loss sui quantili disponibili, senza extrapolazione alle code. |
-| PICP | Frazione dei target compresi fra q10 e q90, estremi inclusi |
-| MPIW | Ampiezza media dell'intervallo q90 − q10 |
-| Lower/upper miss | Frequenza dei target sotto q10 o sopra q90 |
-| Quantile coverage | Frequenza empirica di y ≤ q per ciascun quantile |
-| Bias | Media di y − q50, positiva in caso di sottostima |
-| Crossing rate | Quota di elementi con almeno una violazione dell'ordine dei quantili |
+| MSE, RMSE, MAE | Errore quadratico medio, sua radice ed errore assoluto medio della mediana |
+| WMAPE | Somma errori assoluti / somma valori assoluti dei target |
+| MASE docente | MAE modello su tutti i target validi / MAE persistenza con anchor finita |
+| Pinball | Media delle loss sui tre quantili e sugli elementi validi |
+| CRPS docente | Due volte l'integrale trapezoidale della pinball fra 0.1 e 0.9, senza extrapolazione alle code |
+| Coverage | Quota di target inclusi in q10–q90, estremi inclusi |
+| Interval width | Media di q90 − q10 |
+| Crossing rate | Quota di elementi con almeno una violazione dell'ordine quantilico |
+| WIS (interna) | Due volte la media pinball sui tre quantili; ranking raw sulla selection |
+| RelMAE (interna) | Rapporto MAE modello / persistenza sullo stesso supporto con anchor finita |
+| Bias (interno) | Media di y − q50, positiva per sottostima |
 
-Le metriche con denominatore nullo o supporto assente sono N/A.
-Le convenzioni correnti sono implementate nello schema
-`greenearthnet.metrics.e32.v1`, sulla base dello script
-`metrics.py` dei docenti e dell'intervento E.3.
+Le metriche con supporto assente o denominatore nullo sono N/A. `*_std` nello script docente descrive la deviazione standard degli elementi, non l'incertezza della media; RMSE/WMAPE/MASE usano le trasformazioni previste dallo script. Le baseline point-only non ricevono metriche probabilistiche nel confronto scientifico. Pooled e macro (media aritmetica per VI/area) non sono intercambiabili. `greenearthnet.metrics.e32.v1` identifica le convenzioni; `greenearthnet.window_counts.v1` distingue popolazione, finestre valutate e target validi. I campi storici mantengono le proprie semantiche.
 
-La valutazione avviene in unità VI raw per coppia
-finestra-step, per VI e split. Il supporto esclude target
-mascherati, non finiti o con valore assoluto superiore a 1.
-Gli estremi -1 e +1 sono inclusi; le predizioni non vengono
-clippate. I controlli strutturali del Data Contract restano
-obbligatori, inclusa la finitezza dei target dichiarati validi.
+Le diagnostiche per lead usano `target_date - history_end = future_target_positions + 1` giorni, non necessariamente il tempo dall'ultima clear-sky; fasce 1–5, 6–10, 11–15, 16–20, 21–25, 26–30 e 31+ giorni. Il bootstrap appaiato usa 2.000 repliche di aree, seed 2026, stessi campioni per i due modelli, ricostruendo score pooled dalle somme e dai conteggi. Gli intervalli percentile 95% sono condizionati a predizioni e popolazione osservata; non misurano variabilità del training né garantiscono generalizzazione.
 
-- `mase`: definizione dello script docente. Il numeratore
-  usa tutti i target validi; il denominatore usa gli errori
-  della persistenza per cui l'anchor è disponibile.
-- `relmae_persistence`: errore relativo rispetto alla
-  persistenza calcolato sul supporto comune, distinto da MASE.
-- `crps`: approssimazione trapezoidale del CRPS secondo
-  lo script docente, distinta dalla WIS.
-- `wis`: metrica interna di ranking a tre quantili.
-  L'applicazione della soglia raw anche alla WIS è candidata
-  e richiede ratifica collegiale prima della campagna.
-- `coverage` e `interval_width`: convenzioni dei docenti;
-  `picp`, `mpiw` e le altre diagnostiche interne mantengono
-  le rispettive definizioni implementate.
-- `n_items` e `n_valid`: conteggi dei target effettivamente valutati; `n_mase_valid`: supporto della persistenza.
-- `greenearthnet.window_counts.v1`: `n_windows_population` conta le finestre della popolazione/slice; `n_windows_evaluated` conta quelle con almeno un target ammesso dal supporto. Per macro e aggregati le finestre sono contate come unione, non sommando più indici. `n_windows` mantiene il significato storico (popolazione nel report denso, finestre valutate nelle tabelle avanzate). Le proiezioni congelate del protocollo mantengono il proprio schema.
+## 4. Valutazione ufficiale completata
 
-Le aggregazioni macro e i breakdown sono diagnostiche interne
-e non sostituiscono le metriche pooled per VI e split.
-I modelli point-only sono valutati internamente con Q=1,
-senza attribuire loro WIS, CRPS, coverage, interval width
-o crossing probabilistici.
+Dopo il secondo freeze la sessione `official_attempt_001` valuta 12 endpoint sui tre split (36 combinazioni): Persistence puntuale/probabilistica (2), Ridge History puntuale/OOF/calibrata e Ridge Weather Future puntuale (4), due finaliste raw/calibrate (4), ensemble raw/calibrato (2). Nessun fine-tuning, ricalibrazione o nuova selezione sui test. Il test nascosto dei docenti è distinto e non disponibile.
 
-Gli artefatti legacy conservano le precedenti convenzioni:
-in particolare, i vecchi campi `mase`, `crps` e
-`crps_quantile_approx` non hanno necessariamente la stessa
-semantica dei campi correnti. Rimangono verificabili
-esclusivamente in lettura e non possono alimentare una
-nuova campagna incompatibile o autorizzare un nuovo freeze.
+| Metrica pooled, ensemble calibrato | ID | OOD-S | OOD-T |
+|---|---:|---:|---:|
+| Finestre | 3.336 | 25.576 | 6.511 |
+| Target validi | 30.024 | 230.184 | 58.599 |
+| MAE | 0.052943 | 0.068556 | 0.057351 |
+| RMSE | 0.087021 | 0.113269 | 0.094777 |
+| WIS | 0.035407 | 0.046064 | 0.038996 |
+| CRPS docente | 0.031833 | 0.041349 | 0.034868 |
+| Coverage raw → calibrated | 73,77 → 75,96% | 71,78 → 74,05% | 71,07 → 73,24% |
+| Interval width calibrato | 0.149662 | 0.185033 | 0.150001 |
+| MAE vs Persistence | −23,57% | −25,47% | −21,35% |
+| MAE vs migliore baseline statistica per split | −16,00% | −16,44% | −13,01% |
+| WIS vs Ridge History OOF | −19,99% | −22,96% | −16,71% |
 
-Le voci `MASE definition` e `CRPS definition` in
-`configs/experiment_plan.json` appartengono alle
-`open_questions` del piano storico. Il JSON è preservato
-byte per byte, incluso il suo hash vincolante.
-La risposta tecnica a tali questioni è documentata qui
-e nel Decision Log; non si modifica il piano scientifico,
-né si anticipa l'approvazione collegiale.
+La migliore baseline per MAE è Ridge History OOF in ID e OOD-T, Ridge Weather Future puntuale in OOD-S; confronto descrittivo, non scelta di endpoint dai test. La calibrazione neurale non cambia MAE/RMSE. Ridge calibrata peggiora MAE, WIS, CRPS e coverage fuori campione rispetto alla Ridge OOF: la calibrazione non è automaticamente utile.
 
-### Aggregazione e generalizzazione
+### Risultati per indice richiesti dai docenti
 
-Le metriche pooled pesano ogni elemento valido allo stesso modo. Macro-index e macro-area sono medie aritmetiche delle metriche definite dei singoli indici e delle singole aree, rispettivamente (anche RMSE è mediata per gruppo, non ricalcolata da un MSE macro). Si esportano supporti e numero di gruppi definiti. Sono disponibili breakdown per indice, step, clima, area e lead effettivo in giorni. Il lead usato nelle tabelle avanzate e nelle feature Ridge è `target_date - history_end = future_target_positions + 1` giorni; fasce inclusive 1–5, 6–10, 11–15, 16–20, 21–25, 26–30 e 31+ giorni. Non coincide necessariamente con il tempo dall'ultima acquisizione clear-sky: quest'ultimo aggiunge i giorni trascorsi tra l'acquisizione e la fine della history (vedere [Data Contract](data.md)). Il lead del report non viene ridefinito in R.5.
+Di seguito i valori dell'endpoint designato, tratti da `greenearth_analysis/teacher_per_index.csv` (WMAPE e coverage come frazioni; arrotondamento a cinque decimali). Per tutte le metriche e deviazioni standard, altri endpoint e supporti, conservare il CSV integrale nell'archivio analitico.
 
-Il bootstrap appaiato campiona con rimpiazzo le aree osservate nello stesso split, 2.000 repliche, seed 2026. Si ricalcolano gli score pooled dalle somme e dai conteggi delle aree campionate, usando la stessa estrazione per entrambi i modelli. Il miglioramento è score del riferimento meno score del modello (relativo in percentuale sul riferimento). Gli intervalli percentile 2.5/97.5% descrivono l'incertezza condizionata alle predizioni e alla popolazione osservata; non misurano la variabilità del training. Con una sola area non si produce un intervallo, sotto dieci aree si segnala fragilità. Non sono test di significatività o garanzie di generalizzazione.
+| Split | VI | n_items | MSE | RMSE | MAE | WMAPE | MASE | Pinball | CRPS | Coverage | Width | Crossing |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| ID | NDVI | 10008 | 0.00850 | 0.09218 | 0.05838 | 0.12312 | 0.78654 | 0.01945 | 0.03501 | 0.76089 | 0.16532 | 0.00000 |
+| ID | GNDVI | 10008 | 0.00624 | 0.07901 | 0.04591 | 0.09068 | 0.74958 | 0.01553 | 0.02782 | 0.74211 | 0.12406 | 0.00000 |
+| ID | EVI | 10008 | 0.00798 | 0.08932 | 0.05454 | 0.15111 | 0.75383 | 0.01813 | 0.03267 | 0.77588 | 0.15960 | 0.00000 |
+| OOD-S | NDVI | 76728 | 0.01333 | 0.11547 | 0.07317 | 0.14913 | 0.76755 | 0.02431 | 0.04380 | 0.74695 | 0.20230 | 0.00000 |
+| OOD-S | GNDVI | 76728 | 0.01028 | 0.10137 | 0.05886 | 0.11586 | 0.72922 | 0.02001 | 0.03578 | 0.72403 | 0.14971 | 0.00000 |
+| OOD-S | EVI | 76728 | 0.01488 | 0.12198 | 0.07364 | 0.18983 | 0.73697 | 0.02478 | 0.04446 | 0.75048 | 0.20309 | 0.00000 |
+| OOD-T | NDVI | 19533 | 0.00973 | 0.09866 | 0.06240 | 0.13355 | 0.80900 | 0.02107 | 0.03776 | 0.72959 | 0.16420 | 0.00000 |
+| OOD-T | GNDVI | 19533 | 0.00763 | 0.08734 | 0.05023 | 0.10012 | 0.77224 | 0.01734 | 0.03085 | 0.71924 | 0.12428 | 0.00000 |
+| OOD-T | EVI | 19533 | 0.00959 | 0.09791 | 0.05942 | 0.16317 | 0.77594 | 0.02009 | 0.03599 | 0.74822 | 0.16153 | 0.00000 |
 
-## 4. Calibrazione e valutazione finale
+### Generalizzazione e limiti
 
-Dopo la campagna interna verificata e l'approvazione del gruppo, un **freeze della selezione** fissa due finaliste neurali (checkpoint seed 42), baseline, scaler, configurazioni, hash delle evidenze e modello designato per la consegna. Nessuna scelta di modello usa la calibration o gli split ufficiali.
+- L'ensemble calibrato migliora WIS rispetto alla Ridge OOF in 79/80 aree ID, 50/50 OOD-S e 77/80 OOD-T e il vantaggio si conserva nella media macro-area; il bootstrap per area sul vantaggio WIS relativo rispetto a Ridge OOF restituisce intervalli 17,94–22,18%, 21,88–24,00%, 14,30–18,99%. Il vantaggio rispetto alla CNN calibrata è più piccolo (0,96%, 4,19%, 2,13%); in ID il relativo intervallo comprende zero. GRU Compact calibrata ha WIS leggermente migliore della CNN calibrata in OOD-S.
+- L'ensemble calibrato migliora MAE e WIS rispetto a entrambi i finalisti calibrati in tutte le 27 combinazioni VI/acquisizione/split analizzate; ciò non implica superiorità in ogni singola area o finestra. GNDVI ha MAE minore ma coverage più basso: accuratezza puntuale e calibrazione sono distinte.
+- La standardizzazione descrittiva della composizione per lead riduce il degrado MAE OOD-S rispetto a ID dal 29,49% al 23,67%, WIS dal 30,10% al 24,50%. Il degrado non scompare; non è una stima causale dell'effetto spaziale.
+- Persistono dipendenza fra finestre e fra selection/calibration, single-seed ablation, differenze di rappresentazione daily/compact, impossibilità di isolare i ritardi apprendibili, vantaggio incrementale limitato sulla selection e undercoverage. OOD-S non ha etichette climatiche informative; mancano misure comparabili di latenza e memoria. La qualità e la comparabilità dei dataset ufficiali richiedono cautela: i conteggi divergono parzialmente dalla traccia e alcune chiavi temporali coincidono; gli audit non dimostrano corruzione. Vedere [dati](data.md).
 
-La **calibrazione** userà soltanto le 5.520 finestre riservate dal manifest E.1, dopo il freeze della selezione. Per le reti, in scala originale, si stima un fattore empirico per indice con la statistica d'ordine `ceil(0.8*n)`, correggendo entrambe le semilarghezze rispetto alla mediana. Mediana e pesi neurali rimangono invariati. Per Ridge History si costruisce una nuova banca dei quantili residuali per step/indice sulle reservation, senza ristimare i coefficienti; la mediana può cambiare. La banca OOF originale resta conservata. Nessuna garanzia conformale sulle aree nuove.
+## 5. Esecuzione e artefatti
 
-**Supporti distinti (R1-025).** In E.3 si è scelto di preservare il fit dei calibratori: `target_valid` e target raw finito (per Ridge anche anchor finita); per le reti le semilarghezze devono essere strettamente positive sui target usati. La soglia `abs(target_raw) <= 1` NON filtra la stima dei fattori o della banca residuale riservata. Le metriche correnti, invece, usano il supporto raw E.3.2 con la soglia inclusiva; WIS usa questa popolazione candidata in attesa di ratifica. Un target dichiarato valido ma fuori intervallo può quindi contribuire al calibratore ma non alle metriche. Questa differenza intenzionale non viene sanata modificando i dati o il metodo. Il nominale 80% è un obiettivo empirico sulla reservation, non una garanzia sulla popolazione valutata, né una prova di indipendenza selection/calibration. La decisione di cambiare il supporto, se necessaria, richiede approvazione scientifica versionata.
+### Riproduzione storica del training (non eseguire per la consegna)
 
-Sorgenti: [calibratore neurale](../src/modeling/calibration.py), [banca residuale e gate](../src/protocol/final_protocol.py), [workflow](../src/protocol/final_workflow.py), [schema metriche](../src/evaluation/report_schema.py).
-
-Il **freeze finale** registra checkpoint derivati, fattori, banche residuali, artefatti, schema e hash. Soltanto dopo il secondo freeze è consentita la valutazione sui tre split ufficiali. Gli endpoint sono fissati prima della calibrazione:
-
-| Endpoint | Numero |
-|---|---:|
-| Persistence puntuale e probabilistica fit-only | 2 |
-| Ridge History puntuale, OOF e calibrata | 3 |
-| Ridge Weather Future puntuale | 1 |
-| Due finaliste neurali, raw e calibrate | 4 |
-| **Totale** | **10** |
-
-Sono 30 combinazioni endpoint/split. Nessun tuning o cambio di endpoint dopo aver letto ID/OOD. L'eventuale inferenza Hidden usa solo l'endpoint designato; esporta `sample_ids` e `y_pred` raw `(B,3,3,3)` senza metriche. Il formato di consegna effettivo e i conteggi dello snapshot restano da confermare con i docenti. MASE e CRPS seguono le convenzioni implementate in E.3 sulla base dello script docente. La popolazione WIS candidata richiede ratifica collegiale prima di M1. Rimangono obbligatorie le approvazioni esplicite del doppio freeze. Eventuali modifiche al protocollo richiedono un aggiornamento versionato prima dell'accesso ai test.
-
-Le verifiche di integrità e le approvazioni nominali sono controlli di processo, non firme crittografiche né una sandbox. Gli hash rilevano modifiche accidentali, non impediscono la riscrittura deliberata di file, codice e digest.
-
-## 5. Esecuzione
-
-L'esperimento libero e l'orchestratore producono risultati esplorativi su fit e selection. I checkpoint scientifici provengono dalle ricette registrate nella campagna. Il diagnostico degli split ufficiali censisce i file e legge i JSON. L'accesso supervisionato agli split ufficiali passa dal Final Protocol dopo il doppio freeze.
-
-I comandi seguenti sono istruzioni per fasi future, non autorizzazioni ad avviarle ora. Seguire l'installazione e il quick start sintetico del [README](../README.md). La campagna non-debug e il freeze richiedono un worktree committato e pulito; conservare ambiente, identità e scaler. Non usare il candidato dirty R.4/R.5 per una campagna non-debug. Gli output devono essere in directory nuove, fuori dal dataset. `--smoke` usa dati reali su 128 finestre fit, 32 selection, una sola epoca e batch 8; non è la suite sintetica, né il pilot scientifico, e non può autorizzare il freeze.
-
-### Check autorizzato dei dati e smoke diagnostico
-
-Prima del training reale occorrono lo snapshot autorizzato e la verifica numerica prevista (inventario dei file e digest da fonte fidata, supporto fit atteso). Anche tale verifica richiede autorizzazione alla lettura numerica. Il manifest si può verificare dai soli metadati del train autorizzato. Non sovrascrivere quello vincolante:
+La procedura seguente documenta la CLI del codice della campagna e non costituisce un ordine di riesecuzione. Per una riproduzione separata e autorizzata usare il commit del training, ambiente registrato, dati fidati, worktree pulito, nuove directory e autorizzazione esplicita. Non scrivere nei percorsi congelati. I template di approvazione devono rappresentare decisioni effettive; il codice della campagna registra automaticamente il gate WIS in assenza del record. L'eventuale verifica dell'inventario mediante `build_experiment_manifest --data ... --verify configs/split_manifest.json` non certifica i valori numerici degli NPZ.
 
 ```bash
-python -m src.scripts.build_experiment_manifest --data "$GREENEARTHNET_DATA_DIR" \
-    --verify configs/split_manifest.json
-```
-
-Solo dopo autorizzazione alla lettura numerica, preparare lo scaler fit-only e controllare il primo batch di fit e selection, senza forward neurale né metriche sulla calibration:
-
-```bash
-python -m src.scripts.pipeline --mode check \
-    --save-scaler runs/scaler_fit_only.json --batch-size 8
-```
-
-Se lo scaler esiste già usare `--scaler-path` al posto di `--save-scaler`. L'eventuale smoke reale (cinque reti + Ridge) è separato:
-
-```bash
-SMOKE="runs/smoke_$(date +%Y%m%d_%H%M%S)"
-python -m src.scripts.campaign init --run-dir "$SMOKE" \
-    --scaler-path runs/scaler_fit_only.json --device mps --batch 8 --smoke
-python -m src.scripts.campaign run --run-dir "$SMOKE" --stage M0
-python -m src.scripts.campaign verify --run-dir "$SMOKE"
-```
-
-Non utilizzare questi risultati per una scelta scientifica o il freeze. `--device mps` richiede MPS disponibile; CPU è un'alternativa per il collaudo, CUDA non ancora attestata. Il dataset reale non fa parte delle prove sintetiche di R.4.
-
-### Campagna completa
-
-Solo dopo accordo del gruppo sul piano, autorizzazione all'accesso numerico e rilascio del candidato scientifico pulito, da root con l'ambiente attivo. L'esempio usa MPS; scegliere CPU o CUDA se necessario, mantenendo lo stesso backend per tutte le ricette.
-
-```bash
+# Dalla root, ambiente attivo; DATA autorizzato.
+export GREENEARTHNET_DATA_DIR=/percorso/DATA
 CAM="runs/campaign_$(date +%Y%m%d_%H%M%S)"
 python -m src.scripts.campaign plan
+python -m src.scripts.pipeline --mode check \
+    --save-scaler runs/scaler_fit_only.json --batch-size 8
 python -m src.scripts.campaign init --run-dir "$CAM" \
-    --scaler-path runs/scaler_fit_only.json --device mps --batch 256
+    --scaler-path runs/scaler_fit_only.json --device cuda --batch 256
 python -m src.scripts.campaign run --run-dir "$CAM" --stage M0
 python -m src.scripts.campaign verify --run-dir "$CAM"
-```
-
-Il pilot misura throughput e stabilità, non accuratezza conclusiva. In caso di memoria insufficiente, inizializzare una nuova campagna con batch 128 e ripetere il pilot prima di M1; conservare i log. Non stimare il costo full-scale dai micro-smoke. Il picco di memoria non è rilevato in modo portabile (N/A).
-
-Prima di M1 serve la ratifica collegiale del supporto WIS. La bozza è legata all'identità della campagna e contiene le convenzioni da esaminare.
-
-```bash
-WIS="${CAM}_wis.json"
-python -m src.scripts.campaign wis-template --run-dir "$CAM" --out "$WIS"
-```
-
-Dopo la decisione collegiale, registrare i tre nominativi, la data e la motivazione in `approved_by`, `approved_on` e `wis_reason`. Impostare `decision` a `ratify_wis_support` e `wis_support_ratified` a `true` solo se il gruppo ha ratificato le convenzioni indicate. Se decide di modificare il supporto, serve un aggiornamento versionato del protocollo prima della campagna.
-
-```bash
-python -m src.scripts.campaign register-wis --run-dir "$CAM" --ratification "$WIS"
-```
-
-Eseguire gli stage seguenti uno alla volta dopo aver esaminato il risultato del precedente.
-
-```bash
+# In una nuova campagna autorizzata, verificare ogni stage prima del successivo.
 python -m src.scripts.campaign run --run-dir "$CAM" --stage M1 --execute-scientific
 python -m src.scripts.campaign run --run-dir "$CAM" --stage M2 --execute-scientific
 python -m src.scripts.campaign run --run-dir "$CAM" --stage M3 --execute-scientific
 python -m src.scripts.campaign run --run-dir "$CAM" --stage M4 --execute-scientific
 python -m src.scripts.campaign verify --run-dir "$CAM"
-```
-
-Se il gruppo approva la specializzazione opzionale, eseguirla dopo M4 e prima di avviare il freeze. Il freeze verifica l'evidenza del completamento di M5 quando M5 è stato registrato per la campagna.
-
-```bash
-python -m src.scripts.run_m5 --campaign "$CAM" \
-    --run-dir "${CAM}_m5" --execute-m5
-```
-
-Ogni tentativo è conservato in `M*/<id>/attempt_NNN/run`, con `attempt.json` ed `execution.log`. `status` indica soltanto quali registri esistono; `verify` ne verifica l'integrità e riproduce le decisioni. In caso di guasto tecnico documentato, usare `--retry-reason 'motivo reale'` sullo stesso stage; niente retry motivati dalla loss, overwrite o resume a metà epoca. Un lock persistente dopo una terminazione anomala richiede il controllo di processi e registri, senza promuovere tentativi incompleti. Conservare percorsi, ambiente e codice della sessione: la migrazione della campagna fra macchine non è implementata.
-
-### Freeze, calibrazione ed evaluation
-
-Solo dopo M4 verificato (e M5, se approvato):
-
-```bash
 python -m src.scripts.campaign approval-template --run-dir "$CAM" \
     --out "${CAM}_approval.json"
 ```
 
-Il template è `pending_group_review`, non costituisce un'approvazione. I tre componenti devono registrare realmente nominativi, data, motivazione, convenzioni confermate e endpoint designato (una finalista calibrata o Ridge History calibrata), prima di valorizzare `decision=approve_selection_freeze`. Il codice verifica il summary completo, le ricette e gli artefatti.
+Il runner accetta anche `wis-template` e `register-wis` con i record previsti; non sovrascrivere quello della campagna conclusa. L'approval del freeze include decisione, motivazione, convenzioni, nominativi e endpoint. Solo dopo un'approvazione effettiva di una nuova campagna si procede con `freeze` e `calibrate`, sostituendo le variabili SHA con i digest emessi dal runner:
 
 ```bash
 python -m src.scripts.final_protocol freeze --approval "${CAM}_approval.json" \
     --run-dir "${CAM}_selection_freeze"
-```
-
-Conservare il digest SHA256 emesso dal comando di freeze e sostituire i segnaposto nelle variabili sottostanti con i digest effettivi. La calibrazione crea nuovi artefatti senza modificare i parent.
-
-```bash
 SELECTION="${CAM}_selection_freeze/selection.json"
 SELECTION_SHA="DIGEST_SHA256_SELECTION"
 python -m src.scripts.final_protocol check-selection --manifest "$SELECTION" --sha256 "$SELECTION_SHA"
@@ -252,93 +192,43 @@ python -m src.scripts.final_protocol calibrate --manifest "$SELECTION" --sha256 
 FINAL="${CAM}_final_freeze/final.json"
 FINAL_SHA="DIGEST_SHA256_FINAL"
 python -m src.scripts.final_protocol check-final --manifest "$FINAL" --sha256 "$FINAL_SHA"
-```
-
-Soltanto dopo accordo esplicito per aprire i test ufficiali:
-
-```bash
+# Solo nuova sessione esplicitamente autorizzata, dopo doppio freeze:
 python -m src.scripts.final_protocol evaluate --manifest "$FINAL" \
     --sha256 "$FINAL_SHA" --execute-official
 ```
 
-Quando disponibile l'Hidden Test, dopo verifica del formato con i docenti:
+I tentativi sono conservati in `M*/<id>/attempt_NNN/run` con `attempt.json` ed `execution.log`. `status` non equivale a `verify`; recovery/retry è solo per guasti tecnici documentati, non per loss sfavorevole. Non rimuovere lock senza verificare processi e stato. Le istruzioni storiche estese, incluse recovery, smoke e M5, sono nella [revisione precedente](https://github.com/andreanoce/vegetation_forecasting-gruppo4/blob/0501026d600f526aa4d7ff213cd434d728a8c16d/docs/experiments.md). Non eseguire M5 ora: è fuori dalla campagna congelata.
 
-```bash
-python -m src.scripts.final_protocol predict-hidden --manifest "$FINAL" \
-    --sha256 "$FINAL_SHA" --data-dir /percorso/hidden_test \
-    --run-dir "${CAM}_hidden" --execute-hidden
-```
+### Valutazione di consegna senza training
 
-Gli ingressi legacy di calibrazione diretta/evaluation non aggirano il Final Protocol; l'ingresso del Final Protocol è `python -m src.scripts.final_protocol`. Il nuovo runner impedisce freeze di checkpoint debug e accessi ufficiali prima dei controlli. Un fallimento della calibrazione o della valutazione richiede revisione tecnica documentata; nessun retry dopo una campagna ufficiale completata.
+Usare [README](../README.md#evaluation-del-modello-finale) e [architettura](architecture.md#3-evaluation-di-consegna): `python run_evaluation.py --checkpoint-dir ... --data-dir ... --model ensemble_calibrated --device auto --out ...` su dataset esterno etichettato e autorizzato, con i checkpoint seed 42 e JSON congelato. L'ingresso autonomo non ricostruisce le tabelle complete di V né può essere usato per ripeterla. Il Final Protocol offre anche `predict-hidden --manifest ... --sha256 ... --data-dir ... --run-dir ... --execute-hidden` (sola inferenza; `--trusted-npz` solo per dati object fidati). Il test annunciato dai docenti è invece etichettato. Non cambiare l'endpoint per adattarlo al runner.
 
-### Verifica degli output e recovery tecnico
+### Provenienza e organizzazione degli artefatti
 
-Dopo un'evaluation autorizzata, il verificatore ricostruisce le tabelle e gli intervalli dai file esportati nella sessione ufficiale. Usa le due copie congelate e gli artefatti della sessione. L'opzione `--session-sha256` consente di confrontare la sessione con un'impronta registrata indipendentemente.
+I seguenti nomi si riferiscono agli archivi locali già prodotti, non a file attualmente pubblicati su GitHub.
 
-```bash
-python -m src.scripts.verify_official_evaluation --manifest "$FINAL" \
-    --sha256 "$FINAL_SHA" --run-dir "$OFFICIAL_ATTEMPT" \
-    --session-sha256 "$OFFICIAL_SESSION_SHA"
-```
-
-Per una sessione interna già autorizzata, `python -m src.scripts.campaign verify --run-dir "$CAM" --replay-neural` confronta il forward dei checkpoint ricaricati con le predizioni di selection esportate. Usa il backend registrato, senza ottimizzazione.
-
-Per ispezionare copie legacy, usare `check-selection --legacy-readonly` o `check-final --legacy-readonly`. Il secondo accetta `--legacy-selection` se la selezione è stata spostata. Le verifiche storiche usano gli hash delle copie e i legami tra gli artefatti congelati v1.
-
-Per inferenza custom e Hidden, gli NPZ numerici usano pickle disabilitato. `--trusted-npz` va usato soltanto quando la provenienza dell'archivio a dtype object è stata verificata. L'inferenza legge solo i membri necessari alla previsione.
-
-Se un processo viene interrotto, verificare sullo stesso host che siano terminati sia il proprietario del lock sia i processi figli. Su POSIX il recovery archivia il lock e registra lo SHA-256 dello stato interrotto. Il tentativo successivo richiede `--retry-reason` e riceve una nuova directory. Per una sessione V usare `--lock .official.lock` e il suo `session.json`. Calibrazioni interrotte e lock storici privi dell'identità del proprietario richiedono revisione tecnica.
-
-```bash
-python -m src.scripts.recover_session --root "$CAM" --lock .campaign.lock \
-    --reason "$RETRY_REASON" --workers-stopped --interrupted "$ATTEMPT/attempt.json"
-```
-
-### Artefatti prodotti
-
-| File | Contenuto |
+| Artefatto | Contenuto |
 |---|---|
-| `best.pt`, `history.json` (run neurale) | Checkpoint e storia del training |
-| `ridge.json`, `persistence_prob.json` | Parametri delle baseline e provenienza fit |
-| Report JSON/CSV e NPZ delle predizioni | Metriche, ID, valori, maschere e quantili |
-| `run_scores.csv`, `finalist_seeds.csv` | Confronti delle ricette e statistiche multi-seed |
-| `selection_metrics.csv`, `selection_area_stats.csv`, `selection_paired_bootstrap.csv`, `selection_comparison.csv` | Diagnostiche e confronti interni |
-| `campaign_summary.json` | Summary non-debug completo, prodotto dopo M4 verificato |
-| `selection.json`, `final.json` | Manifest dei due freeze |
+| `protocollo_20261212_092111/` | Campagna M0–M4, summary, configurazioni, log, scaler, freeze, checkpoint e calibrazione |
+| `official_attempt_001/` | Sessione V completata; predizioni NPZ, report per VI/split e aggregati, diagnostiche e bootstrap |
+| `GreenEarthNet_Analisi_Sperimentale_Definitiva` | Dossier HTML, CSV e script di audit già eseguiti, grafici, consolidamento finale |
 
-I tempi, il learning rate, gli optimizer step, i parametri e la provenienza sono registrati e verificati. Il replay del verificatore ricostruisce ricette, popolazioni e score dagli artefatti, non riaddestra i modelli. Per output e sintassi aggiuntiva consultare `python -m src.scripts.campaign --help` e `python -m src.scripts.final_protocol --help`.
+Proposta subordinata all'autorizzazione: conservare gli archivi originali immutati fuori dal repository, o sotto `risultati_addestramento/` e `outputs/` localmente ignorati. Per la consegna usare la sola directory già esistente `checkpoints_finali/` (due membri raw, JSON, opzionali checkpoint calibrati); eventuali tabelle e grafici richiesti vanno selezionati dal pacchetto analitico, senza duplicare interi run e senza dati grezzi. Non modificare i manifest per renderli portabili. Usare output esterni al dataset e alla repository. La regola `.gitignore` fa eccezione per i `.pt` in `checkpoints_finali/`; il JSON e i CSV non sono generalmente ignorati. Controllare i file esplicitamente, non usare `git add .`.
 
-## 6. Validazione e riproducibilità
+## 6. Riproducibilità e consegna
 
-**Stato corrente al 7 dicembre 2026: R.4 ratificata.** La suite sintetica CPU finale ha superato 222 test e 65 sottotest (22,38 s), con `pip check` e raccolta pytest verificati. 52/52 ingressi compatibili per import; piano e dry-run storico/canonico verificati (dry-run corretto con regressione dedicata). L'oracolo docente, le configurazioni e i documenti personali sono rimasti integri.
-
-Nell'ambiente macOS arm64, Python 3.13.7, PyTorch 2.15.0, NumPy 2.5.5, tutte le cinque reti hanno superato forward, backward, AdamW e ripetizione a seed 42 su CPU e MPS senza fallback. Ripetizioni CPU esatte; MPS verificate con `rtol=1e-5`, `atol=1e-6`. Scarti massimi assoluti CPU/MPS in inferenza sintetica: C 5,96e-8, T 5,96e-7, G 1,19e-7, M 3,58e-7, TCN 3,58e-7. Il determinismo globale PyTorch era disabilitato. Non si garantiscono ripetibilità full-scale, equivalenza fra backend o CUDA.
-
-R.4 ha verificato sei grafici diagnostici e un comparativo mediante lettura delle immagini, non mediante audit estetico manuale; export JSON/CSV/NPZ e segnalazione RuntimeWarning per errori di rendering climatico e reliability. Le prove backend sono quelle del candidato precedente alle sole correzioni di wrapper e grafici; il codice dei modelli e del runtime è identico. Nessun training scientifico o accesso a dati reali in R.4.
-
-### Evidenze storiche, non attestazioni del candidato corrente
-
-Le verifiche precedenti al consolidamento, registrate al 1 dicembre 2026, riguardano il codice e le popolazioni allora in uso. Non sostituiscono le evidenze R.4 o una nuova verifica del dataset crop60.
-
-| Controllo effettivamente eseguito | Esito |
+| Identità congelata | Valore |
 |---|---|
-| Preprocessing originario su Linux CPU e macOS | 133.612 finestre assegnate, 1.046 batch; round-trip target errore massimo assoluto 2.384e-7 |
-| Pipeline su macOS MPS | CNN-GRU-D e TFT, fit/selection comuni e reload esatto |
-| Ridge su dati reali | Tre fold OOF disgiunti, sei report, reload esatto e popolazioni appaiate |
-| Evaluation avanzata | 14 report, 22 confronti bootstrap; ripetizione byte per byte delle tabelle |
-| Modelli e ablation su MPS | Sette training diagnostici, 128 fit/32 per selection, 16 step per ricetta; reload esatto |
-| Protezione della valutazione | Rifiuto di checkpoint debug e ingressi legacy; doppio freeze e 30 combinazioni ufficiali verificati su fixture sintetiche |
-| Runner | Smoke su MPS (tre architetture e Ridge); campagna M0–M4 simulata nei test |
-| Rilascio da copia Git pulita (`bbf8d3d`) | Python 3.13.7, PyTorch 2.15.0, 121 dipendenze compatibili, 123/123 test superati; piano e primo batch delle tre popolazioni interne verificati |
+| Commit training | `bd3f20db9220f4e8934e0d1601a63f20e9876c6c` |
+| SHA-256 codice | `ef16b9ae5ecbff572f654f507a0c902b4bf938ff276da331a23869bf99cc563b` |
+| SHA-256 piano | `641fdcf870dd6aa7185c08c1eb7d36915320c55a30562097427270126819fd27` |
+| SHA-256 split manifest | `078058e83e98764621dd46de8d934e45454dbd5f476d762b673354c07de25a65` |
+| SHA-256 selection.json | `33d5b9674d8a0d708743f343ff6b84805f3b745dcae2c382d87ff08a294cbebf` |
+| SHA-256 final.json | `8e9ff415468326d588cbe153872c50b3edbe9cfc0c67f39982f6ac01ba85299e` |
+| SHA-256 session.json (V) | `62534182def8fc66d67b8452c6e7837726e605deb925c3912082861f6039d898` |
 
-La verifica storica da copia Git pulita usava dataset e scaler esterni; non certificava un rilascio interamente autonomo senza dati. Le verifiche storiche non attestano una campagna completa su Linux/Windows. Gli audit esplorativi sono documentati in [EDA](eda.md). La precedente verifica esaustiva del preprocessing ha incluso gli split ufficiali come controllo strutturale, non come valutazione dei modelli. Nessun risultato ufficiale ha guidato la progettazione.
+Il piano JSON mantiene il campo storico `status` di proposta: il completamento si attesta dai manifest e dagli output, non riscrivendo il piano. I digest sono quelli dei file congelati, non delle revisioni documentali successive. Runtime registrato: Colab/Linux x86_64, Python 3.13.18, PyTorch 2.14.1+cu130, NumPy 2.4.6, CUDA 13.0, cuDNN 92900, Tesla T4. Le versioni non coincidono integralmente con i pin del repository (es. torch 2.15.0 e numpy 2.5.5). Non si garantiscono equivalenza bitwise tra backend o nuova installazione su tutte le piattaforme. R.4 (7 dicembre) attestava 222 test e 65 sottotest sintetici CPU, e forward/backward e ripetizioni sintetiche CPU/MPS; non era la campagna reale e non è un nuovo test del main.
 
-### Questioni scientifiche e verifiche ancora pendenti
+Il verificatore offline `python -m src.scripts.verify_official_evaluation --manifest "$FINAL" --sha256 "$FINAL_SHA" --run-dir "$OFFICIAL_ATTEMPT" --session-sha256 "$OFFICIAL_SESSION_SHA"` ricostruisce report dagli artefatti senza training. La verifica del protocollo può dipendere da identità, configurazione e percorsi originari: non assumere che gli archivi trasferiti o il codice rifattorizzato siano compatibili. Il pacchetto analitico ha già riconciliato predizioni, metriche, manifest e supporti; nessun nuovo run è necessario per questa revisione. Lo script docente è preservato in [metrics.py](../src/evaluation/metrics.py).
 
-- Ratifica collegiale del supporto WIS (non implicita nella validazione tecnica).
-- Dipendenza selection/calibration e coincidenze TRAIN/ID: evidenze strutturali, non attestazione numerica di leakage; vedere [dati](data.md).
-- Attestazione numerica dello snapshot reale, supporto effettivo dei target fit e verifica dei conteggi del benchmark con i docenti.
-- Scelta definitiva delle architetture ammesse e decisione su M5; nessuna promozione da smoke o EDA.
-- Pilot non-smoke, training scientifico, calibrazione operativa, valutazione ufficiale, formato Hidden, attestazione CUDA e budget full-scale.
-
-Il piano `configs/experiment_plan.json`, dopo gli amendment A.1 (aggiunta di TCN-Delay come famiglia D) e A.2 (ricetta A5 `contrastive_aux` in M2), ha SHA-256 `f92d990b077e47b69a3f0c896f256cf2ecb4527cb0549180834775f382d9116a`; il suo campo `status` conserva lo stato di proposta. Non sostituire le questioni aperte nel JSON con approvazioni documentali. Il fine-tuning opzionale è verificato nelle regole di ammissibilità, non nell'intera campagna reale. Le decisioni storiche e i riferimenti ai commit sono conservati nel [Decision Log](../decision_log.md).
+Restano da verificare dopo il refactoring: installazione/CLI nel commit di consegna, caricamento dei file congelati e applicazione dei fattori senza doppia calibrazione, output per VI/split su fixture sintetica etichettata, procedura e formato di consegna indicati dai docenti. Il test nascosto non è disponibile; non sono attestati risultati su di esso né rispetto al modello di riferimento dei docenti. La pubblicazione è sospesa; non introdurre nuove decisioni di selezione.

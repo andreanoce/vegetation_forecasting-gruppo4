@@ -3,13 +3,15 @@
 **Gruppo 4 · Forecasting Vegetation Health from Satellite Time Series**
 Analisi esplorativa del dataset · evidenze raccolte fino al 1 dicembre 2026. Le analisi sono esplorative: non sono la valutazione finale delle reti neurali.
 
+> **Perimetro storico.** Tutte le tabelle e le 44 evidenze seguenti riguardano il TRAIN originario e le popolazioni diagnostiche precedenti a crop60, salvo indicazioni esplicite. Non descrivono automaticamente le popolazioni della campagna conclusa. Per conteggi e audit aggiornati vedere [dati](data.md); per risultati effettivi [esperimenti](experiments.md). Nessuna nuova EDA è stata eseguita in questa revisione.
+
 ## Sintesi esecutiva
 
 Il dataset richiede di prevedere NDVI, GNDVI ed EVI per tre acquisizioni clear-sky future, con quantili 0.1, 0.5 e 0.9. La storia vegetativa è informativa, ma la persistenza è un riferimento forte: una Ridge sui residui rispetto all'ultima acquisizione migliora il MAE nei fold spaziali e temporali diagnostici. Il meteo futuro perturbato migliora alcuni risultati, soprattutto spaziali e a lead lungo per NDVI, senza vantaggio temporale uniforme. Le feature calendariali non sono necessariamente trasferibili tra periodi: la composizione geografica e le dinamiche cambiano. Queste evidenze motivano Ridge, GRU Compact e ablation controllate, non una scelta anticipata del vincitore.
 
 La dipendenza fra finestre è sostanziale (98,78% delle finestre fit con sovrapposizioni intra-CSV); clima, area e periodo non sono separabili causalmente. Le metriche pooled possono mascherare errori e sottocopertura geografica. È quindi necessario conservare split per area/tempo, lead fisico e confronti appaiati. I risultati di specializzazione climatica non giustificano un routing generalizzato; Csa/Dfb restano ipotesi per fine-tuning opzionale.
 
-Il protocollo definitivo congela fit, selection e calibration prima del training. Le sei analisi raccolgono le 44 evidenze originali, qui organizzate per argomento, con script riproducibili e principali decisioni. La campagna dei modelli e la valutazione ufficiale sono attività distinte: nessuno score EDA rappresenta il risultato finale del progetto.
+Il protocollo definitivo ha congelato fit, selection e calibration prima del training, dopo l’adozione del filtro crop60. Le sei analisi raccolgono le 44 evidenze originali, qui organizzate per argomento, con script riproducibili e principali decisioni. La campagna dei modelli e la valutazione ufficiale sono attività distinte: nessuno score EDA rappresenta il risultato finale del progetto.
 
 ## 1. Perimetro, unità e protezione degli split
 
@@ -314,15 +316,15 @@ Le evidenze supportano le seguenti scelte, senza dimostrare la superiorità di u
 | Sottocopertura ai lead lunghi e divergenza tra pooled e macro-area | Diagnostiche per lead, area, code e copertura; calibrazione riservata |
 | Specializzazione climatica non robusta tra popolazioni | Modelli generali obbligatori; eventuale fine-tuning Csa/Dfb esplorativo |
 
-Le architetture e le baseline effettivamente implementate sono descritte in [Modelli e architetture](models.md). Il [protocollo sperimentale](experiments.md) definisce le quattro ablation, i criteri di confronto e il budget. Il [manifest delle partizioni](data.md) congela le reservation per area usando i soli metadati, indipendentemente dal seed della rete. Questa scelta evita che il confronto multi-seed cambi popolazione o perda supporto per Csa e Dfb nelle selection. Le analisi originarie precedono la reservation definitiva: le validation interne sono già state descritte e non sono test completamente vergini.
+Le architetture e le baseline effettivamente implementate sono descritte in [Modelli e architetture](models.md). Il [protocollo sperimentale](experiments.md) documenta le quattro ablation di rimozione, l’intervento additivo A5 InfoNCE, i criteri di confronto e il budget effettivo. La reservation originaria era per area; il [manifest definitivo](data.md) dopo crop60 usa un taglio temporale e hashing per finestra per selection/calibration, indipendente dal seed della rete. Le popolazioni restano fisse nel confronto multi-seed, ma le due reservation possono essere temporalmente dipendenti. Le analisi originarie precedono la reservation definitiva: le validation interne sono già state descritte e non sono test completamente vergini.
 
 ## 9. Limiti
 
-Le osservazioni sono condizionate al dataset e alla singola divisione temporale diagnostica. Finestre sovrapposte, confondenti geografici e climatici, probe lineari su aggregati e numero limitato di aree impediscono interpretazioni causali o conclusioni definitive sulla generalizzazione. Le covariate future sono quelle perturbate fornite dal benchmark, non previsioni meteorologiche operative indipendentemente validate. Le baseline EDA e quelle della campagna non usano esattamente lo stesso protocollo di training/calibrazione: gli score non vanno confrontati direttamente. I conteggi del dataset, la convenzione MASE/CRPS e il formato Hidden Test richiedono conferma dei docenti. Nessuna valutazione ufficiale dei modelli è stata utilizzata per scegliere le architetture.
+Le osservazioni sono condizionate al dataset e alla singola divisione temporale diagnostica. Finestre sovrapposte, confondenti geografici e climatici, probe lineari su aggregati e numero limitato di aree impediscono interpretazioni causali o conclusioni definitive sulla generalizzazione. Le covariate future sono quelle perturbate fornite dal benchmark, non previsioni meteorologiche operative indipendentemente validate. Le baseline EDA e quelle della campagna non usano esattamente lo stesso protocollo di training/calibrazione: gli score non vanno confrontati direttamente. I conteggi divergenti del dataset richiedono chiarimento dei docenti. Le convenzioni MASE/CRPS e il formato Hidden etichettato sono stati chiariti; vedere [esperimenti](experiments.md) e [dati](data.md). Nessuna valutazione ufficiale dei modelli è stata utilizzata per scegliere le architetture.
 
 ## 10. Provenienza e riproduzione
 
-Le tabelle numeriche qui riportate sono riprese dagli export originali, con repliche degli audit su Mac e Linux registrate nei log di lavoro. Questa revisione editoriale non ricalcola i risultati. Gli script originali sono in [`scripts/eda/`](../scripts/eda/) e i riferimenti aggregati minimi sono versionati con essi. Il registro dettagliato delle 44 evidenze e le fonti archivistiche originali restano consultabili nella [versione precedente del documento](https://github.com/andreanoce/vegetation_forecasting-gruppo4/blob/4eee02b5d14167d80380a1e583eb8f7f45923b75/docs/eda.md).
+Le tabelle numeriche qui riportate sono riprese dagli export originali, con repliche degli audit su Mac e Linux registrate nei log di lavoro. Questa revisione editoriale non ricalcola i risultati. Gli script di analisi sono in [`scripts/eda/`](../scripts/eda/); gli export storici completi non risultano tracciati nel main esaminato. Il registro dettagliato delle 44 evidenze e le fonti archivistiche originali restano consultabili nella [versione precedente del documento](https://github.com/andreanoce/vegetation_forecasting-gruppo4/blob/4eee02b5d14167d80380a1e583eb8f7f45923b75/docs/eda.md).
 
 | Fonte | Analisi riproducibile | Output principali |
 |---|---|---|
@@ -333,7 +335,7 @@ Le tabelle numeriche qui riportate sono riprese dagli export originali, con repl
 | [5] | [`eda_a525.py`](../scripts/eda/eda_a525.py) — eterogeneità geografica/climatica | climate support, quote varianza, probe_strata e aggregazioni |
 | [6] | [`eda_a526.py`](../scripts/eda/eda_a526.py) — baseline e prevedibilità | metrics, quantile_bank, trend_coefficients, strata, paired_area_bootstrap |
 
-Da root, con l'ambiente attivo e `GREENEARTHNET_DATA_DIR` impostata sul dataset fidato. Non è necessario ripetere l'EDA prima della campagna:
+Da root, con l'ambiente attivo e `GREENEARTHNET_DATA_DIR` impostata sul dataset fidato. I comandi seguenti sono riferimenti storici; non ripetere l’EDA per la consegna:
 
 ```bash
 export OPENBLAS_NUM_THREADS=2 OMP_NUM_THREADS=2 MKL_NUM_THREADS=2
@@ -341,10 +343,7 @@ EDA_OUT="runs/eda_$(date +%Y%m%d_%H%M%S)"
 mkdir -p "$EDA_OUT"
 for n in 1 2 3 4 5 6; do
   python "scripts/eda/eda_a52${n}.py" --data "$GREENEARTHNET_DATA_DIR" --out "$EDA_OUT/a52${n}" || break
-  if [ "$n" != 1 ]; then
-    python "scripts/eda/verify_a52${n}.py" --results "$EDA_OUT/a52${n}" || break
-  fi
 done
 ```
 
-Gli script accettano anche `PROJECT.zip` come `--data`. I verificatori delle analisi su covariate, missingness, clima e baseline accettano `--reference /percorso/risultati_originali` per un confronto con gli export completi conservati dal gruppo. Lo script dell'audit strutturale include direttamente i controlli; non ha un verificatore separato. Gli script conservano i nomi originali per garantire la riproducibilità. I nuovi output non devono sovrascrivere quelli precedenti. Nessun dato grezzo, inventario finestra o archivio completo è versionato.
+Gli script accettano anche `PROJECT.zip` come `--data`. I verificatori separati `verify_a52*.py` citati nelle revisioni storiche non risultano presenti nel main esaminato; non sono quindi inclusi nel comando corrente. Gli export completi originali rimangono nel materiale storico del gruppo. Gli script attuali espongono `--data` e `--out`; la riproduzione esatta delle popolazioni e delle metriche storiche richiede la revisione e lo snapshot originari. Gli script conservano i nomi originali per garantire la riproducibilità. I nuovi output non devono sovrascrivere quelli precedenti. Nessun dato grezzo, inventario finestra o archivio completo è versionato.
