@@ -577,7 +577,7 @@ def lancia(*argomenti):
 
 def git_pulito():
     """run_campaign e final_protocol rifiutano un progetto con modifiche non committate."""
-    r = subprocess.run(["git", "status", "--porcelain"], cwd=PROJECT_ROOT, capture_output=True, text=True)
+    r = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"], cwd=PROJECT_ROOT, capture_output=True, text=True)
     if r.returncode != 0:
         print("  Impossibile leggere lo stato git: il protocollo completo richiede un repository git.")
         return False

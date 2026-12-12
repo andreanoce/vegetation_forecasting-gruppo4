@@ -27,6 +27,8 @@ def code_identity():
         except (OSError, subprocess.CalledProcessError):
             return None
 
-    status = git("status", "--porcelain")
+    # File e cartelle non tracciati (es. un clone annidato) non contano: il codice
+    # eseguito e' gia' coperto da code_sha256 su src/, scripts/ e configs/.
+    status = git("status", "--porcelain", "--untracked-files=no")
     return {"commit": git("rev-parse", "HEAD"), "dirty": bool(status) if status is not None else None,
             "code_sha256": h.hexdigest()}
