@@ -52,16 +52,18 @@ def package_versions(distributions, roots=ROOT_PACKAGES):
         visited.add(key)
 
         candidates = installed.get(name, [])
-        versions = {d.version for d in candidates}
 
-        if len(versions) != 1:
+        if not candidates:
             raise ValueError(
-                f"Dipendenza operativa mancante o ambigua: {name}"
+                f"Dipendenza operativa mancante: {name}"
             )
 
-        critical[name] = next(iter(versions))
+        # Piu' copie installate (comune su Colab: sistema + pip): Python importa
+        # la prima trovata su sys.path, che e' la prima restituita da distributions().
+        active = candidates[0]
+        critical[name] = active.version
 
-        for dist in candidates:
+        for dist in (active,):
             for dependency in dist.requires or ():
                 child = Requirement(dependency)
 

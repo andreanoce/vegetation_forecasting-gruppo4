@@ -19,8 +19,9 @@ Menu principale con due modalita':
     src/scripts/final_protocol.py (freeze, calibrate) come sottoprocessi. Si ferma
     quando serve l'approvazione del gruppo e riprende da dove era rimasto.
     A checkpoint pronti chiede se andare avanti con i test tramite run_evaluation.py
-    (dataset di test indicato da chi lancia) oppure uscire. La valutazione ufficiale su
-    val_id/ood_s/ood_t non viene lanciata da qui; resta disponibile nella CLI del Final Protocol.
+    (dataset di test indicato da chi lancia); poi, con una scelta separata, se fare i test
+    ufficiali (val_id, ood_s, ood_t) oppure uscire: la campagna da sola non li lancia mai.
+    Restano disponibili anche dalla CLI del Final Protocol (evaluate --execute-official).
     Risultati in risultati_addestramento/protocollo_<data_ora>/.
 """
 from __future__ import annotations
@@ -663,6 +664,8 @@ def stampa_stato(p, cfg, passo):
          "approvazione del gruppo compilata (almeno 3 nomi, motivazione, endpoint)")
     riga((p["freeze"] / "selection.json").is_file(), "freeze: congela i 2 finalisti (final_protocol.py freeze)")
     riga((p["calibrazione"] / "final.json").is_file(), "calibrate: calibrazione sulle aree riservate")
+    riga(ultimo_ufficiale(p)[1] == "completed",
+         "test UFFICIALI (a parte, a scelta): val_id, ood_s, ood_t (una sola volta)")
 
 
 def scegli_dispositivo_esplicito():
@@ -779,20 +782,71 @@ def copia_checkpoint_finali(p):
     return True
 
 
+def ultimo_ufficiale(p):
+    """Ultimo tentativo di valutazione ufficiale e il suo stato (None se assente)."""
+    tentativi = sorted(p["calibrazione"].glob("official_attempt_*"))
+    if not tentativi:
+        return None, None
+    s = tentativi[-1] / "session.json"
+    return tentativi[-1], (leggi_json(s).get("status") if s.is_file() else None)
+
+
+def mostra_risultati_ufficiali(cartella):
+    import pandas as pd
+    csv = cartella / "comparison.csv"
+    titolo("RISULTATI UFFICIALI (val_id, ood_s, ood_t)")
+    if not csv.is_file():
+        print(f"  comparison.csv non trovato in {cartella}.")
+        return
+    df = pd.read_csv(csv)
+    preferite = [c for c in ("model", "split", "kind", "mae", "rmse", "wis", "picp", "mpiw") if c in df.columns]
+    with pd.option_context("display.width", 160, "display.max_columns", 30, "display.float_format", "{:.4f}".format):
+        print(df[preferite or df.columns].to_string(index=False))
+    print(f"\n  File completi in: {cartella}\n  (metrics.csv, area_stats.csv, paired_area_bootstrap.csv, predizioni .npz)")
+
+
+def test_ufficiali(p):
+    """Scelta separata dalla campagna: test ufficiali su val_id, ood_s, ood_t oppure uscita."""
+    cartella, stato = ultimo_ufficiale(p)
+    if stato == "completed":
+        print("\n  I test ufficiali sono gia' stati eseguiti per questo protocollo.")
+        mostra_risultati_ufficiali(cartella)
+        return
+    scelta = scegli("Vuoi fare i test UFFICIALI (val_id, ood_s, ood_t)?", [
+        ("Esegui i test ufficiali", "Finalisti, ensemble, versioni calibrate e baseline. "
+                                    "Si puo' fare UNA SOLA VOLTA per questo freeze."),
+    ], zero="Esci")
+    if scelta == -1:
+        return
+    if not controlla_lock(p, phase="calibrazione", name=".official.lock"):
+        return
+    if not si_no("  Confermi? Dopo, final_protocol blocca ogni nuova valutazione (salvo errore tecnico).", False):
+        return
+    extra = []
+    if cartella is not None:
+        motivo = input("  Il tentativo precedente non e' completo. Motivo tecnico per ripeterlo: ").strip()
+        if not motivo:
+            return
+        extra = ["--retry-reason", motivo]
+    digest = (p["calibrazione"] / "final.sha256").read_text(encoding="utf-8").strip()
+    if lancia("-m", "src.scripts.final_protocol", "evaluate", "--manifest", p["calibrazione"] / "final.json",
+              "--sha256", digest, "--execute-official", *extra):
+        mostra_risultati_ufficiali(ultimo_ufficiale(p)[0])
+
+
 def fine_campagna(p):
-    """A campagna e calibrazione finite: test con run_evaluation.py oppure uscita."""
+    """A campagna e calibrazione finite: test con run_evaluation.py, poi a parte i test ufficiali."""
     titolo("CAMPAGNA COMPLETATA: CHECKPOINT PRONTI")
     print(f"  Finalisti congelati (seed 42): {', '.join(f.name for f in sorted(p['freeze'].glob('*.pt')))}")
     print(f"  Cartella freeze:       {p['freeze']}")
     print(f"  Cartella calibrazione: {p['calibrazione']}")
-    scelta = scegli("Vuoi andare avanti con i test?", [
+    scelta = scegli("Vuoi andare avanti con i test su un dataset a scelta (run_evaluation.py)?", [
         ("Vai avanti con i test", "Copia i checkpoint in checkpoints_finali/ e lancia run_evaluation.py "
                                   "(chiede il percorso del dataset di test e il modello da valutare)."),
-    ], zero="Esci")
-    if scelta == -1:
-        return
-    if copia_checkpoint_finali(p):
+    ], zero="Salta")
+    if scelta != -1 and copia_checkpoint_finali(p):
         lancia("run_evaluation.py", "--checkpoint-dir", CHECKPOINT_FINALI)
+    test_ufficiali(p)
 
 
 def esegui_passo(p, cfg, passo, *, automatico=False):

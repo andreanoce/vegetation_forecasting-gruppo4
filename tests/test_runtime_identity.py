@@ -46,15 +46,15 @@ def test_missing_dependency_rejected():
         )
 
 
-def test_ambiguous_dependency_rejected():
-    with pytest.raises(ValueError, match="ambigua"):
-        package_versions(
-            [
-                distribution("torch", "2.0"),
-                distribution("Torch", "3.0"),
-            ],
-            roots=("torch",),
-        )
+def test_duplicate_dependency_uses_first_on_path():
+    critical, _ = package_versions(
+        [
+            distribution("torch", "2.0"),
+            distribution("Torch", "3.0"),
+        ],
+        roots=("torch",),
+    )
+    assert critical == ["torch==2.0"]
 
 
 def test_optional_dependency_not_required():

@@ -115,8 +115,34 @@ def test_end_of_campaign_tests_use_run_evaluation(tmp_path, monkeypatch):
     dest = tmp_path / "checkpoints_finali"
     launch = Mock(return_value=True)
     monkeypatch.setattr(ui, "lancia", launch)
-    monkeypatch.setattr(ui, "scegli", Mock(return_value=0))
+    monkeypatch.setattr(ui, "scegli", Mock(side_effect=[0, -1]))  # run_evaluation si, ufficiali no
     monkeypatch.setattr(ui, "CHECKPOINT_FINALI", dest)
     ui.fine_campagna(p)
     assert sorted(f.name for f in dest.iterdir()) == ["cnn_grud.pt", "ensemble_calibration.json", "tsmixer.pt"]
     launch.assert_called_once_with("run_evaluation.py", "--checkpoint-dir", dest)
+
+
+def test_official_tests_are_a_separate_choice(tmp_path, monkeypatch):
+    p = _protocollo_calibrato(tmp_path)
+    (p["calibrazione"] / "final.sha256").write_text("abc\n", encoding="utf-8")
+    launch = Mock(return_value=True)
+    confirm = Mock(return_value=True)
+    monkeypatch.setattr(ui, "lancia", launch)
+    monkeypatch.setattr(ui, "si_no", confirm)
+    monkeypatch.setattr(ui, "mostra_risultati_ufficiali", Mock())
+    monkeypatch.setattr(ui, "scegli", Mock(side_effect=[-1, 0]))  # salta run_evaluation, fa gli ufficiali
+    ui.fine_campagna(p)
+    confirm.assert_called_once()
+    launch.assert_called_once_with("-m", "src.scripts.final_protocol", "evaluate",
+                                   "--manifest", p["calibrazione"] / "final.json",
+                                   "--sha256", "abc", "--execute-official")
+
+
+def test_official_tests_need_confirmation(tmp_path, monkeypatch):
+    p = _protocollo_calibrato(tmp_path)
+    launch = Mock(return_value=True)
+    monkeypatch.setattr(ui, "lancia", launch)
+    monkeypatch.setattr(ui, "si_no", Mock(return_value=False))
+    monkeypatch.setattr(ui, "scegli", Mock(side_effect=[-1, 0]))
+    ui.fine_campagna(p)
+    launch.assert_not_called()
