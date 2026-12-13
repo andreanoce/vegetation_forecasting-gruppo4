@@ -1,0 +1,136 @@
+{
+  "name": "ensemblefull",
+  "scheme": "empirical_raw_interval_scale_v1",
+  "ensemble_scheme": "convex_raw_quantile_ensemble_v1",
+  "scale": "raw",
+  "nominal": 0.8,
+  "target_names": [
+    "avg_NDVI_clear_sky",
+    "avg_GNDVI_clear_sky",
+    "avg_EVI_clear_sky"
+  ],
+  "quantiles": [
+    0.1,
+    0.5,
+    0.9
+  ],
+  "members": [
+    "cnn_grud",
+    "gru_compact",
+    "tcn_delay",
+    "tft",
+    "tsmixer"
+  ],
+  "weights": [
+    0.2,
+    0.2,
+    0.2,
+    0.2,
+    0.2
+  ],
+  "member_sha256": {
+    "cnn_grud": "e81eaf07aa3e212a23b1102b40d094006345c00371fb9b37e64488998978f77b",
+    "gru_compact": "980c6696ac3e985f2655de1f91e5a7a94fde5e8ef97645fa8dd3a6d015da2600",
+    "tcn_delay": "980ab0bbf5083943cbbd5650fdf49fac37170b4543568da7e2b2c3a31ff67950",
+    "tft": "22e8162334ce6101d18b97a0bd9851485ca2c8ce59aa156f0016776f243b99a4",
+    "tsmixer": "89fae7a44d693dc37accc1c6e617129a0414a8192697ed6af81f5b885c9b23ed"
+  },
+  "member_runs": {
+    "cnn_grud": "M3/C_H3",
+    "gru_compact": "M3/G_H1",
+    "tcn_delay": "M2/A5",
+    "tft": "M2/A2",
+    "tsmixer": "M1/M"
+  },
+  "factors": [
+    1.005023717880249,
+    0.9823589324951172,
+    0.9941203594207764
+  ],
+  "n_valid": [
+    16560,
+    16560,
+    16560
+  ],
+  "fit": {
+    "train_val": {
+      "split": "train_val",
+      "n_windows": 5520,
+      "ids_sha256": "12e082ce08a0d9522b92f684d45679003a06d40e954fb5b6d8e0437e3dfa80e7",
+      "split_policy": {
+        "calibration_fraction_of_val": 0.5,
+        "scheme": "crop60_temporal_v1",
+        "seed": 42,
+        "train_areas": [
+          "29SND.npz",
+          "29SQB.npz",
+          "29TQF.npz",
+          "30TWK.npz",
+          "30TXS.npz",
+          "30UXD.npz",
+          "30UYU.npz",
+          "30UYV.npz",
+          "31TBF.npz",
+          "31TCG.npz",
+          "31TCN.npz",
+          "31TGN.npz",
+          "32TNR.npz",
+          "32UMC.npz",
+          "32UNC.npz",
+          "32UNG.npz",
+          "33SXD.npz",
+          "33TYM.npz",
+          "33TYN.npz",
+          "33UVR.npz",
+          "33UWT.npz",
+          "33UXP.npz",
+          "33VUE.npz",
+          "33VWE.npz",
+          "34SEJ.npz",
+          "34TCL.npz",
+          "34TCQ.npz",
+          "34TDP.npz",
+          "34TDQ.npz",
+          "34TET.npz",
+          "34TFP.npz"
+        ],
+        "train_cutoff_date": "2019-05-06",
+        "val_start_date": "2019-05-13"
+      },
+      "scaler_source": "fit_only",
+      "areas": [
+        "29SND",
+        "29SQB",
+        "29TQF",
+        "30TWK",
+        "30TXS",
+        "30UYU",
+        "30UYV",
+        "31TBF",
+        "31TCG",
+        "31TGN",
+        "32TNR",
+        "32UMC",
+        "32UNC",
+        "32UNG",
+        "33SXD",
+        "33TYM",
+        "33TYN",
+        "33UVR",
+        "33UWT",
+        "33UXP",
+        "33VUE",
+        "34SEJ",
+        "34TCL",
+        "34TCQ",
+        "34TDP",
+        "34TDQ",
+        "34TET",
+        "34TFP"
+      ]
+    }
+  },
+  "selection_rule": "min wis_val per famiglia, seed 42, stage M1/M2/M3/M4",
+  "campaign": "/content/vegetation_forecasting-gruppo4/protocollo_20261212_092111",
+  "assessment_note": "Analisi aggiuntiva post-freeze: l'endpoint designato resta ensemble_calibrated (2 finalisti). Calibration in-sample sulla meta' riservata della validation."
+}

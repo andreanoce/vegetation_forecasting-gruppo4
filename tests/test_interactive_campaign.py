@@ -119,8 +119,8 @@ def test_end_of_campaign_tests_use_run_evaluation(tmp_path, monkeypatch):
     monkeypatch.setattr(ui, "scegli", Mock(side_effect=[0, -1]))  # run_evaluation si, ufficiali no
     monkeypatch.setattr(ui, "CHECKPOINT_FINALI", dest)
     ui.fine_campagna(p)
-    assert sorted(f.name for f in dest.iterdir()) == ["cnn_grud.pt", "cnn_grud_calibrated.pt", "ensemble_calibration.json",
-                                                    "tsmixer.pt", "tsmixer_calibrated.pt"]
+    assert sorted(f.name for f in (dest / "ensemble").iterdir()) == ["cnn_grud.pt", "ensemble_calibration.json",
+                                                                 "tsmixer.pt"]
     launch.assert_called_once_with("run_evaluation.py", "--checkpoint-dir", dest)
 
 

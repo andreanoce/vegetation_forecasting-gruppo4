@@ -758,29 +758,31 @@ CHECKPOINT_FINALI = PROJECT_ROOT / "checkpoints_finali"
 
 
 def copia_checkpoint_finali(p):
-    """Copia in checkpoints_finali/ i .pt dei 2 finalisti (seed 42, dal freeze), le loro
-    versioni calibrate e ensemble_calibration.json (pesi e fattori dell'ensemble)."""
+    """Copia in checkpoints_finali/ensemble/ i .pt dei 2 finalisti (seed 42, dal freeze) e
+    ensemble_calibration.json (pesi e fattori dell'ensemble). Altri ensemble (es. ensemblefull/)
+    restano nelle rispettive sottocartelle."""
     import shutil
     sorgenti = sorted(p["freeze"].glob("*.pt"))
     if len(sorgenti) != 2:
         print(f"  Attesi 2 checkpoint finalisti in {p['freeze']}, trovati {len(sorgenti)}.")
         return False
-    for f in [*(p["calibrazione"] / f"{s.stem}_calibrated.pt" for s in sorgenti),
-              p["calibrazione"] / "ensemble_calibration.json"]:
-        if f.is_file():
-            sorgenti.append(f)
-    CHECKPOINT_FINALI.mkdir(exist_ok=True)
-    vecchi = [f for f in CHECKPOINT_FINALI.iterdir()
-              if f.suffix == ".pt" or f.name == "ensemble_calibration.json"]
+    record = p["calibrazione"] / "ensemble_calibration.json"
+    if not record.is_file():
+        print(f"  Manca {record}: completare prima la calibrazione.")
+        return False
+    sorgenti.append(record)
+    dest = CHECKPOINT_FINALI / "ensemble"
+    dest.mkdir(parents=True, exist_ok=True)
+    vecchi = [f for f in dest.iterdir() if f.suffix == ".pt" or f.name == "ensemble_calibration.json"]
     if vecchi:
-        print("  In checkpoints_finali/ ci sono gia': " + ", ".join(f.name for f in vecchi))
+        print(f"  In {dest} ci sono gia': " + ", ".join(f.name for f in vecchi))
         if not si_no("  Sostituirli con quelli di questo protocollo?", False):
             return False
         for f in vecchi:
             f.unlink()
     for f in sorgenti:
-        shutil.copy2(f, CHECKPOINT_FINALI / f.name)
-        print(f"  copiato {f.name} -> {CHECKPOINT_FINALI / f.name}")
+        shutil.copy2(f, dest / f.name)
+        print(f"  copiato {f.name} -> {dest / f.name}")
     return True
 
 
@@ -844,7 +846,7 @@ def fine_campagna(p):
     print(f"  Cartella calibrazione: {p['calibrazione']}")
     scelta = scegli("Vuoi andare avanti con i test su un dataset a scelta (run_evaluation.py)?", [
         ("Vai avanti con i test", "Copia i checkpoint in checkpoints_finali/ e lancia run_evaluation.py "
-                                  "(chiede il percorso del dataset di test e il modello da valutare)."),
+                                  "(chiede se usare l'hidden test, un percorso o il test ufficiale)."),
     ], zero="Salta")
     if scelta != -1 and copia_checkpoint_finali(p):
         lancia("run_evaluation.py", "--checkpoint-dir", CHECKPOINT_FINALI)

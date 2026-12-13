@@ -1,19 +1,25 @@
 Checkpoint di consegna GreenEarthNet - Gruppo 4
 
-Endpoint designato: ensemble_calibrated.
-File minimi (seed 42, invariati, provenienza verificata):
-  cnn_grud.pt                  dal freeze/ dell'archivio della campagna
-  gru_compact.pt               dal freeze/
-  ensemble_calibration.json    da calibrazione/
-File opzionali per i singoli finalisti calibrati:
-  cnn_grud_calibrated.pt       da calibrazione/
-  gru_compact_calibrated.pt    da calibrazione/
+Ogni sottocartella con ensemble_calibration.json e' un ensemble valutato da run_evaluation.py.
 
-I due membri devono essere quelli NON calibrati. Il runner combina i quantili raw
-con pesi 0.5/0.5 e applica successivamente i fattori del JSON all'ensemble.
+ensemble/          endpoint designato dal freeze: ensemble_calibrated (2 finalisti, seed 42)
+  cnn_grud.pt                  da freeze/ (= campagna M3/C_H3)
+  gru_compact.pt               da freeze/ (= campagna M3/G_H1)
+  ensemble_calibration.json    da calibrazione/ (pesi 0.5/0.5 e fattori)
+
+ensemblefull/      analisi aggiuntiva post-freeze: ensemblefull_calibrated (5 famiglie, seed 42)
+  cnn_grud.pt, gru_compact.pt  identici a quelli di ensemble/
+  tft.pt                       campagna M2/A2 (no_attention)
+  tcn_delay.pt                 campagna M2/A5 (contrastive_aux)
+  tsmixer.pt                   campagna M1/M
+  ensemble_calibration.json    prodotto da ensemblefull.py (pesi 1/5 e fattori)
+  ensemblefull_metrics.csv     metriche su selection e calibration (diagnostica)
+  ensemblefull_predictions.npz predizioni su selection e calibration (diagnostica)
+
+I membri sono i checkpoint NON calibrati: il runner media i quantili raw con i pesi
+del JSON e applica poi i fattori del JSON per la versione _calibrated. I .pt devono
+avere lo sha256 registrato in member_sha256, altrimenti il runner si ferma.
 Non ricalibrare, rinominare checkpoint di altre ricette o mescolare sessioni.
-Vedere README.md e docs/architecture.md per CLI, digest e formato dei dati.
 
-Questi artefatti sono ancora locali: pubblicazione sospesa fino alle indicazioni
-dei docenti. Non aggiungerli al commit documentale (i .pt in questa directory
-sono esplicitamente ammessi da .gitignore).
+Uso:  python run_evaluation.py
+      (chiede: hidden test, percorso a mano, oppure 'test ufficiale' = val_id, ood-s, ood-t)

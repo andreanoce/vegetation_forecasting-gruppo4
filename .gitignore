@@ -159,3 +159,5 @@ risultati_addestramento/
 # Checkpoint finali da consegnare: inclusi nel repository (e nello zip di git)
 !checkpoints_finali/
 !checkpoints_finali/*.pt
+!checkpoints_finali/*/
+!checkpoints_finali/*/*.pt

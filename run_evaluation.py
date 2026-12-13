@@ -1,8 +1,29 @@
+"""Valutazione finale dei due ensemble consegnati.
 
+Checkpoint (default `checkpoints_finali/`): ogni sottocartella con `ensemble_calibration.json`
+e' un ensemble, con i suoi membri non calibrati `<famiglia>.pt`:
+    ensemble/       cnn_grud, gru_compact                         (2 finalisti, endpoint del freeze)
+    ensemblefull/   cnn_grud, gru_compact, tcn_delay, tft, tsmixer (5 famiglie)
+Per ogni ensemble si valutano `<nome>` (media dei quantili raw con i pesi del JSON) e
+`<nome>_calibrated` (intervalli scalati con i fattori del JSON). I membri condivisi tra
+ensemble (stesso sha256) vengono eseguiti una sola volta.
+
+Dataset di test, chiesto all'avvio:
+    s   hidden test, cercato in HIDDEN_TEST_DIR, nella variabile GREENEARTHNET_HIDDEN_TEST_DIR
+        o in una cartella `hidden_test*` dentro DATA o nel progetto
+    n   percorso inserito a mano (<area>.npz + <area>.json con target e target_mask)
+    test ufficiale   val_id, ood-s e ood-t della cartella DATA
+Da riga di comando: --test hidden | ufficiale | <percorso>.
+
+Output in risultati_valutazione/valutazione_<data_ora>/: metrics.csv, predizioni NPZ per
+endpoint e split, run_info.json.
+"""
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import os
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -14,46 +35,21 @@ PROJECT_ROOT = Path(__file__).resolve().parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-
-TEST_DATA_DIRS: list[Path] = []                       # es. [Path("D:/hidden_test")]
-CHECKPOINT_DIR = PROJECT_ROOT / "checkpoints_finali"
-OUTPUT_DIR = PROJECT_ROOT / "risultati_valutazione"
-
 from src.config import QUANTILES  # noqa: E402
 from src.evaluation import metrics as M  # noqa: E402
 
-ENSEMBLE = "ensemble"
+HIDDEN_TEST_DIR: Path | None = None      # es. Path("/content/hidden_test"); altrimenti ricerca automatica
+CHECKPOINT_DIR = PROJECT_ROOT / "checkpoints_finali"
+OUTPUT_DIR = PROJECT_ROOT / "risultati_valutazione"
+CALIBRATION_JSON = "ensemble_calibration.json"
 CAL = "_calibrated"
 BATCH_SIZE = 128
+OFFICIAL_SPLITS = ("val_id", "ood_s", "ood_t")
 
 
+# --------------------------------------------------------------------------- checkpoint
 
-def find_finalists(ckpt_dir: Path) -> list[Path]:
-    """I due checkpoint non calibrati dei finalisti, in ordine alfabetico."""
-    if not ckpt_dir.is_dir():
-        raise SystemExit(f"Cartella checkpoint inesistente: {ckpt_dir}. "
-                         "Copiare i due <famiglia>.pt dei finalisti in checkpoints_finali/ nella cartella del progetto.")
-    found = sorted(p for p in ckpt_dir.glob("*.pt") if not p.stem.endswith("_calibrated"))
-    if len(found) != 2:
-        raise SystemExit(f"Attesi esattamente 2 checkpoint finalisti (non calibrati) in {ckpt_dir}, "
-                         f"trovati {len(found)}: {[p.name for p in found]}")
-    return found
-
-
-def ensemble_weights(ckpt_dir: Path, members: list[str]) -> list[float]:
-    """Pesi da ensemble_calibration.json se presente, altrimenti uniformi."""
-    from src.modeling.ensemble import validate_weights
-    path = ckpt_dir / "ensemble_calibration.json"
-    if path.exists():
-        record = json.loads(path.read_text(encoding="utf-8"))
-        if record.get("members") != members:
-            raise SystemExit(f"Membri in {path.name} {record.get('members')} diversi dai checkpoint {members}.")
-        return list(validate_weights(len(members), record["weights"]))
-    return list(validate_weights(len(members)))
-
-
-def _sha256(path: Path) -> str:
-    import hashlib
+def sha256(path: Path) -> str:
     h = hashlib.sha256()
     with open(path, "rb") as f:
         for chunk in iter(lambda: f.read(1 << 20), b""):
@@ -61,55 +57,134 @@ def _sha256(path: Path) -> str:
     return h.hexdigest()
 
 
-def calibration_factors(ckpt_dir: Path, paths: list[Path], finalists: list[str]) -> dict[str, list[float]]:
-    """Fattori di calibrazione disponibili: <famiglia>_calibrated.pt e ensemble_calibration.json.
+def find_ensembles(ckpt_dir: Path) -> list[dict]:
+    """Ensemble in ckpt_dir e nelle sue sottocartelle: nome, membri, pesi, fattori, percorsi."""
+    from src.modeling.ensemble import validate_weights
+    if not ckpt_dir.is_dir():
+        raise SystemExit(f"Cartella checkpoint inesistente: {ckpt_dir}.")
+    folders = [d for d in (ckpt_dir, *sorted(ckpt_dir.iterdir())) if (d / CALIBRATION_JSON).is_file()]
+    if not folders:
+        raise SystemExit(f"Nessun {CALIBRATION_JSON} in {ckpt_dir} o nelle sue sottocartelle.")
+    ensembles = []
+    for folder in folders:
+        record = json.loads((folder / CALIBRATION_JSON).read_text(encoding="utf-8"))
+        name = str(record.get("name", "ensemble"))
+        members = sorted(p.stem for p in folder.glob("*.pt") if not p.stem.endswith(CAL))
+        if record.get("members") != members:
+            raise SystemExit(f"{folder.name}: membri nel JSON {record.get('members')} diversi dai .pt {members}.")
+        paths = {m: folder / f"{m}.pt" for m in members}
+        shas = {m: sha256(p) for m, p in paths.items()}
+        if record.get("member_sha256", shas) != shas:
+            raise SystemExit(f"{folder.name}: i .pt non sono quelli calibrati nel JSON (sha256 diverso).")
+        factors = [float(k) for k in record["factors"]]
+        if len(factors) != 3:
+            raise SystemExit(f"{folder.name}: attesi 3 fattori di calibrazione, trovati {len(factors)}.")
+        ensembles.append(dict(name=name, folder=folder, members=members, paths=paths, sha256=shas,
+                              weights=list(validate_weights(len(members), record["weights"])),
+                              factors=factors))
+    names = [e["name"] for e in ensembles]
+    if len(set(names)) != len(names):
+        raise SystemExit(f"Nomi di ensemble ripetuti: {names}. Tenere una sola cartella per ensemble.")
+    return ensembles
 
-    Ogni file calibrato deve derivare esattamente dal checkpoint non calibrato presente
-    (sha256 del genitore), altrimenti l'avvio si interrompe.
-    """
-    import torch
-    shas = {p.stem: _sha256(p) for p in paths}
-    out = {}
-    for p in paths:
-        cal = ckpt_dir / f"{p.stem}{CAL}.pt"
-        if not cal.exists():
-            continue
-        record = torch.load(cal, map_location="cpu", weights_only=True).get("calibration") or {}
-        if record.get("parent_sha256") != shas[p.stem]:
-            raise SystemExit(f"{cal.name} non deriva da {p.name} (sha256 del genitore diverso).")
-        out[p.stem + CAL] = list(record["factors"])
-    path = ckpt_dir / "ensemble_calibration.json"
-    if path.exists():
-        record = json.loads(path.read_text(encoding="utf-8"))
-        if "factors" in record:
-            members = record.get("member_sha256", {})
-            if members and any(members.get(m) != shas.get(m) for m in finalists):
-                raise SystemExit(f"{path.name} riferisce checkpoint diversi da quelli in {ckpt_dir}.")
-            out[ENSEMBLE + CAL] = list(record["factors"])
-    return out
 
-
-def load_models(paths: list[Path], device):
-    """Carica i finalisti e verifica che condividano lo stesso scaler."""
+def load_members(ensembles: list[dict], device):
+    """Un modello per sha256 distinto; tutti devono condividere lo stesso scaler."""
     from src.modeling.training import load_checkpoint
     models, scaler = {}, None
-    for p in paths:
-        model, sc, ck = load_checkpoint(p, device)
-        if scaler is None:
-            scaler = sc
-        elif sc.to_dict() != scaler.to_dict():
-            raise SystemExit(f"Il checkpoint {p.name} usa uno scaler diverso dagli altri.")
-        name = ck["name"]
-        if name in models:
-            raise SystemExit(f"Due checkpoint della stessa famiglia: {name}.")
-        models[name] = model
-        print(f"  caricato {p.name}: famiglia {name}, ablation {ck['args'].get('ablation', 'none')}")
+    for e in ensembles:
+        for m in e["members"]:
+            sha = e["sha256"][m]
+            if sha in models:
+                continue
+            model, sc, ck = load_checkpoint(e["paths"][m], device)
+            if ck["name"] != m:
+                raise SystemExit(f"{e['paths'][m]}: contiene la famiglia {ck['name']}, non {m}.")
+            if ck.get("calibration") is not None:
+                raise SystemExit(f"{e['paths'][m]}: i membri devono essere non calibrati.")
+            if scaler is None:
+                scaler = sc
+            elif sc.to_dict() != scaler.to_dict():
+                raise SystemExit(f"{e['paths'][m]} usa uno scaler diverso dagli altri checkpoint.")
+            models[sha] = (m, model)
+            print(f"  caricato {e['folder'].name}/{m}.pt (ablation {ck['args'].get('ablation', 'none')})")
     return models, scaler
 
 
+# --------------------------------------------------------------------------- dataset di test
+
+def valid_data_dir(path: Path) -> bool:
+    path = Path(path).expanduser()
+    return path.is_dir() and any(path.rglob("*.npz"))
+
+
+def find_hidden_test() -> Path | None:
+    from src.config import DATA_DIR
+    candidates = [HIDDEN_TEST_DIR, os.getenv("GREENEARTHNET_HIDDEN_TEST_DIR")]
+    for root in (DATA_DIR, PROJECT_ROOT, PROJECT_ROOT.parent):
+        if root.is_dir():
+            candidates += sorted(p for p in root.iterdir() if p.is_dir() and p.name.lower().startswith("hidden"))
+    for c in candidates:
+        if c and valid_data_dir(Path(c)):
+            return Path(c).expanduser().resolve()
+    return None
+
+
+def ask_path() -> Path:
+    while True:
+        raw = input("Inserisci qui il path da cui prendere il dataset di test: ").strip().strip('"').strip("'")
+        if raw and valid_data_dir(Path(raw)):
+            return Path(raw).expanduser().resolve()
+        print("  Percorso non valido: la cartella deve esistere e contenere i file <area>.npz e <area>.json.")
+
+
+def official_tests() -> list[tuple[str, Path]]:
+    from src import config
+    dirs = dict(zip(OFFICIAL_SPLITS, (config.VAL_ID_DIR, config.OOD_S_DIR, config.OOD_T_DIR)))
+    missing = [str(d) for d in dirs.values() if not valid_data_dir(d)]
+    if missing:
+        raise SystemExit("Test ufficiali non trovati: " + ", ".join(missing) +
+                         ". Impostare GREENEARTHNET_DATA_DIR sulla cartella DATA.")
+    print("  Test ufficiali: " + ", ".join(f"{s} ({d})" for s, d in dirs.items()))
+    return list(dirs.items())
+
+
+def hidden_or_ask() -> list[tuple[str, Path]]:
+    found = find_hidden_test()
+    if found is None:
+        print("  Hidden test non trovato (HIDDEN_TEST_DIR, GREENEARTHNET_HIDDEN_TEST_DIR o cartella hidden*).")
+        found = ask_path()
+    else:
+        print(f"  OK, l'hidden test e' gia' stato trovato: {found}")
+    return [(found.name, found)]
+
+
+def choose_tests(arg: str | None) -> list[tuple[str, Path]]:
+    """Lista di (nome split, cartella). Lo split 'custom' usa il nome della cartella."""
+    if arg is not None:
+        key = arg.strip().lower()
+        if key in ("hidden", "hidden test"):
+            return hidden_or_ask()
+        if key in ("ufficiale", "test ufficiale", "official"):
+            return official_tests()
+        path = Path(arg).expanduser()
+        if not valid_data_dir(path):
+            raise SystemExit(f"--test non valido: {arg} (atteso hidden, ufficiale o una cartella con NPZ).")
+        return [(path.resolve().name, path.resolve())]
+    while True:
+        answer = input("\nVuoi usare l'hidden test? [s/n] (oppure scrivi 'test ufficiale'): ").strip().lower()
+        if answer in ("s", "si", "sì", "y", "yes"):
+            return hidden_or_ask()
+        if answer in ("n", "no"):
+            path = ask_path()
+            return [(path.name, path)]
+        if answer in ("test ufficiale", "ufficiale", "official"):
+            return official_tests()
+        print("  Risposta non valida: s, n oppure 'test ufficiale'.")
+
 
 def load_references(data_dir: Path) -> dict[str, dict]:
-    """Target (NaN dove mascherati) e persistenza per ogni file NPZ, come nel docstring di metrics.py."""
+    """Target (NaN dove mascherati) e persistenza per ogni NPZ, come nel docstring di metrics.py."""
     refs = {}
     for npz in sorted(data_dir.rglob("*.npz")):
         meta = npz.with_suffix(".json")
@@ -125,8 +200,7 @@ def load_references(data_dir: Path) -> dict[str, dict]:
             naive = M.last_observation(d["history"], d["history_mask"], feature_names)
         if target.ndim != 3 or target.shape[1:] != (3, 3):
             raise SystemExit(f"{npz.name}: target con shape {target.shape}, attesa (N, 3, 3).")
-        rel = npz.relative_to(data_dir).as_posix()
-        refs[rel] = dict(target=target, naive=naive)
+        refs[npz.relative_to(data_dir).as_posix()] = dict(target=target, naive=naive)
     if not refs:
         raise SystemExit(f"Nessun file NPZ trovato in {data_dir}.")
     return refs
@@ -148,14 +222,28 @@ def align(sample_ids, refs: dict[str, dict], prefix: str):
     return np.stack(targets), np.stack(naives)
 
 
-def predict(model, dataset, scaler, device) -> tuple[np.ndarray, np.ndarray]:
+def make_dataset(split: str, folder: Path, scaler):
+    from src.preprocessing.dataset import GreenEarthNetDataset
+    common = dict(scaler=scaler, climate_dropout_prob=0, weather_dropout_prob=0)
+    if split in OFFICIAL_SPLITS:
+        return GreenEarthNetDataset(split, allow_official_evaluation=True, **common)
+    try:
+        return GreenEarthNetDataset("custom", data_dir=folder, trusted_custom_npz=True, **common)
+    except ValueError as exc:
+        if "split ufficiale" in str(exc).lower():
+            raise SystemExit(f"{folder} e' uno split ufficiale: rilanciare e scrivere 'test ufficiale'.")
+        raise
+
+
+# --------------------------------------------------------------------------- inferenza e metriche
+
+def predict(model, dataset, scaler, device, batch) -> tuple[np.ndarray, np.ndarray]:
     """Quantili in scala originale (N, 3 step, 3 VI, 3 quantili) e relativi ID."""
     from src.evaluation.evaluator import evaluate_model
     from src.preprocessing.contracts import make_loader
-    out = evaluate_model(model, make_loader(dataset, BATCH_SIZE), scaler=scaler, device=device,
+    out = evaluate_model(model, make_loader(dataset, batch), scaler=scaler, device=device,
                          inference_only=True)["predictions"]
     return np.asarray(out["y_pred"]), np.asarray(out["sample_ids"])
-
 
 
 def metric_rows(name: str, split: str, pred: np.ndarray, target: np.ndarray, naive: np.ndarray) -> list[dict]:
@@ -166,144 +254,83 @@ def metric_rows(name: str, split: str, pred: np.ndarray, target: np.ndarray, nai
     return rows
 
 
-def model_options(finalists: list[str], calibrated: list[str]) -> list[str]:
-    """Finalisti ed ensemble, ciascuno seguito dalla versione calibrata se disponibile."""
-    options = []
-    for name in [*finalists, ENSEMBLE]:
-        options.append(name)
-        if name + CAL in calibrated:
-            options.append(name + CAL)
-    return options
-
-
-def ask_choice(options: list[str]) -> list[str]:
-    print("\nQuale modello valutare?")
-    for i, name in enumerate(options, 1):
-        base = name.removesuffix(CAL)
-        label = "ensemble dei due finalisti" if base == ENSEMBLE else "finalista"
-        if name.endswith(CAL):
-            label += ", intervalli calibrati"
-        print(f"  {i}. {name}  ({label})")
-    print(f"  {len(options) + 1}. tutti")
-    while True:
-        choice = input("Scelta: ").strip().lower()
-        if choice in ("tutti", str(len(options) + 1)):
-            return options
-        if choice.isdigit() and 1 <= int(choice) <= len(options):
-            return [options[int(choice) - 1]]
-        if choice in options:
-            return [choice]
-        print("Scelta non valida, riprova.")
-
-
-def resolve_choice(arg: str | None, options: list[str]) -> list[str]:
-    if arg is None:
-        return ask_choice(options)
-    if arg == "tutti":
-        return options
-    numbers = [str(i) for i in range(1, len(options) + 1)]
-    if arg in numbers:
-        return [options[int(arg) - 1]]
-    if arg in options:
-        return [arg]
-    raise SystemExit(f"--model non valido: {arg}. Ammessi: {options + numbers + ['tutti']}")
-
-
-
-def valid_data_dir(path: Path, verbose: bool = False) -> bool:
-    """True se la cartella esiste e contiene almeno un file .npz."""
-    path = Path(path).expanduser()
-    ok = path.is_dir() and any(path.rglob("*.npz"))
-    if not ok and verbose:
-        print(f"Dataset non trovato o senza file .npz: {path}")
-    return ok
-
-
-def ask_data_dir() -> Path:
-    """Chiede da tastiera il percorso del dataset finche' non e' valido."""
-    while True:
-        raw = input("\nPer favore inserire qui il percorso (path) del dataset che vuoi utilizzare: ")
-        path = Path(raw.strip().strip('"').strip("'")).expanduser()
-        if raw.strip() and valid_data_dir(path):
-            return path
-        print("Percorso non valido: la cartella deve esistere e contenere i file <area>.npz e <area>.json.")
-
-
 def main(argv=None) -> Path:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--data-dir", nargs="+", type=Path, default=list(TEST_DATA_DIRS),
-                        help="Una o piu' cartelle di test (<area>.npz + <area>.json).")
+    parser.add_argument("--test", default=None,
+                        help="'hidden', 'ufficiale' o percorso di una cartella di test. Se omesso viene chiesto.")
     parser.add_argument("--checkpoint-dir", type=Path, default=CHECKPOINT_DIR)
     parser.add_argument("--out", type=Path, default=OUTPUT_DIR)
-    parser.add_argument("--model", default=None,
-                        help="Nome famiglia, 'ensemble', con suffisso '_calibrated' per la versione "
-                             "calibrata, numero del menu o 'tutti'. Se omesso viene chiesto.")
+    parser.add_argument("--model", nargs="+", default=None,
+                        help="Endpoint da valutare (es. ensemble_calibrated ensemblefull_calibrated). Default: tutti.")
     parser.add_argument("--device", default="auto")
+    parser.add_argument("--batch", type=int, default=BATCH_SIZE)
     a = parser.parse_args(argv)
-    a.data_dir = [d for d in a.data_dir if valid_data_dir(d, verbose=True)] or [ask_data_dir()]
 
-    from src.core.runtime import select_device
     import torch
+    from src.core.runtime import select_device
     from src.modeling.calibration import scale_intervals
     from src.modeling.ensemble import combine_raw_predictions
-    from src.preprocessing.dataset import GreenEarthNetDataset
 
     device = select_device(a.device)
-    print(f"Checkpoint da {a.checkpoint_dir.resolve()} (device {device})")
-    paths = find_finalists(a.checkpoint_dir.resolve())
-    models, scaler = load_models(paths, device)
-    finalists = sorted(models)
-    if [p.stem for p in paths] != finalists:
-        raise SystemExit(f"I nomi dei file {[p.name for p in paths]} devono essere <famiglia>.pt ({finalists}).")
-    factors = calibration_factors(a.checkpoint_dir.resolve(), paths, finalists)
-    print("  calibrazioni disponibili: " + (", ".join(factors) or "nessuna"))
-    selected = resolve_choice(a.model, model_options(finalists, list(factors)))
-    bases = {name.removesuffix(CAL) for name in selected}
-    needed = finalists if ENSEMBLE in bases else sorted(bases)
-    weights = ensemble_weights(a.checkpoint_dir.resolve(), finalists) if ENSEMBLE in bases else None
+    ckpt_dir = a.checkpoint_dir.resolve()
+    print(f"Checkpoint da {ckpt_dir} (device {device})")
+    ensembles = find_ensembles(ckpt_dir)
+    for e in ensembles:
+        print(f"  {e['name']}: {len(e['members'])} membri ({', '.join(e['members'])}), "
+              f"pesi {[round(w, 4) for w in e['weights']]}, fattori {[round(k, 4) for k in e['factors']]}")
+    endpoints = [n for e in ensembles for n in (e["name"], e["name"] + CAL)]
+    selected = endpoints if a.model is None else a.model
+    unknown = [n for n in selected if n not in endpoints]
+    if unknown:
+        raise SystemExit(f"--model non valido: {unknown}. Ammessi: {endpoints}")
+    active = [e for e in ensembles if {e["name"], e["name"] + CAL} & set(selected)]
+
+    tests = choose_tests(a.test)
+    models, scaler = load_members(active, device)
 
     out = a.out.resolve() / datetime.now().strftime("valutazione_%Y%m%d_%H%M%S")
     out.mkdir(parents=True, exist_ok=False)
     rows = []
-    for data_dir in a.data_dir:
-        data_dir = data_dir.expanduser().resolve()
-        split = data_dir.name
-        print(f"\nTest: {data_dir}")
-        refs = load_references(data_dir)
-        dataset = GreenEarthNetDataset("custom", data_dir=data_dir, scaler=scaler,
-                                       climate_dropout_prob=0, weather_dropout_prob=0,
-                                       trusted_custom_npz=True)
-        preds, ids = {}, None
-        for name in needed:
-            print(f"  predizione {name} ...")
-            preds[name], model_ids = predict(models[name], dataset, scaler, device)
+    for split, folder in tests:
+        print(f"\nTest {split}: {folder}")
+        refs = load_references(folder)
+        dataset = make_dataset(split, folder, scaler)
+        raw, ids = {}, None
+        needed = {e["sha256"][m] for e in active for m in e["members"]}
+        for sha in sorted(needed, key=lambda s: models[s][0]):
+            family, model = models[sha]
+            print(f"  predizione {family} ...")
+            raw[sha], model_ids = predict(model, dataset, scaler, device, a.batch)
             if ids is not None and not np.array_equal(ids, model_ids):
-                raise SystemExit("I finalisti hanno restituito finestre in ordine diverso.")
+                raise SystemExit("I membri hanno restituito finestre in ordine diverso.")
             ids = model_ids
-        if ENSEMBLE in bases:
-            preds[ENSEMBLE] = combine_raw_predictions([preds[m] for m in finalists], weights)
-        for name in selected:
-            if name.endswith(CAL):
-                raw = torch.as_tensor(preds[name.removesuffix(CAL)])
-                preds[name] = scale_intervals(raw, factors[name]).numpy()
-        target, naive = align(ids, refs, prefix=data_dir.name)
-        for name in selected:
-            rows.extend(metric_rows(name, split, preds[name], target, naive))
-            np.savez_compressed(out / f"{name}_{split}_predictions.npz",
-                                sample_ids=ids, y_pred=preds[name], y_true=target, naive=naive)
+        target, naive = align(ids, refs, prefix=folder.name)
+        for e in active:
+            ens = combine_raw_predictions([raw[e["sha256"][m]] for m in e["members"]], e["weights"])
+            preds = {e["name"]: ens,
+                     e["name"] + CAL: scale_intervals(torch.as_tensor(ens), e["factors"]).numpy()}
+            for name, pred in preds.items():
+                if name not in selected:
+                    continue
+                rows.extend(metric_rows(name, split, pred, target, naive))
+                np.savez_compressed(out / f"{name}_{split}_predictions.npz",
+                                    sample_ids=ids, y_pred=pred, y_true=target, naive=naive)
 
     table = pd.DataFrame(rows)
     table.to_csv(out / "metrics.csv", index=False)
     (out / "run_info.json").write_text(json.dumps(dict(
-        checkpoints=[p.name for p in paths], finalists=finalists, evaluated=selected,
-        ensemble_weights=weights, calibration_factors={n: factors[n] for n in selected if n in factors},
-        test_dirs=[str(d) for d in a.data_dir],
-        quantiles=list(QUANTILES)), indent=2), encoding="utf-8")
+        checkpoint_dir=str(ckpt_dir), evaluated=selected,
+        ensembles={e["name"]: dict(folder=e["folder"].name, members=e["members"], weights=e["weights"],
+                                   factors=e["factors"], member_sha256=e["sha256"]) for e in active},
+        tests={s: str(d) for s, d in tests}, quantiles=list(QUANTILES)), indent=2), encoding="utf-8")
 
     cols = [c for c in ("model", "split", "vi", "n_items", "rmse", "mae", "mase", "crps", "pinball_loss",
                         "coverage", "interval_width") if c in table.columns]
     with pd.option_context("display.width", 200, "display.max_columns", None):
         print("\n" + table[cols].to_string(index=False, float_format=lambda v: f"{v:.4f}"))
+        num = [c for c in ("mae", "crps", "coverage", "interval_width") if c in table.columns]
+        print("\nMedia sui tre indici:")
+        print(table.groupby(["split", "model"], sort=False)[num].mean().to_string(float_format=lambda v: f"{v:.4f}"))
     print(f"\nMetriche salvate in {out / 'metrics.csv'}")
     return out
 

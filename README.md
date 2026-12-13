@@ -82,28 +82,24 @@ Il dataset non è incluso. Estrarlo nella directory `DATA/` o impostare `GREENEA
 
 Il launcher [`run_evaluation.py`](run_evaluation.py) consente di valutare checkpoint esistenti su dati esterni autorizzati con etichette (`<area>.npz` e `<area>.json`, inclusi `target` e `target_mask`). Non richiede il TRAIN per ricostruire lo scaler, perché questo è incorporato nei checkpoint. Il runner è distinto dal Final Protocol che ha prodotto la campagna ufficiale.
 
-Per l'endpoint designato sono necessari i seguenti file congelati, **non ancora pubblicati nel repository esaminato**:
+Il runner valuta i due ensemble presenti nelle sottocartelle di `checkpoints_finali/` (ogni sottocartella con `ensemble_calibration.json` è un ensemble), **non ancora pubblicati nel repository esaminato**:
 
 ```text
 checkpoints_finali/
-  cnn_grud.pt
-  gru_compact.pt
-  ensemble_calibration.json
-  cnn_grud_calibrated.pt       # opzionale, solo per valutare la CNN calibrata
-  gru_compact_calibrated.pt    # opzionale, solo per valutare la GRU calibrata
+  ensemble/        cnn_grud.pt, gru_compact.pt, ensemble_calibration.json        # endpoint designato
+  ensemblefull/    cnn_grud.pt, gru_compact.pt, tcn_delay.pt, tft.pt, tsmixer.pt,
+                   ensemble_calibration.json                                      # analisi aggiuntiva
 ```
 
-I primi due file sono i checkpoint non calibrati seed 42; il JSON contiene membri, pesi, fattori e digest dei membri. Non usare le versioni calibrate come membri dell'ensemble. Verificare l'origine e gli hash secondo [architettura](docs/architecture.md#3-evaluation-di-consegna). È possibile fornire una cartella di checkpoint esterna mediante `--checkpoint-dir`.
+I membri sono i checkpoint non calibrati seed 42; ciascun JSON contiene membri, pesi, fattori e digest dei membri. `ensemblefull/` è prodotto da [`ensemblefull.py`](ensemblefull.py), che riusa i checkpoint della campagna (miglior run per famiglia in M1–M4) e calibra l'ensemble a cinque sulla metà riservata della validation: è un'analisi successiva al freeze, l'endpoint designato resta `ensemble_calibrated`. Vedere [architettura](docs/architecture.md#3-evaluation-di-consegna).
 
-Quando saranno disponibili i file autorizzati e un dataset esterno etichettato, da root:
+Da root:
 
 ```bash
-python run_evaluation.py --checkpoint-dir checkpoints_finali \
-  --data-dir /percorso/test_autorizzato --model ensemble_calibrated \
-  --device auto --out /percorso/output_esterno
+python run_evaluation.py
 ```
 
-`--device auto` seleziona CUDA, MPS o CPU secondo disponibilità. Il runner salva `metrics.csv` per indice/split, NPZ delle predizioni e `run_info.json` in una sottocartella temporale dell'output; non produce i report WIS/bootstrap completi del Final Protocol. Se non si specificano dataset o modello, il runner può chiederli interattivamente. Non utilizzare `ensemble` al posto di `ensemble_calibrated` se manca il JSON: cambierebbe l'endpoint. Non usare il runner custom per aggirare le protezioni degli split ufficiali configurati. Per input senza etichette il Final Protocol ha un ingresso distinto di sola predizione, soggetto a manifest e controlli.
+All'avvio il runner chiede quale test usare: `s` per l'hidden test (cercato in `HIDDEN_TEST_DIR`, nella variabile `GREENEARTHNET_HIDDEN_TEST_DIR` o in una cartella `hidden*` dentro DATA o nel progetto), `n` per inserire un percorso, oppure `test ufficiale` per val_id, ood-s e ood-t di DATA. Senza domande: `--test hidden|ufficiale|<percorso>`. Per ogni ensemble valuta `<nome>` e `<nome>_calibrated` (`--model` per limitarli), eseguendo una sola volta i membri condivisi. `--device auto` seleziona CUDA, MPS o CPU. Il runner salva `metrics.csv` per indice/split, NPZ delle predizioni e `run_info.json` in `risultati_valutazione/valutazione_<data_ora>/` (o sotto `--out`); non produce i report WIS/bootstrap completi del Final Protocol.
 
 Il test nascosto dei docenti non è ancora disponibile. La comunicazione del 4 dicembre 2026 annuncia il medesimo formato NPZ/JSON con target e maschera; la procedura di consegna va confermata e collaudata senza riaprire i test già completati.
 
