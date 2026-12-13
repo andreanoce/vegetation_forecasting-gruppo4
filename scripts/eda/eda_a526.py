@@ -1,8 +1,6 @@
-"""A.5.2.6. Baseline puntuali e probabilistiche sul fit originale.
-Riusa esattamente i fold A.5.2.3. Riserva aree del train di ogni fold
-per quantili residui, mai test diagnostici o split ufficiali.
-Solo NumPy/pandas; nessuna modifica al repository del progetto.
-"""
+"""A.5.2.6: Baseline puntuali e probabilistiche sul fit originale.. Riserva aree del train di ogni fold
+per quantili residui, mai test diagnostici o split ufficiali."""
+
 import argparse
 import hashlib
 import json
@@ -12,22 +10,34 @@ import pandas as pd
 from eda_a523 import (extract, folds, hash_ids, transform, indices, H, HM, W_F,
                       COL, NAMES, RIDGE, verify_causality)
 
+# Quantili target (intervallo predittivo centrale all'80% + mediana).
 Q = np.array([.1, .5, .9])
+
+# Soglie ed etichette delle 7 fasce di lead time (giorni dall'origine al target).
 LEAD_BOUNDS = np.array([5,10,15,20,25,30])
 LEAD_LABELS = ['01-05','06-10','11-15','16-20','21-25','26-30','31+']
+
+# Parametri della riserva interna di calibrazione: 20% delle aree di train, seed fisso, supporto minimo per bin.
 CAL_FRAC = .20
 CAL_SEED = 42
 MIN_CAL = 200
+
+# Blocchi di feature per le due baseline Ridge (solo storia VI/gap/lead vs storia + maschere + meteo futuro).
 BLOCKS = {'ridge_history':H, 'ridge_weather_future':HM+W_F}
+
+# Nomi documentali delle varianti puntuali e probabilistiche (registrati in summary.json).
 POINT = ['persistence','history_mean','linear_trend','damped_trend', *BLOCKS]
 PROB = ['persistence_empirical_fit','persistence_empirical_cal','persistence_lead_cal',
         'ridge_history_cal','ridge_history_lead_cal',
         'ridge_weather_future_cal','ridge_weather_future_lead_cal']
+
+# Somme sufficienti accumulate per strato da cui si derivano tutte le metriche esatte.
 STATS = ['n','sum_abs','sum_sq','sum_error','sum_target_abs','sum_persistence_abs',
          'sum_pb10','sum_pb50','sum_pb90','covered','sum_width','below','above','le10','le50','le90','crossing']
 
 
 def reserve(meta,tr):
+    # Divide in modo deterministico le aree del training fold `tr` in sub-fit (`ft`) e calibrazione (`ca`) disgiunte.
     areas=sorted(set(meta.area[tr]),key=lambda a:(hashlib.sha256(f'a526/cal/{CAL_SEED}/{a}'.encode()).hexdigest(),a))
     n=max(1,int(np.ceil(CAL_FRAC*len(areas))))
     assert n<len(areas)
@@ -38,37 +48,44 @@ def reserve(meta,tr):
 
 
 def ridge_fit_predict(xtr,rtr,*xs):
-    """Same standardized Ridge objective as A.5.2.3, alpha=N*RIDGE."""
+    """Stesso obiettivo Ridge standardizzato di A.5.2.3, con alpha=N*RIDGE."""
+    # Stima media e deviazione standard solo su `xtr`.
     ztr,_,mu,sd=transform(xtr,xtr[:1]);mean=rtr.mean(axis=0)
     gram=ztr.T@ztr
     gram.flat[::gram.shape[0]+1]+=len(xtr)*RIDGE
     beta=np.linalg.solve(gram,ztr.T@(rtr-mean))
+    # Applica standardizzazione (imputando a 0 i missing) e predice su ogni matrice passata in `xs`.
     return [(np.where(np.isfinite(x),x-mu,0.)/sd)@beta+mean for x in xs]
 
 
 def trend(X,leads):
-    """Time-aware OLS slope on three observed acquisitions; anchor to last VI."""
+    """Pendenza OLS sensibile al tempo sulle tre acquisizioni osservate; ancorata all'ultima VI."""
+    # Estrae le 3 acquisizioni storiche clear-sky (prime 9 colonne: 3 tempi x 3 indici) e i 2 gap in giorni.
     h=X[:,0,:9].astype(float).reshape(-1,3,3)
     a=X[:,0,COL['history_gap12']].astype(float)
     b=X[:,0,COL['history_gap23']].astype(float)
+    # Posizioni temporali relative all'origine (0), centrate per il calcolo diretto della pendenza OLS.
     t=np.stack([-a-b,-b,np.zeros(len(a))],axis=1)
     t-=t.mean(axis=1,keepdims=True)
     slope=(t[:,:,None]*h).sum(axis=1)/(t*t).sum(axis=1)[:,None]
+    # Restituisce l'incremento lineare previsto per ciascuno dei 3 orizzonti (da sommare all'ultima VI).
     return slope[:,None,:]*leads[:,:,None]
 
 
 def lead_bin(days):
+    # Mappa i giorni di lead time nell'indice della fascia corrispondente in LEAD_LABELS (0..6).
     return np.searchsorted(LEAD_BOUNDS,days,side='left')
 
 
 def qbank(errors,lb,conditional):
-    """Errors y - point forecast; output offsets indexed by lead bin, index, q.
-    Fall back to the unconditional per-step quantiles if support < MIN_CAL.
-    """
+    """Errori y - previsione puntuale; restituisce offset indicizzati per fascia di lead, indice, quantile.
+    Ripiega sui quantili non condizionati dello step se il supporto e' < MIN_CAL."""
     assert errors.ndim==2 and errors.shape[1]==3 and np.isfinite(errors).all()
+    # Quantili globali dello step (shape: 3 indici x 3 quantili) usati come base e come fallback.
     base=np.quantile(errors,Q,axis=0).T
     bins=np.repeat(base[None,:,:],len(LEAD_LABELS),axis=0)
     counts=np.bincount(lb,minlength=len(LEAD_LABELS))
+    # Sostituisce con i quantili locali della fascia solo se `conditional=True` e numerosità >= MIN_CAL.
     ok=(counts>=MIN_CAL)&conditional
     for k in np.flatnonzero(ok): bins[k]=np.quantile(errors[lb==k],Q,axis=0).T
     assert np.isfinite(bins).all() and (np.diff(bins,axis=-1)>=0).all()
@@ -77,14 +94,18 @@ def qbank(errors,lb,conditional):
 
 
 def metrics(d,keys):
+    # Aggrega le somme sufficienti per `keys` (min_count=1 preserva NaN per le metriche probabilistiche dei modelli puntuali).
     q=d.groupby(keys,sort=True,observed=True)[STATS].sum(min_count=1).reset_index()
+    # Metriche puntuali: MAE, RMSE, bias, WMAPE e RelMAE rispetto alla persistenza.
     q['mae']=q.sum_abs/q.n;q['rmse']=np.sqrt(q.sum_sq/q.n)
     q['bias_y_minus_pred']=q.sum_error/q.n
     q['wmape']=q.sum_abs/q.sum_target_abs.replace(0,np.nan)
     q['relmae_persistence']=q.sum_abs/q.sum_persistence_abs.replace(0,np.nan)
+    # Metriche probabilistiche: pinball loss media, approssimazione CRPS (= WIS con intervallo 80%), copertura e ampiezza.
     q['pinball_loss']=(q.sum_pb10+q.sum_pb50+q.sum_pb90)/(3*q.n)
     q['crps_quantile_approx']=2*q.pinball_loss
     q['picp']=q.covered/q.n;q['mpiw']=q.sum_width/q.n
+    # Diagnostiche di calibrazione per coda, per singolo quantile e tasso di incrocio.
     q['below_q10']=q.below/q.n;q['above_q90']=q.above/q.n
     q['coverage_q10']=q.le10/q.n;q['coverage_q50']=q.le50/q.n;q['coverage_q90']=q.le90/q.n
     q['quantile_crossing_rate']=q.crossing/q.n
@@ -94,9 +115,11 @@ def metrics(d,keys):
 
 
 def record(protocol,fold,s,variant,kind,yp,y,L,group_codes,groups):
+    # Accumula le somme sufficienti di errore puntuale (e probabilistico se kind=='prob') per ogni strato (area, clima, lead_bin).
     assert yp.shape==(*y.shape,3) and np.isfinite(yp).all()
     e=y-yp[:,:,1];ep=y-L
     d=y[:,:,None]-yp
+    # Pinball loss per ciascuno dei 3 quantili Q = [0.1, 0.5, 0.9].
     pb=np.maximum(Q*d,(Q-1)*d)
     covered=(y>=yp[:,:,0])&(y<=yp[:,:,2]);cross=(np.diff(yp,axis=-1)<0).any(axis=-1)
     assert not cross.any()
@@ -107,46 +130,57 @@ def record(protocol,fold,s,variant,kind,yp,y,L,group_codes,groups):
         if kind=='prob':
             a.extend([pb[:,j,0],pb[:,j,1],pb[:,j,2],covered[:,j],yp[:,j,2]-yp[:,j,0],y[:,j]<yp[:,j,0],y[:,j]>yp[:,j,2],y[:,j]<=yp[:,j,0],y[:,j]<=yp[:,j,1],y[:,j]<=yp[:,j,2],cross[:,j]])
         sums=[np.bincount(group_codes,weights=v,minlength=len(groups)) for v in a]
+        # Per le varianti solo puntuali riempie le colonne probabilistiche con NaN.
         if kind!='prob':sums.extend([np.full(len(groups),np.nan)]*(len(STATS)-1-len(sums)))
         for k,(area,cl,b) in enumerate(groups):
             rows.append((protocol,fold,s+1,index,variant,kind,area,cl,LEAD_LABELS[b],n[k],*(v[k] for v in sums)))
     return rows
 
 
+# Replica una previsione puntuale (N x 3) lungo l'asse dei 3 quantili per riusare record().
 def point_q(p):return np.repeat(p[:,:,None],3,axis=-1)
 
 
 def run(X,L,Y,leads,meta):
+    # Esegue tutte le baseline puntuali e probabilistiche sui 3 fold spaziali + 1 temporale.
     trd=trend(X,leads);r=Y-L[:,None,:];area=meta.area.to_numpy();cl=meta.climate.to_numpy()
     lb=lead_bin(leads)
     manifest=[];rows=[];banks=[];full=[];damps=[]
     for protocol,fold,tr,te in folds(meta):
+        # Suddivide il training del fold in sub-fit (`ft`) e calibrazione (`ca`) per aree disgiunte.
         ft,ca=reserve(meta,tr)
         assert not (ft&te).any() and not (ca&te).any()
         if protocol=='spatial':assert not set(area[tr]) & set(area[te])
         else: assert meta.end[tr].max()<meta.start[te].min()
+        # Registra metadati e impronte SHA-256 di train, test, sub-fit e calibrazione nel manifest.
         a=dict(protocol=protocol,fold=fold,n_train=int(tr.sum()),n_test=int(te.sum()),n_excluded=int((~(tr|te)).sum()),train_sha256=hash_ids(meta,tr),test_sha256=hash_ids(meta,te),train_areas=sorted(set(area[tr])),test_areas=sorted(set(area[te])),train_end=meta.end[tr].max(),test_start=meta.start[te].min())
         for label,sel in [('fit',ft),('cal',ca)]:
             a.update({f'n_{label}':int(sel.sum()),f'{label}_sha256':hash_ids(meta,sel),f'{label}_areas':sorted(set(area[sel])),f'{label}_start':meta.start[sel].min(),f'{label}_end':meta.end[sel].max()})
         manifest.append(a)
         print(protocol,fold,'fit/cal/test:',int(ft.sum()),int(ca.sum()),int(te.sum()),flush=True)
         for s in range(3):
+            # Strati univoci (area, clima, fascia lead) sul test del fold e step corrente.
             key=pd.MultiIndex.from_arrays([area[te],cl[te],lb[te,s]])
             codes,groups=key.factorize(sort=True)
+            # Stima sul solo sub-fit il coefficiente di smorzamento alpha in [0, 1] per damped_trend.
             denom=np.sum(trd[ft,s]**2,axis=0)
             alpha=np.clip(np.divide(np.sum(trd[ft,s]*r[ft,s],axis=0),denom,out=np.zeros(3),where=denom>0),0,1)
             for j,index in enumerate(NAMES):damps.append((protocol,fold,s+1,index,alpha[j]))
+            # Baseline puntuali non-Ridge: persistenza, media storica delle 3 VI, trend lineare e smorzato.
             ptest={'persistence':L[te], 'history_mean':X[te,0,:9].reshape(-1,3,3).astype(float).mean(axis=1),
                    'linear_trend':L[te]+trd[te,s], 'damped_trend':L[te]+trd[te,s]*alpha}
             pcal={'persistence':L[ca]}
+            # Baseline Ridge stimate su sub-fit (`ft`) e applicate sia a calibrazione (`ca`) sia a test (`te`).
             for name,cols in BLOCKS.items():
                 k=indices(cols);xf=X[:,s,k].astype(float)
                 predcal,predtest=ridge_fit_predict(xf[ft],r[ft,s],xf[ca],xf[te])
                 pcal[name]=L[ca]+predcal;ptest[name]=L[te]+predtest
-                # Independent check of previously published full-fold regression.
+                # Verifica indipendente della regressione sul fold intero precedentemente pubblicata.
                 [p]=ridge_fit_predict(xf[tr],r[tr,s],xf[te]);e=r[te,s]-p
                 for j,index in enumerate(NAMES):full.append((protocol,fold,s+1,index,name,len(e),abs(e[:,j]).sum(),np.sum(e[:,j]**2)))
+            # Registrazione delle 6 baseline puntuali.
             for name,p in ptest.items():rows.extend(record(protocol,fold,s,name,'point',point_q(p),Y[te,s],L[te],codes,groups))
+            # Costruzione e registrazione delle 7 baseline probabilistiche tramite banca di quantili dei residui.
             for name,parent,sel,conditional in [
                     ('persistence_empirical_fit','persistence',ft,False),
                     ('persistence_empirical_cal','persistence',ca,False),
@@ -157,6 +191,7 @@ def run(X,L,Y,leads,meta):
                     ('ridge_weather_future_lead_cal','ridge_weather_future',ca,True)]:
                 residual=Y[sel,s]-(L[sel] if parent=='persistence' else pcal[parent])
                 base,bank,counts,ok=qbank(residual,lb[sel,s],conditional)
+                # Somma gli offset quantilici della fascia di lead del test alla previsione puntuale del modello padre.
                 q=ptest[parent][:,:,None]+bank[lb[te,s]]
                 rows.extend(record(protocol,fold,s,name,'prob',q,Y[te,s],L[te],codes,groups))
                 for j,index in enumerate(NAMES):
@@ -169,6 +204,7 @@ def run(X,L,Y,leads,meta):
 
 
 def summaries(d,out):
+    # Esporta le tabelle di metriche aggregate (overall, per step, per lead, per area, macro-area, per clima, per fold).
     common=['protocol','kind','variant']
     for name,keys in [('overall',common),('by_step',common+['step','index']),('by_lead',common+['lead_bin','index']),('by_area',common+['area']),('by_climate',common+['climate']),('by_fold',common+['fold'])]:
         t=metrics(d,keys);t.to_csv(out/f'metrics_{name}.csv',index=False)
@@ -177,14 +213,14 @@ def summaries(d,out):
 
 
 def bootstrap(d):
-    """Paired area cluster bootstrap of fixed out-of-sample predictions.
-    Not uncertainty across retrainings; assumes resampled areas as exchangeable units.
-    """
+    """Cluster bootstrap appaiato per area su predizioni out-of-sample fisse.
+    Non misura l'incertezza tra riaddestramenti; assume le aree ricampionate come unita' scambiabili."""
     a=metrics(d,['protocol','kind','variant','area']);pairs=[('point','persistence','ridge_history','mae'),('point','persistence','ridge_weather_future','mae'),('point','ridge_history','ridge_weather_future','mae'),('prob','persistence_empirical_cal','persistence_lead_cal','crps_quantile_approx'),('prob','persistence_empirical_cal','ridge_history_cal','crps_quantile_approx'),('prob','persistence_empirical_cal','ridge_weather_future_cal','crps_quantile_approx'),('prob','persistence_empirical_cal','ridge_weather_future_lead_cal','crps_quantile_approx')]
     rows=[];rng=np.random.default_rng(42)
     for protocol in sorted(a.protocol.unique()):
         sub=a[a.protocol==protocol];n_areas=sub.area.nunique();draw=rng.integers(0,n_areas,size=(2000,n_areas))
         for kind,b,m,col in pairs:
+            # Allinea i due modelli sulle stesse identiche aree e calcola il miglioramento relativo % pesato per n.
             x=sub[(sub.kind==kind)&(sub.variant==b)].sort_values('area');y=sub[(sub.kind==kind)&(sub.variant==m)].sort_values('area')
             assert np.array_equal(x.area,y.area) and np.array_equal(x.n,y.n)
             n=x.n.to_numpy();bx=x[col].to_numpy();my=y[col].to_numpy()
@@ -196,6 +232,7 @@ def bootstrap(d):
 
 
 def tests():
+    # Test unitari rapidi su dati sintetici: causalità, fallback di qbank, fasce di lead, Ridge e identità CRPS/WIS.
     verify_causality()
     e=np.tile(np.arange(201,dtype=float)[:,None],(1,3));b=np.r_[np.zeros(200,int),1]
     base,bank,n,ok=qbank(e,b,True)
@@ -206,6 +243,7 @@ def tests():
     x=np.arange(20,dtype=float).reshape(10,2);r=x[:,:1]*.03
     a,=ridge_fit_predict(x,r,x)
     assert np.isfinite(a).all()
+    # Verifica algebrica che 2 * pinball_loss media su [0.1, 0.5, 0.9] coincide con la WIS (intervallo 80%).
     y=np.array([0.,.5,1.]);p=np.array([[.2,.3,.4],[.2,.3,.4],[.2,.3,.4]])
     d=y[:,None]-p;pb=np.maximum(Q*d,(Q-1)*d)
     interval=p[:,2]-p[:,0]+10*np.maximum(p[:,0]-y,0)+10*np.maximum(y-p[:,2],0)
@@ -214,6 +252,7 @@ def tests():
 
 
 def main(src,out):
+    # Pipeline principale: test sintetici -> estrazione fit -> esecuzione baseline -> export CSV, bootstrap e summary.json.
     tests();X,L,Y,leads,meta,m=extract(src)
     for s in range(3):meta[f'lead_{s+1}']=leads[:,s]
     meta.to_csv(out/'windows.csv.gz',index=False,compression='gzip')
@@ -227,4 +266,5 @@ def main(src,out):
     print(result[['protocol','kind','variant','mae','rmse','crps_quantile_approx','picp','mpiw','below_q10','above_q90']].round(6).to_string(index=False),flush=True)
 
 if __name__=='__main__':
+    # Entrypoint CLI: richiede --data (cartella o zip del train) e --out (nuova cartella di output).
     p=argparse.ArgumentParser(description=__doc__,allow_abbrev=False);p.add_argument('--data',required=True,type=Path);p.add_argument('--out',required=True,type=Path);a=p.parse_args();a.out.mkdir(parents=True,exist_ok=False);main(a.data,a.out)
