@@ -1,14 +1,12 @@
 """Workflow applicativo per freeze, calibrazione e valutazione finale."""
-from __future__ import annotations
 
+from __future__ import annotations
 from pathlib import Path
 from tempfile import mkdtemp
 import time
-
 import numpy as np
 import pandas as pd
 import torch
-
 from src.protocol import final_protocol as f
 from src.protocol.campaign_gates import ORDER_LOCK, completed_m5_evidence, mark_selection_started
 from src.protocol.session_recovery import exclusive, interruption_evidence
@@ -21,8 +19,8 @@ from src.config import DATA_DIR, TARGET_NAMES, QUANTILES, CLIMATE_TO_IDX
 from src.evaluation.advanced_metrics import summarize, paired_area_bootstrap
 from src.evaluation.ridge import H, window_features, predict_quantiles, predict_point
 
-
 def start_dir(path, protected=()):
+    # Valida e crea una nuova directory di output impedendo sovrapposizioni con DATA o con i percorsi protetti.
     out=output_path(path,DATA_DIR)
     for p in protected:
         p=Path(p).resolve()
@@ -32,7 +30,7 @@ def start_dir(path, protected=()):
 
 
 def population(dataset, allowed):
-    """Stesso calcolo raw di P.5.4, anche per la fase V autorizzata."""
+    # Estrae tutti gli array ground-truth, le ancore di persistenza e i metadati della popolazione di valutazione.
     from src.preprocessing.contracts import dataset_indices, dataset_provenance
     from src.evaluation import official
     from src.config import FEATURE_NAMES
@@ -44,6 +42,7 @@ def population(dataset, allowed):
         mask=~w.target_mask; masks.append(mask); ys.append(np.where(mask,w.target,0).astype(np.float32))
         # Ancora della persistenza: last_observation() dello script ufficiale dei docenti.
         last.append(official.last_observation([w.history],[w.history_mask],FEATURE_NAMES)[0])
+        # Calcola il lead time in giorni rispetto all'ultimo giorno storico e verifica la coerenza con `positions`.
         lead=(w.target_dates-w.history_dates[-1]).astype('timedelta64[D]').astype(np.int64)
         require(np.array_equal(lead,w.positions+1),'Timeline target non coerente.')
         days.append(lead);areas.append(str(root.area[i]));climates.append(str(root.climate[i]));names.append(root.sample_ids[i])
@@ -54,6 +53,7 @@ def population(dataset, allowed):
 
 def ridge_inputs(dataset):
     """Nessuna etichetta entra nel forward Ridge, anche nel custom hidden."""
+    # Estrae per ogni finestra del dataset le feature tabellari e l'ancora di persistenza per i modelli Ridge.
     from src.preprocessing.contracts import dataset_indices
     root,idx=dataset_indices(dataset)
     xs,last=[],[]
@@ -66,6 +66,7 @@ def ridge_inputs(dataset):
 
 def freeze(approval, out):
     """Verifica gli artefatti e serializza il freeze rispetto a M5."""
+    # Acquisisce il lock di ordinamento sulla campagna per garantire che un eventuale M5 sia completo prima del freeze.
     from src.protocol.campaign import root_path
 
     current = f.protocol_identity()
@@ -76,6 +77,7 @@ def freeze(approval, out):
 
 
 def _freeze_selection(approval, out, current, a, c, cpath, m5_pins):
+    # Esegue la riverifica integrale della campagna, dei finalisti, di Ridge e di B1, quindi copia e sigilla il freeze di selezione.
     from src.evaluation.ridge_runner import runner_sha256
     from src.protocol.inputs import prepare_scaler
     from src.evaluation.advanced_sessions import load_populations, verify_record
@@ -90,6 +92,7 @@ def _freeze_selection(approval, out, current, a, c, cpath, m5_pins):
     except ImportError as exc:
         raise ValueError('P.5.7: verificatore della campagna non ancora disponibile; freeze bloccato.') from exc
     require(verify_completed_campaign(cpath)==c,'Verificatore campagna non conferma il summary.')
+    # Carica scaler e popolazioni interne su selection e raccoglie gli hash sorgente iniziali (approvazione, summary, scaler, piano, manifest, M5).
     scaler_path=f.external_file(c['scaler_path'])
     scaler,_=prepare_scaler(scaler_path); stats,pops=load_populations(scaler_path,0)
     require(stats==scaler.to_dict(),'Scaler non appaiato.')
@@ -97,6 +100,7 @@ def _freeze_selection(approval, out, current, a, c, cpath, m5_pins):
     pins.update(m5_pins)
     copies={'approval.json':approval,'campaign_summary.json':cpath,'scaler.json':scaler_path,
             'split_manifest.json':MANIFEST_PATH,'experiment_plan.json':f.PLAN}
+    # Verifica tutti e 3 i seed (42, 43, 44) dei due finalisti neurali, controlla l'identità della ricetta e seleziona il seed 42 da congelare.
     finalists={}
     for model,runs in sorted(c['finalists'].items()):
         recipe=None; finalists[model]={}
@@ -107,6 +111,7 @@ def _freeze_selection(approval, out, current, a, c, cpath, m5_pins):
             recipe=r;pins.update(ev)
             finalists[model][seed]=dict(checkpoint_sha256=ev[str(folder/'best.pt')],recipe=r,run=str(folder))
             if seed=='42': copies[model+'.pt']=folder/'best.pt'
+    # Verifica il run Ridge definitivo e i relativi report su selection, aggiungendo `ridge.json` alle copie da congelare.
     ridge=Path(c['ridge_run']).resolve();rs,rc,_=verify_ridge(ridge)
     require(rs['scope']=='internal_only' and rs['debug'] is False and rc['debug'] is False and rc['limit']==0 and
             rc['fit']==f.expected_provenance(manifest,'fit') and rc['scaler']==stats and
@@ -124,6 +129,7 @@ def _freeze_selection(approval, out, current, a, c, cpath, m5_pins):
             'Persistenza probabilistica diversa dal fit.')
     require(np.array_equal(pm.fallback_values.detach().cpu().numpy(),np.asarray(stats['target_mean'],dtype=np.float32)), 'Fallback baseline non conforme.')
     pins.update(f.pin_external([pp]));copies['persistence_prob.json']=pp
+    # Ricontrolla tutte le sorgenti, impedisce sovrapposizioni con directory protette e registra l'inizio del freeze.
     f.check_external(pins)
     protected = [Path(p).parent for p in pins if Path(p).parent != f.PROJECT_ROOT
                  and not Path(p).is_relative_to(f.PROJECT_ROOT/'configs')]
@@ -133,6 +139,7 @@ def _freeze_selection(approval, out, current, a, c, cpath, m5_pins):
     require(not target.exists(), 'La directory per il freeze deve essere nuova.')
     marker = mark_selection_started(cpath, target, pins[str(approval)])
     pins.update(f.pin_external([marker]))
+    # Copia in modo verificato tutti gli artefatti in una directory di staging temporanea e la pubblica atomicamente.
     target.parent.mkdir(parents=True, exist_ok=True)
     out = Path(mkdtemp(prefix=f".{target.name}-", dir=target.parent))
     for name,p in copies.items():f.copy_verified(p,out/name,pins[str(Path(p).resolve())])
@@ -148,6 +155,7 @@ def _freeze_selection(approval, out, current, a, c, cpath, m5_pins):
 
 def publish_selection(staging, target, selection):
     """Espone la directory definitiva solo dopo manifest e digest."""
+    # Scrive `selection.json` e `selection.sha256` nella directory di staging, poi la rinomina atomicamente in `target`.
     staging, target = Path(staging), Path(target)
     write_json(staging / 'selection.json', selection)
     digest = sha256(staging / 'selection.json')
@@ -158,6 +166,7 @@ def publish_selection(staging, target, selection):
 
 
 def evaluate_neural(model,dataset,scaler,device,batch,pop):
+    # Esegue l'inferenza di un modello/baseline PyTorch verificando lo schema del report e l'allineamento esatto con `pop`.
     from src.evaluation.evaluator import evaluate_model
     from src.preprocessing.contracts import make_loader
     r=evaluate_model(model,make_loader(dataset,batch),scaler=scaler,device=device,return_predictions=True)
@@ -171,6 +180,7 @@ def evaluate_neural(model,dataset,scaler,device,batch,pop):
 
 
 def internal_datasets(scaler, manifest):
+    # Carica la validation interna `train_val` senza dropout e la partiziona nelle due metà canoniche `selection` e `calibration`.
     from src.preprocessing.dataset import GreenEarthNetDataset
     from src.protocol.experiment_manifest import split_fixed_validation
     ds=GreenEarthNetDataset('train_val',scaler=scaler,climate_dropout_prob=0,weather_dropout_prob=0)
@@ -179,6 +189,7 @@ def internal_datasets(scaler, manifest):
 
 
 def metric_rows(pop,pred,name,role,kind='probabilistic'):
+    # Calcola metriche riassuntive e statistiche per area arricchendo ogni riga con i metadati di modello, split e schema.
     rows,areas=summarize(pop['y'],pred,pop['valid'],pop['last'],pop['area'],pop['climate'],pop['days'],kind)
     common=dict(model=name,split=role,kind=kind,debug=False,metric_schema=f.METRIC_SCHEMA)
     return [dict(common,**r) for r in rows],[dict(common,**r) for r in areas]
@@ -186,6 +197,7 @@ def metric_rows(pop,pred,name,role,kind='probabilistic'):
 
 def calibrate(selection, digest, out, *, retry_reason=None, workers_stopped=False):
     """Dopo il freeze: calibration sulla meta' riservata della validation; nessuna selezione da questi risultati."""
+    # Verifica il freeze di selezione, acquisisce il lock esclusivo della calibrazione e delega a `_calibrate`.
     sp,s=f.read_selection(selection,digest)
     with exclusive(sp.parent, lock_name='.calibration.lock'):
         return _calibrate(sp, s, digest, out,
@@ -196,9 +208,8 @@ def calibrate(selection, digest, out, *, retry_reason=None, workers_stopped=Fals
 def begin_calibration_attempt(sp, digest, out, *,
                               retry_reason=None, workers_stopped=False):
     """Nuovo tentativo con conservazione delle evidenze precedenti.
-
-    Deve essere chiamata sotto il lock esclusivo della calibrazione.
-    """
+    Deve essere chiamata sotto il lock esclusivo della calibrazione."""
+    # Prepara una nuova directory di calibrazione e aggiorna `calibration_started.json`, gestendo l'archiviazione di eventuali tentativi falliti.
     marker = sp.parent / "calibration_started.json"
     target = output_path(out, DATA_DIR)
     require(not target.exists(), "Directory calibration gia presente.")
@@ -209,6 +220,7 @@ def begin_calibration_attempt(sp, digest, out, *,
     protected = [sp.parent]
 
     if marker.exists():
+        # Se esiste già un marker, un nuovo tentativo è ammesso solo come retry tecnico esplicito con worker arrestati.
         require(isinstance(retry_reason, str) and retry_reason.strip()
                 and workers_stopped is True,
                 "Tentativo di calibration gia registrato: "
@@ -219,6 +231,7 @@ def begin_calibration_attempt(sp, digest, out, *,
         require(old.get("selection_sha256") == digest,
                 "Tentativo precedente associato a una selezione diversa.")
 
+        # Verifica che la directory del tentativo precedente sia valida, separata e non già completata.
         previous = Path(old["calibration_dir"])
         require(previous.is_absolute() and previous.resolve() == previous
                 and previous.is_dir()
@@ -244,6 +257,7 @@ def begin_calibration_attempt(sp, digest, out, *,
                 "Digest finale gia presente: verificare il completamento "
                 "prima di autorizzare un nuovo tentativo.")
 
+        # Controlla l'integrità dell'eventuale storico di recovery precedente ed esclude symlink negli artefatti vecchi.
         history = dict(old.get("recovery_inputs", {}))
         if history:
             f.check_external(history)
@@ -252,6 +266,7 @@ def begin_calibration_attempt(sp, digest, out, *,
         require(not any(p.is_symlink() for p in paths),
                 "Artefatti precedenti tramite link.")
 
+        # Archivia una copia verificata del vecchio marker e salva una ricevuta di retry con tutti gli hash del tentativo fallito.
         journal = sp.parent / "calibration_recovery"
         require(not journal.is_symlink(), "Journal tramite link.")
         journal.mkdir(exist_ok=True)
@@ -282,6 +297,7 @@ def begin_calibration_attempt(sp, digest, out, *,
         protected.append(previous)
 
     else:
+        # Al primo tentativo vieta di passare parametri di retry.
         require(retry_reason is None and not workers_stopped,
                 "Nessun tentativo precedente da recuperare.")
 
@@ -292,6 +308,7 @@ def begin_calibration_attempt(sp, digest, out, *,
 
 def verified_calibrated_prediction(raw, replay, factors, device):
     """Esporta la trasformazione raw e verifica il forward ricaricato."""
+    # Ricalcola lo scaling degli intervalli direttamente dalle predizioni raw e verifica la coincidenza con il modello ricaricato.
     from src.modeling.calibration import scale_intervals
 
     expected = scale_intervals(
@@ -307,8 +324,10 @@ def verified_calibrated_prediction(raw, replay, factors, device):
 
 def _calibrate(sp, s, digest, out, *,
                retry_reason=None, workers_stopped=False):
+    # Esegue l'intera calibrazione post-hoc su `calibration` (finalisti, ensemble, Ridge), esporta le diagnostiche e pubblica il freeze finale.
     from src.preprocessing.scaler import ArcsinhScaler
     from src.modeling.training import load_checkpoint
+    # NOTA: `scale_intervals` è importata qui ma non utilizzata direttamente in questa funzione.
     from src.modeling.calibration import CalibratedModel, fit_interval_scale, scale_intervals, SCHEME, NOMINAL
     from src.modeling.ensemble import EnsembleModel, SCHEME as ENSEMBLE_SCHEME, combine_raw_predictions, validate_weights
     manifest=load_manifest();verify_metadata_snapshot(manifest)
@@ -322,6 +341,7 @@ def _calibrate(sp, s, digest, out, *,
                **f.frozen_metric_identity())
     write_json(out/'session.json',state)
     try:
+        # 1) Carica `selection` e `calibration`, verifica la provenienza contro il manifest e prepara il contenitore di export.
         datasets=internal_datasets(scaler,manifest)
         pops={r:population(ds,('train_val',)) for r,ds in datasets.items()}
         for role,p in pops.items():
@@ -334,6 +354,7 @@ def _calibrate(sp, s, digest, out, *,
         rows=[]; exported={}; member_raw={}
         for r,p in pops.items():
             for k in ('ids','y','valid','last','area','climate','days'):exported[r+'__'+k]=p[k]
+        # 2) Calibra ciascuno dei due finalisti neurali (seed 42), salva il checkpoint calibrato e verifica il replay dopo reload.
         members=sorted(s['finalists'])
         for model in members:
             parent=sp.parent/(model+'.pt');m,ms,ck=load_checkpoint(parent,device)
@@ -370,6 +391,7 @@ def _calibrate(sp, s, digest, out, *,
             expected_avg=combine_raw_predictions([member_raw[m][role] for m in members],ens_weights)
             require(np.allclose(ens_raw[role],expected_avg,rtol=1e-6,atol=1e-7),
                     'Predizioni ensemble incoerenti con la media dei membri.')
+        # Stima i fattori conformali dell'ensemble sulla partizione `calibration`, salva `ensemble_calibration.json` e verifica il reload.
         ens_pred=np.concatenate([ens_raw[r] for r in calroles])
         ens_factors,ens_counts=fit_interval_scale(dict(y_pred=ens_pred,y_true=y,target_valid=valid))
         ens_record=dict(
@@ -398,6 +420,7 @@ def _calibrate(sp, s, digest, out, *,
             for name,forecast in (('ensemble',ens_raw[role]),('ensemble_calibrated',adj)):
                 exported[role+'__'+name]=forecast; rr,_=metric_rows(p,forecast,name,role);rows.extend(rr)
         del member_models,reloaded_members,ensemble_model,calibrated_ensemble
+        # 3) Stima la banca dei quantili residui Ridge su `calibration` ed esporta le predizioni delle 3 varianti Ridge.
         ridge=read_json(sp.parent/'ridge.json'); xx={r:ridge_inputs(ds) for r,ds in datasets.items()}
         for r,(x,l) in xx.items():require(np.array_equal(l,pops[r]['last'],equal_nan=True),'Anchor Ridge non appaiata.')
         points={r:predict_point(ridge['history'],x[...,:len(H)],l) for r,(x,l) in xx.items()}
@@ -409,6 +432,7 @@ def _calibrate(sp, s, digest, out, *,
             for name,b in (('ridge_history_point',None),('ridge_history_oof',ridge['oof']),('ridge_history_calibrated',bank)):
                 pred=predict_quantiles(ridge['history'],x[...,:len(H)],l,b)
                 exported[role+'__'+name]=pred;rr,_=metric_rows(pops[role],pred,name,role,'point_only' if b is None else 'probabilistic');rows.extend(rr)
+        # 4) Esporta `calibration_metrics.csv` e `calibration_predictions.npz`, verifica il freeze finale e sigilla `final.sha256`.
         pd.DataFrame(rows).to_csv(out/'calibration_metrics.csv',index=False)
         np.savez_compressed(out/'calibration_predictions.npz',**exported)
         # Verifica immutabilita dei parent PRIMA di autorizzare V.
@@ -433,6 +457,7 @@ def _calibrate(sp, s, digest, out, *,
 
 
 def load_endpoints(fp,final,sp,selection):
+    # Ricarica dal doppio freeze scaler, device, tutti i modelli neurali/ensemble/persistenza, Ridge e banca di calibrazione.
     from src.modeling.calibration import CalibratedModel
     from src.modeling.ensemble import EnsembleModel
     from src.modeling.training import load_checkpoint
@@ -457,6 +482,7 @@ def load_endpoints(fp,final,sp,selection):
 
 
 def final_predictions(dataset,pop,scaler,device,neural,ridge,bank,batch,endpoints):
+    # Produce le predizioni raw per tutti gli endpoint richiesti (modelli PyTorch/persistenza e le 4 varianti Ridge).
     x,l=ridge_inputs(dataset);require(np.array_equal(l,pop['last'],equal_nan=True),'Anchor non appaiata.')
     recipes={'ridge_history_point':(ridge['history'],x[...,:len(H)],None),
              'ridge_history_oof':(ridge['history'],x[...,:len(H)],ridge['oof']),
@@ -468,6 +494,7 @@ def final_predictions(dataset,pop,scaler,device,neural,ridge,bank,batch,endpoint
 
 def official_dir(root, digest, retry_reason):
     """Un'unica campagna completa; retry documentato solo dopo fallimento tecnico."""
+    # Verifica la sequenza di eventuali tentativi ufficiali precedenti (bloccando retry su sessioni completate) e crea `official_attempt_NNN`.
     root=Path(root); attempts=sorted(root.glob('official_attempt_*'))
     if attempts:
         require(bool(retry_reason and retry_reason.strip()),'Tentativo gia presente: retry tecnico esplicito richiesto.')
@@ -494,6 +521,7 @@ def official_dir(root, digest, retry_reason):
 
 
 def evaluate_official(final_path,digest,*,execute=False,retry_reason=None):
+    # Gate di ingresso alla valutazione ufficiale (Fase V): richiede `--execute-official`, doppio freeze valido e lock esclusivo.
     require(execute is True,'Accesso ufficiale richiede --execute-official dopo freeze.')
     fp,final,sp,s=f.read_final(final_path,digest)
     with exclusive(fp.parent, lock_name='.official.lock'):
@@ -501,6 +529,7 @@ def evaluate_official(final_path,digest,*,execute=False,retry_reason=None):
 
 
 def _evaluate_official(fp, final, sp, s, digest, retry_reason):
+    # Valuta tutti gli endpoint congelati sugli split ufficiali (`val_id`, `ood_s`, `ood_t`), esporta NPZ, CSV e bootstrap appaiato.
     out=official_dir(fp.parent,digest,retry_reason)
     state=dict(schema=f.OFFICIAL_SESSION_SCHEMA,status='running',final_sha256=digest,
                endpoints=final['endpoints'],designated_endpoint=final['designated_endpoint'],retry_reason=retry_reason,
@@ -512,24 +541,28 @@ def _evaluate_official(fp, final, sp, s, digest, retry_reason):
         scaler,device,models,ridge,bank=load_endpoints(fp,final,sp,s)
         rows,areas,boots=[],[],[];counts={}
         for split in final['splits']:
+            # Carica ciascuno split ufficiale verificandone il conteggio esatto atteso prima di eseguire l'inferenza.
             ds=GreenEarthNetDataset(split,scaler=scaler,climate_dropout_prob=0,weather_dropout_prob=0,
                                     allow_official_evaluation=True)
             require(len(ds)==f.OFFICIAL_COUNTS[split],'Snapshot ufficiale con conteggio diverso: interrompere.')
             pop=population(ds,f.OFFICIAL);counts[split]=pop['provenance']
             preds=final_predictions(ds,pop,scaler,device,models,ridge,bank,final['val_batch'],final['endpoints'])
             stats={}
+            # Calcola metriche, statistiche per area e salva le predizioni NPZ per ogni endpoint.
             for name,pred in preds.items():
                 kind='point_only' if name in f.POINT_ONLY else 'probabilistic'
                 rr,aa=metric_rows(pop,pred,name,split,kind);rows.extend(rr);areas.extend(aa);stats[name]=aa
                 np.savez_compressed(out/f'{name}_{split}_predictions.npz',sample_ids=pop['ids'],y_true=pop['y'],target_valid=pop['valid'],
                        last_clear_raw=pop['last'],area=pop['area'],climate=pop['climate'],
                        climate_idx=pop['climate_idx'],lead_days=pop['days'],y_pred=pred)
+            # Esegue il cluster bootstrap appaiato per area contro le tre baseline di riferimento su ciascuno split.
             for name in final['endpoints']:
                 for ref,metric in [('persistence','mae'),('persistence_prob','wis'),('ridge_history_oof','wis')]:
                     if name==ref or (metric=='wis' and name in f.POINT_ONLY):continue
                     b=paired_area_bootstrap(stats[ref],stats[name],metric)
                     boots.append(dict(split=split,reference=ref,model=name,metric_schema=f.METRIC_SCHEMA,**b))
             del ds,pop,preds
+        # Salva le 4 tabelle CSV ufficiali, ricontrolla il freeze finale e registra tutti gli hash in `session.json`.
         table=pd.DataFrame(rows);table.to_csv(out/'metrics.csv',index=False)
         table[table.level=='overall'].to_csv(out/'comparison.csv',index=False)
         pd.DataFrame(areas).to_csv(out/'area_stats.csv',index=False)
@@ -545,6 +578,7 @@ def _evaluate_official(fp, final, sp, s, digest, retry_reason):
 
 
 def predict_hidden(final_path,digest,data_dir,out,*,execute=False,trusted_npz=False):
+    # Esegue inferenza label-free su una cartella custom esterna usando esclusivamente `designated_endpoint` dal freeze finale.
     require(execute is True,'Predict hidden richiede consenso esplicito dopo freeze.')
     fp,final,sp,s=f.read_final(final_path,digest)
     root=Path(data_dir).expanduser().resolve(); official=Path(DATA_DIR).resolve()
@@ -566,6 +600,7 @@ def predict_hidden(final_path,digest,data_dir,out,*,execute=False,trusted_npz=Fa
     else:
         require(name=='ridge_history_calibrated','Endpoint hidden non previsto.')
         x,l=ridge_inputs(ds);pred=predict_quantiles(ridge['history'],x[...,:len(H)],l,bank)
+    # Verifica finitezza, assenza di quantile crossing e forma attesa, poi salva `predictions.npz` e `session.json`.
     require(np.isfinite(pred).all() and (np.diff(pred,axis=-1)>=0).all() and pred.shape==(len(ids),3,3,3),'Output hidden non valido.')
     dest.mkdir(parents=True,exist_ok=False);np.savez_compressed(dest/'predictions.npz',sample_ids=ids,y_pred=pred)
     write_json(dest/'session.json',dict(schema=f.HIDDEN_SESSION_SCHEMA,status='completed',final_sha256=digest,

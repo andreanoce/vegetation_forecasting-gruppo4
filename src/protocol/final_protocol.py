@@ -1,18 +1,14 @@
 """P.5.6: confine fra selezione, calibrazione e valutazione ufficiale.
-
 Gate di processo, non sandbox o firma crittografica. Nessun accesso ai dati
-ufficiali nelle funzioni di verifica dei manifest e di freeze.
-"""
-from __future__ import annotations
+ufficiali nelle funzioni di verifica dei manifest e di freeze."""
 
+from __future__ import annotations
 import hashlib
 import math
 from pathlib import Path
 import shutil
-
 import numpy as np
 import torch
-
 from src.evaluation.endpoints import PERSISTENCE_BASELINES, RIDGE_NAMES
 from src.modeling.checkpoints import load_fixed_checkpoint
 from src.modeling.registry import CAMPAIGN_MODELS as FAMILIES
@@ -26,6 +22,7 @@ from src.protocol.advanced_protocol import require_general_checkpoint
 from src.config import PROJECT_ROOT, DATA_DIR
 from src.evaluation.report_schema import METRIC_SCHEMA, CONVENTIONS as METRIC_CONVENTIONS, POINT_ONLY_NAMES
 
+# Percorso del piano sperimentale e nomi canonici degli schemi v2 operativi.
 PLAN = PLAN_PATH
 APPROVAL_SCHEMA = 'greenearthnet.selection_approval.v2'
 CAMPAIGN_SCHEMA = 'greenearthnet.campaign_summary.v2'
@@ -40,6 +37,8 @@ LEGACY_CAMPAIGN_SCHEMA = 'greenearthnet.campaign_summary.v1'
 LEGACY_SELECTION_SCHEMA = 'greenearthnet.selection_freeze.v1'
 LEGACY_FINAL_SCHEMA = 'greenearthnet.final_freeze.v1'
 LEGACY_CALIBRATION_SESSION_SCHEMA = 'greenearthnet.calibration_session.v1'
+
+# Split ufficiali, numerosità attese, seed dei finalisti, elenco baseline e convenzioni metriche congelate.
 OFFICIAL = ('val_id', 'ood_s', 'ood_t')
 OFFICIAL_COUNTS = {'val_id': 3336, 'ood_s': 25576, 'ood_t': 6511}
 SEEDS = ('42', '43', '44')
@@ -53,17 +52,20 @@ CONVENTIONS = dict(METRIC_CONVENTIONS, dataset_counts=OFFICIAL_COUNTS,
 
 
 def check_metric_identity(record):
+    # Verifica che un record JSON adotti esattamente lo schema metrico v2 e le convenzioni ufficiali CONVENTIONS.
     require(record.get('metric_schema') == METRIC_SCHEMA
             and record.get('conventions') == CONVENTIONS,
             'Schema o convenzioni metriche E.3.2 non conformi.')
 
 
 def frozen_metric_identity():
+    # Restituisce il blocco standard di identità metrica da incorporare negli artefatti congelati.
     return dict(metric_schema=METRIC_SCHEMA, conventions=CONVENTIONS,
                 wis_support_ratified=True)
 
 
 def check_frozen_metric_identity(record):
+    # Controlla schema metrico, convenzioni e presenza della ratifica esplicita del supporto WIS.
     check_metric_identity(record)
     require(record.get('wis_support_ratified') is True,
             'Ratifica collegiale del supporto WIS richiesta.')
@@ -71,6 +73,7 @@ def check_frozen_metric_identity(record):
 
 def protocol_identity(*, clean=True):
     """Aggiunge i requisiti runtime all'identità comune di codice e configurazioni."""
+    # Richiede repository committato e worktree pulito (se clean=True) e lega `code_sha256` a `requirements.txt` e al piano.
     code = code_identity()
     require(not clean or (code['commit'] and code['dirty'] is False),
             'Campagna scientifica e freeze richiedono un worktree committato e pulito.')
@@ -83,6 +86,7 @@ def protocol_identity(*, clean=True):
 
 def expected_provenance(manifest, role):
     """Identita' completa di una popolazione non-debug, nello schema contracts."""
+    # Ricava dal manifest congelato il dizionario di provenienza atteso per fit, selection o calibration.
     p = manifest['partitions'][role]
     split = 'train' if role == 'fit' else 'train_val'
     result = dict(split=split, n_windows=p['n_windows'], ids_sha256=p['ids_sha256'],
@@ -93,6 +97,7 @@ def expected_provenance(manifest, role):
 
 
 def expected_endpoints(families, *, include_ensemble=True):
+    # Costruisce la lista canonica di endpoint da valutare: baseline, Ridge calibrata, 2 finalisti (raw + calibrati) ed ensemble.
     require(len(families)==2 and len(set(families))==2 and set(families)<=set(FAMILIES),
             'Due famiglie finaliste distinte richieste.')
     endpoints = [*BASELINES, 'ridge_history_calibrated',
@@ -103,6 +108,7 @@ def expected_endpoints(families, *, include_ensemble=True):
 
 
 def external_file(path):
+    # Risolve un file artefatto verificando che esista e non risieda dentro la directory DATA.
     p = Path(path).expanduser().resolve()
     root = Path(DATA_DIR).resolve()
     require(p.is_file() and not p.is_relative_to(root), 'Artefatto inesistente o dentro DATA.')
@@ -110,10 +116,12 @@ def external_file(path):
 
 
 def pin_external(paths):
+    # Calcola una mappa ordinata {percorso_assoluto: sha256} su un insieme di file esterni a DATA.
     return {str(p): sha256(p) for p in sorted({external_file(p) for p in paths})}
 
 
 def check_external(record):
+    # Ricontrolla che tutti i file pin-nati in `record` esistano ancora al percorso canonico con lo stesso SHA-256.
     require(isinstance(record, dict) and record, 'Evidenze sorgente mancanti.')
     for path, digest in record.items():
         require(str(external_file(path)) == path and sha256(path)==digest,
@@ -121,6 +129,7 @@ def check_external(record):
 
 
 def pin_local(root, paths):
+    # Calcola {percorso_relativo_posix: sha256} per file interni alla cartella di freeze, vietando '..' e symlink.
     root = Path(root).resolve()
     result = {}
     for p in paths:
@@ -133,11 +142,13 @@ def pin_local(root, paths):
 
 
 def check_local(root, record):
+    # Verifica che tutti i file locali congelati nella directory `root` abbiano esattamente gli hash registrati in `record`.
     require(isinstance(record, dict) and record, 'Manifest artefatti vuoto.')
     require(pin_local(root, record)==record, 'Hash o percorsi degli artefatti congelati non coincidono.')
 
 
 def copy_verified(source, target, digest):
+    # Copia un file sorgente in modalità esclusiva verificando lo SHA-256 sia prima sia dopo la copia.
     source = external_file(source)
     require(sha256(source)==digest and not target.exists(), 'Sorgente alterata o destinazione esistente.')
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -147,11 +158,13 @@ def copy_verified(source, target, digest):
 
 
 def check_identity(record, current):
+    # Confronta i tre hash di identità del protocollo (codice, protocollo+requirements e piano sperimentale).
     for key in ('code_sha256','protocol_sha256','plan_sha256'):
         require(record.get(key)==current[key], f'Identita protocollo diversa: {key}')
 
 
 def check_group_approval(record, *, reason_key):
+    # Impone la firma nominale di almeno 3 membri distinti (case-insensitive), una data e una motivazione non vuote.
     people = record.get('approved_by', [])
     require(isinstance(people, list) and len(people) >= 3
             and all(isinstance(person, str) and person.strip() for person in people)
@@ -163,6 +176,7 @@ def check_group_approval(record, *, reason_key):
 
 
 def _validate_approval(a):
+    # Valida un file `approval.json` v2: decisione positiva, firme del gruppo, identità metrica e conferma delle convenzioni.
     require(a.get('schema')==APPROVAL_SCHEMA and a.get('decision')=='approve_selection_freeze',
             'Approvazione esplicita della selezione v2 richiesta.')
     check_group_approval(a, reason_key='selection_reason')
@@ -172,6 +186,7 @@ def _validate_approval(a):
 
 
 def _validate_campaign(c, a, current):
+    # Verifica che `campaign_summary.json` sia completo (M0–M4), non-debug, entro il budget e coerente con l'approvazione.
     require(c.get('schema')==CAMPAIGN_SCHEMA and c.get('metric_schema')==METRIC_SCHEMA
             and c.get('status')=='completed_internal' and c.get('scope')=='internal_only'
             and c.get('debug') is False and c.get('manifest_sha256')==MANIFEST_SHA256,
@@ -180,11 +195,13 @@ def _validate_campaign(c, a, current):
     require(c.get('device') in ('cpu','mps','cuda') and c.get('batch') in (128,256)
             and c.get('val_batch')==128,'Backend o budget campagna non valido.')
     require(c.get('completed_stages')==['M0','M1','M2','M3','M4'], 'Campagna incompleta.')
+    # Controlla il rispetto dei massimali di run, epoche e step definiti in `experiment_plan.json`.
     budget = load_plan()['budget']
     require(c.get('scientific_runs')==budget['general_runs_max']
             and 0<c.get('scientific_epochs',0)<=budget['general_epochs_max']
             and 0<c.get('scientific_steps',0)<=budget['general_steps_max'][str(c['batch'])],
             'Budget campagna non conforme.')
+    # Verifica la presenza di 2 finalisti distinti con tutte e 3 le repliche (42, 43, 44) e l'ammissibilità dell'endpoint designato.
     finals = c['finalists']; expected_endpoints(list(finals))
     require(all(set(v)==set(SEEDS) for v in finals.values()), 'Repliche seed 42,43,44 obbligatorie.')
     allowed = {m+'_calibrated' for m in finals}|{'ridge_history_calibrated', 'ensemble_calibrated'}
@@ -193,6 +210,7 @@ def _validate_campaign(c, a, current):
 
 
 def read_approval(path, current):
+    # Legge e valida l'approvazione del gruppo, il `campaign_summary.json` referenziato e tutti i suoi input pin-nati.
     path = external_file(path)
     a = read_json(path)
     _validate_approval(a)
@@ -205,6 +223,7 @@ def read_approval(path, current):
 
 
 def validate_full_checkpoint(ck, manifest, current, scaler, model, seed, batch, device):
+    # Controlla che un checkpoint finalista M3/M4 rispetti integralmente manifest, codice, scaler, ricetta, ablation e capacità ammesse.
     require_general_checkpoint(ck)
     require(ck.get('debug') is False and ck.get('name')==model and model in FAMILIES,
             'Checkpoint debug, calibrato o famiglia non autorizzata.')
@@ -221,12 +240,14 @@ def validate_full_checkpoint(ck, manifest, current, scaler, model, seed, batch, 
             prov['validation']=={'train_val':expected_provenance(manifest,'selection')} and
             prov['calibration_reserved']=={'train_val':expected_provenance(manifest,'calibration')},
             'Checkpoint senza fit/selection/calibration completi e canonici.')
+    # Verifica gli iperparametri di addestramento previsti dal budget M3/M4 (20 epoche max, patience 5, lr in {1e-3, 5e-4}).
     require(args.get('epochs')==20 and args.get('patience')==5 and args.get('lr_patience')==2
             and args.get('lr_factor')==.5 and args.get('fixed_budget',False) is False and
             args.get('val_reduction')=='equal' and args.get('lr') in (.001,.0005) and
             args.get('wd')==.0001 and args.get('dropout')==.1 and args.get('batch')==batch and
             args.get('val_batch')==128 and args.get('num_workers')==0 and args.get('device')==device,
             'Ricetta finalista M3/M4 non conforme al budget.')
+    # Verifica la validità dell'ablation e che la configurazione di capacità rientri tra quella base e quella ridotta del piano.
     from src.modeling.ablations import validate_ablation
     validate_ablation(model,args.get('ablation','none'))
     allowed = {'cnn_grud':((128,64),(96,48)), 'tft':((64,1),(48,1)), 'gru_compact':((64,),(32,)),
@@ -238,6 +259,7 @@ def validate_full_checkpoint(ck, manifest, current, scaler, model, seed, batch, 
             (model!='tcn_delay' or (args.get('taps', 5)==5 and args.get('max_delay', 30)==30
                                     and args.get('stem_mult', 2)==2 and args.get('delay_sigma', 1.0)==1.0)),
             'Capacita finalista non conforme.')
+    # Restituisce il dizionario canonico della ricetta del finalista (per confrontare la coerenza tra i 3 seed).
     return {k:args[k] for k in ('model','ablation','hidden','lr','batch','val_batch','wd','dropout',
                                'epochs','patience','lr_patience','lr_factor','device','fixed_budget') if k in args} | {
            k:args[k] for k in ('channels','kernel','heads','n_blocks','ff_dim',
@@ -245,6 +267,7 @@ def validate_full_checkpoint(ck, manifest, current, scaler, model, seed, batch, 
 
 
 def validate_history(ck, history, manifest, batch, selection_counts=None):
+    # Verifica la history di un run M3/M4: epoche consecutive, supporto fit/selection completo, finitezza, best epoch ed early stopping.
     require(isinstance(history,list) and 1<=len(history)<=20 and
             [r['epoch'] for r in history]==list(range(1,len(history)+1)), 'History non completa.')
     steps = math.ceil(manifest['partitions']['fit']['n_windows']/batch)
@@ -265,6 +288,7 @@ def validate_history(ck, history, manifest, batch, selection_counts=None):
 
 
 def verify_finalist_run(folder, manifest, current, scaler, populations, model, seed, batch, device):
+    # Verifica un'intera cartella di run finalista (checkpoint, history, artefatti ausiliari e report su selection) e ne pinna gli hash.
     from src.evaluation.advanced_sessions import verify_record
     folder=Path(folder).resolve(); ckpath=external_file(folder/'best.pt')
     ck=load_fixed_checkpoint(ckpath)
@@ -290,6 +314,7 @@ def _check_frozen_approval(path, s, current):
     require(sha256(path.parent/'campaign_summary.json')==a['campaign_summary_sha256'],
             'Summary congelato diverso da quello approvato.')
     _validate_campaign(c,a,current)
+    # Controlla che il freeze di selezione coincida con l'approvazione su endpoint designato, device, batch e finalisti.
     require(s['designated_endpoint']==a['designated_endpoint']
             and all(s.get(k)==c[k] for k in ('device','batch','val_batch'))
             and set(s['finalists'])==set(c['finalists']),
@@ -301,6 +326,7 @@ def _check_frozen_approval(path, s, current):
                     'Run congelato diverso dalla campagna approvata.')
         require(runs['42']['checkpoint_sha256']==s['artifacts'][model+'.pt'],
                 'Checkpoint seed42 congelato diverso dal run.')
+    # Verifica che l'approvazione sorgente, il summary e tutte le evidenze della campagna siano effettivamente pin-nate in `source_evidence`.
     pins=s['source_evidence']
     require(pins.get(str(Path(s['approval_path']).expanduser().resolve()))==s['artifacts']['approval.json'],
             'Approvazione congelata diversa dalla sorgente pin-nata.')
@@ -310,6 +336,7 @@ def _check_frozen_approval(path, s, current):
 
 
 def _read_selection(path, digest, *, current=None, verify_sources=True, legacy=False):
+    # Verifica un `selection_freeze.json` (v2 operativo oppure v1 legacy in sola lettura) controllando hash, schema, endpoint e artefatti locali.
     path=external_file(path)
     require(len(digest)==64 and sha256(path)==digest, 'SHA256 del freeze selezione non coincide.')
     s=read_json(path)
@@ -327,11 +354,13 @@ def _read_selection(path, digest, *, current=None, verify_sources=True, legacy=F
         check_frozen_metric_identity(s)
         current=protocol_identity() if current is None else current
     check_identity(s['identity'],current)
+    # Controlla la lista completa degli endpoint e che l'endpoint designato appartenga agli endpoint probabilistici calibrati.
     allowed_designated = {m+'_calibrated' for m in s['finalists']}|{'ridge_history_calibrated'}
     if not legacy:
         allowed_designated.add('ensemble_calibrated')
     require(s['endpoints']==expected_endpoints(list(s['finalists']), include_ensemble=not legacy) and
             s['designated_endpoint'] in allowed_designated,'Lista endpoint non conforme.')
+    # Verifica che la cartella del freeze contenga esattamente tutti i file attesi con hash locali integri.
     files={'approval.json','campaign_summary.json','scaler.json','ridge.json','persistence_prob.json','split_manifest.json','experiment_plan.json'}
     files|={f'{m}.pt' for m in s['finalists']}
     require(set(s['artifacts'])==files, 'Artifact set della selezione incompleto.')
@@ -342,6 +371,7 @@ def _read_selection(path, digest, *, current=None, verify_sources=True, legacy=F
         manifest = read_json(path.parent/'split_manifest.json')
         require(manifest.get('schema') in ('greenearthnet.experiment_split.v1', 'greenearthnet.experiment_split.v2')
                 and 'fit' in manifest.get('partitions', {}), 'Manifest storico non riconosciuto.')
+    # Facoltativamente verifica anche i file sorgente originali e, in v2, ricontrolla le copie congelate di approvazione e summary.
     if verify_sources:check_external(s['source_evidence'])
     if not legacy:_check_frozen_approval(path,s,current)
     return path,s
@@ -359,6 +389,7 @@ def inspect_legacy_selection(path, digest):
 
 def validate_calibration_record(derived, parent, parent_digest, selection_digest):
     """La calibrazione modifica solo i metadati/fattori, non i pesi o la ricetta."""
+    # Verifica che il blocco `calibration` abbia schema, scala, quantili, supporto e riferimenti SHA-256 corretti.
     from src.modeling.calibration import SCHEME, NOMINAL
     from src.config import TARGET_NAMES, QUANTILES
     c=derived.get('calibration')
@@ -368,6 +399,7 @@ def validate_calibration_record(derived, parent, parent_digest, selection_digest
             and len(c.get('n_valid',[]))==3 and all(type(n) is int and n>0 for n in c['n_valid'])
             and c.get('parent_sha256')==parent_digest and
             c.get('selection_freeze_sha256')==selection_digest,'Provenienza del calibratore non valida.')
+    # Verifica l'identità bit-a-bit di tutti i metadati non-calibration e di tutti i tensori dei pesi rispetto al checkpoint parent.
     require(set(derived)==set(parent) and all(derived[k]==parent[k] for k in parent if k not in ('calibration','model')) and
             set(derived['model'])==set(parent['model']) and
             all(torch.equal(v,parent['model'][k]) for k,v in derived['model'].items()),'Il calibratore ha alterato il parent.')
@@ -377,6 +409,7 @@ def validate_calibration_record(derived, parent, parent_digest, selection_digest
 
 def validate_ensemble_calibration_record(record, selection, manifest, selection_digest):
     """Valida metadati, membri, pesi, provenienza e fattori della calibrazione ensemble."""
+    # Verifica la coerenza dei membri, dei pesi uniformi, degli hash dei checkpoint membri e della provenienza su `calibration`.
     from src.modeling.calibration import SCHEME as CAL_SCHEME, NOMINAL
     from src.modeling.ensemble import SCHEME as ENS_SCHEME, validate_weights
     from src.config import TARGET_NAMES, QUANTILES
@@ -409,6 +442,7 @@ def validate_ensemble_calibration_record(record, selection, manifest, selection_
 
 def _read_final(path, digest, *, current=None, verify_sources=True, require_complete=True,
                 legacy=False, legacy_selection_path=None):
+    # Verifica un `final_freeze.json` (e la sua catena di legami fino a `selection_freeze.json`, `session.json` e tutti gli artefatti calibrati).
     path=external_file(path)
     require(len(digest)==64 and sha256(path)==digest,'SHA256 del freeze finale non coincide.')
     f=read_json(path)
@@ -424,6 +458,7 @@ def _read_final(path, digest, *, current=None, verify_sources=True, require_comp
         check_frozen_metric_identity(f)
         current=protocol_identity() if current is None else current
     check_identity(f['identity'],current)
+    # Controlla lo stato della sessione di calibrazione (`completed` con hash finale oppure `running` durante la chiusura).
     if require_complete or not legacy:
         session=read_json(path.parent/'session.json')
         require(session.get('selection_sha256')==f.get('selection_sha256'),
@@ -440,6 +475,7 @@ def _read_final(path, digest, *, current=None, verify_sources=True, require_comp
                     'Calibrazione non completata.')
         else:
             require(session.get('status')=='running', 'Sessione calibration non in corso.')
+    # Verifica il `selection_freeze.json` padre e la coerenza con il marker `calibration_started.json`.
     source = legacy_selection_path if legacy and legacy_selection_path is not None else f['selection_path']
     sp,s=_read_selection(source,f['selection_sha256'],current=current,
                          verify_sources=verify_sources,legacy=legacy)
@@ -458,6 +494,7 @@ def _read_final(path, digest, *, current=None, verify_sources=True, require_comp
     require(lock.get('selection_sha256')==f['selection_sha256'] and
             (legacy and bool(lock.get('calibration_dir')) or lock.get('calibration_dir')==str(path.parent)),
             'Tentativo calibration non autorizzato.')
+    # Controlla che endpoint, endpoint designato, device, batch e insieme di file calibrati coincidano con quanto congelato.
     require(f['endpoints']==s['endpoints'] and f['designated_endpoint']==s['designated_endpoint']
             and f['device']==s['device'] and f['val_batch']==s['val_batch'],'Endpoint, device o batch modificati dopo freeze.')
     files={'ridge_calibration.json','calibration_metrics.csv','calibration_predictions.npz'}|{m+'_calibrated.pt' for m in s['finalists']}
@@ -468,6 +505,7 @@ def _read_final(path, digest, *, current=None, verify_sources=True, require_comp
     if legacy:
         # Lo split storico ha ruoli diversi. L'ispezione si ferma alle copie e ai legami congelati.
         return path,f,sp,s
+    # In v2 verifica singolarmente i checkpoint calibrati, la calibrazione ensemble, la banca Ridge e le tabelle metriche esportate.
     for m in s['finalists']:
         parent=torch.load(sp.parent/f'{m}.pt',map_location='cpu',weights_only=True)
         derived=torch.load(path.parent/f'{m}_calibrated.pt',map_location='cpu',weights_only=True)
@@ -498,6 +536,7 @@ def inspect_legacy_final(path, digest, *, selection_path=None):
 
 def verify_calibration_artifact(root,parent_root,selection,bank,digest,manifest,*,ensemble_cal=None):
     """Ricalcola fattori e banca dai soli residui di calibration esportati."""
+    # Ricarica le predizioni congelate della partizione `calibration` e riproduce da zero tutti i parametri di calibrazione.
     from src.modeling.calibration import fit_interval_scale, scale_intervals
     from src.modeling.ensemble import combine_raw_predictions
     from src.evaluation.ridge import hash_ids
@@ -513,6 +552,7 @@ def verify_calibration_artifact(root,parent_root,selection,bank,digest,manifest,
         joined=lambda key:np.concatenate([z[r+'__'+key] for r in roles])
         y,valid,last=joined('y'),joined('valid'),joined('last')
         require(((valid==0)|(valid==1)).all(),'Maschera calibration non binaria.')
+        # 1) Ricalcola i fattori conformali di ciascun finalista neurale e verifica la corrispondenza degli intervalli calibrati.
         for m in selection['finalists']:
             ck=torch.load(root/(m+'_calibrated.pt'),map_location='cpu',weights_only=True)
             c=ck['calibration'];pred=joined(m)
@@ -524,6 +564,7 @@ def verify_calibration_artifact(root,parent_root,selection,bank,digest,manifest,
             expected=scale_intervals(torch.as_tensor(pred),factors).numpy()
             require(np.array_equal(pred[...,1],adjusted[...,1]) and
                     np.allclose(adjusted,expected,rtol=1e-6,atol=1e-7),'Intervalli calibrati incoerenti.')
+        # 2) Ricostruisce le predizioni dell'ensemble, ne ricalcola i fattori conformali e verifica gli intervalli calibrati.
         members=sorted(selection['finalists'])
         ens_pred=joined('ensemble')
         expected_ens=combine_raw_predictions([joined(m) for m in members], ensemble_cal['weights'])
@@ -537,6 +578,7 @@ def verify_calibration_artifact(root,parent_root,selection,bank,digest,manifest,
         require(np.array_equal(ens_pred[...,1],ens_adjusted[...,1]) and
                 np.allclose(ens_adjusted,expected_ens_adj,rtol=1e-6,atol=1e-7),
                 'Intervalli ensemble calibrati incoerenti.')
+        # 3) Ricalcola la banca dei quantili residui Ridge e ne verifica l'uguaglianza esatta con `ridge_calibration.json`.
         point=joined('ridge_history_point')[...,1]
         recomputed=ridge_calibration_bank(dict(y=y,valid=valid,last=last),point,fit=bank['fit'],
                         parent_digest=sha256(parent_root/'ridge.json'),selection_digest=digest)
@@ -567,6 +609,7 @@ def verify_calibration_metric_table(root, selection, manifest, bank, *, ensemble
     names+=['ridge_history_point','ridge_history_oof','ridge_history_calibrated']
     keys=('ids','y','valid','last','area','climate','days')
     rows=[]
+    # Apre l'NPZ congelato, controlla l'insieme esatto degli array e verifica ID, aree e trasformazioni su `selection` e `calibration`.
     with np.load(root/'calibration_predictions.npz',allow_pickle=False) as z:
         require(set(z.files)=={r+'__'+k for r in roles for k in (*keys,*names)},
                 'Contenuto NPZ calibration incompleto o inatteso.')
@@ -581,6 +624,7 @@ def verify_calibration_metric_table(root, selection, manifest, bank, *, ensemble
             seen.update(ids)
             require(sorted(set(pop['area'].tolist()))==expected['areas'],
                     'Aree selection/calibration diverse dal manifest.')
+            # Verifica la coerenza delle predizioni calibrate dei finalisti, dell'ensemble e di `ridge_history_calibrated`.
             for m,k in factors.items():
                 raw=z[role+'__'+m];adj=z[role+'__'+m+'_calibrated']
                 expected_adj=scale_intervals(torch.as_tensor(raw),k).numpy()
@@ -604,6 +648,7 @@ def verify_calibration_metric_table(root, selection, manifest, bank, *, ensemble
                                     point+np.asarray(bank['offsets']),point)
             require(np.allclose(z[role+'__ridge_history_calibrated'],ridge_expected,rtol=1e-10,atol=1e-12),
                     'Forecast Ridge calibrato incoerente con la banca.')
+            # Ricalcola tutte le metriche stratificate E.3.2 per ogni endpoint e ruolo.
             for name in names:
                 kind='point_only' if name in POINT_ONLY else 'probabilistic'
                 summary,_=summarize(pop['y'],z[role+'__'+name],pop['valid'],pop['last'],
@@ -629,6 +674,7 @@ def verify_calibration_metric_table(root, selection, manifest, bank, *, ensemble
 
 
 def ridge_calibration_bank(data, point, *, fit, parent_digest, selection_digest):
+    # Stima sulla partizione `calibration` i quantili empirici [0.1, 0.5, 0.9] dei residui Ridge per ciascuno dei 3 step x 3 indici VI.
     y=np.asarray(data['y'],dtype=np.float64); valid=np.asarray(data['valid'],dtype=bool)
     last=np.asarray(data['last'],dtype=np.float64); point=np.asarray(point,dtype=np.float64)
     require(y.shape==valid.shape==point.shape and y.shape[1:]==(3,3) and last.shape==(len(y),3)
@@ -636,6 +682,7 @@ def ridge_calibration_bank(data, point, *, fit, parent_digest, selection_digest)
     offsets=np.zeros((3,3,3)); counts=np.zeros((3,3),dtype=int)
     for h in range(3):
         for j in range(3):
+            # Include solo le osservazioni con target valido e ancora di persistenza finita (coerente con CONVENTIONS).
             m=valid[:,h,j]&np.isfinite(last[:,j]); require(m.any(),'Residui calibration assenti.')
             offsets[h,j]=np.quantile(y[m,h,j]-point[m,h,j],[.1,.5,.9]); counts[h,j]=m.sum()
     return dict(quantiles=[.1,.5,.9],offsets=offsets.tolist(),counts=counts.tolist(),fit=fit,
