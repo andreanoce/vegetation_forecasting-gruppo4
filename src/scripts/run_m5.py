@@ -1,4 +1,3 @@
-"""M5 opzionale: fine-tuning climatico interno, mai routing ufficiale."""
 from __future__ import annotations
 
 import argparse
@@ -29,6 +28,7 @@ MODELS=('general',*VARIANTS)
 
 
 def m5_eligible(rows,pops,p):
+    """Climi ammissibili per lo stage M5."""
     cfg=next(s for s in p['stages'] if s['id']=='M5');out={}
     for climate in cfg['climates']:
         rs=[r for r in rows if r['climate']==climate]
@@ -41,6 +41,7 @@ def m5_eligible(rows,pops,p):
 
 
 def recipe(summary,climate,seed,eligible,p):
+    """Ricetta di un run M5 per clima e seed."""
     cfg=next(s for s in p['stages'] if s['id']=='M5')
     require('cnn_grud' in summary['finalists'] and climate in eligible and seed in (42,43,44),'M5 non ammissibile.')
     return dict(id=f'{climate}_seed{seed}',stage='M5',climate=climate,seed=seed,epochs=cfg['epochs'],lr=cfg['lr'],wd=cfg['weight_decay'],
@@ -48,12 +49,14 @@ def recipe(summary,climate,seed,eligible,p):
 
 
 def cmd(path,r,evidence):
+    """Comando per lanciare il fine-tuning di un run M5."""
     return [sys.executable,'-m','src.scripts.finetune','--base-ckpt',r['parent'],'--climate',r['climate'],'--seed',str(r['seed']),
             '--epochs',str(r['epochs']),'--lr',str(r['lr']),'--wd',str(r['wd']),'--device',evidence.c['device'],
             '--batch',str(evidence.c['batch']),'--val-batch',str(evidence.c['val_batch']),'--limit','0','--run-dir',str(path)]
 
 
 def subset_population(pop,climate,same):
+    """Sottoinsieme della popolazione dentro o fuori un clima."""
     select=(pop['climate']==climate)==same
     out={k:v[select] for k,v in pop.items() if isinstance(v,np.ndarray)}
     out['provenance']=dict(pop['provenance'],n_windows=len(out['ids']),ids_sha256=hash_ids(out['ids']))
@@ -61,6 +64,7 @@ def subset_population(pop,climate,same):
 
 
 def verify_run(folder,r,evidence):
+    """Verifica un run M5 completato."""
     c=evidence.c;stats,pops,roles,rows=evidence.populations(0);parent=f.external_file(r['parent']);base=load_fixed_checkpoint(parent)
     require(base['args']['seed']==r['seed'] and base['name']=='cnn_grud' and not base['debug'],'Parent M5 non conforme.')
     info=read_json(folder/'finetune.json');settings=info['settings'];n=r['support']['fit'];steps=math.ceil(n/c['batch'])*r['epochs']
@@ -103,6 +107,7 @@ def verify_run(folder,r,evidence):
 
 
 def execute(campaign,out,*,execute_m5=False,retry_reason=None):
+    """Esegue lo stage M5."""
     require(execute_m5,'M5 opzionale richiede consenso esplicito, prima del freeze.')
     root = root_path(campaign)
     with exclusive(root, lock_name=ORDER_LOCK):
@@ -111,6 +116,7 @@ def execute(campaign,out,*,execute_m5=False,retry_reason=None):
 
 
 def _execute_before_selection(root, out, *, retry_reason):
+    """Esegue i run M5 prima del freeze della selezione."""
     summary=verify_completed_campaign(root/SUMMARY);c,p=open_campaign(root)
     require('cnn_grud' in summary['finalists'],'CNN-GRU-D non finalista: M5 non previsto.')
     out=Path(out).expanduser().resolve()
@@ -164,6 +170,7 @@ def _execute_before_selection(root, out, *, retry_reason):
 
 
 def main():
+    """Legge gli argomenti e avvia M5."""
     p=argparse.ArgumentParser(description=__doc__,allow_abbrev=False);p.add_argument('--campaign',required=True,type=Path);p.add_argument('--run-dir',required=True,type=Path)
     p.add_argument('--execute-m5',action='store_true');p.add_argument('--retry-reason');a=p.parse_args();execute(a.campaign,a.run_dir,execute_m5=a.execute_m5,retry_reason=a.retry_reason)
 

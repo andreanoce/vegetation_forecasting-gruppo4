@@ -46,7 +46,7 @@ METRIC_LABELS: dict[str, str] = {
 }
 
 def _safe_float(val: Any) -> float:
-    """Converte scalari o None in float (restituendo NaN se mancante/non numerico)."""
+    """Converte in float, NaN se il valore manca."""
     if val is None:
         return float("nan")
     try:
@@ -56,13 +56,14 @@ def _safe_float(val: Any) -> float:
 
 
 def _to_numpy(arr: Any, dtype: Any | None = None) -> np.ndarray:
-    """Converte in sicurezza PyTorch Tensor, ndarray o liste in np.ndarray."""
+    """Converte tensor, array o liste in array NumPy."""
     if hasattr(arr, "detach"):
         arr = arr.detach().cpu().numpy()
     return np.asarray(arr, dtype=dtype) if dtype is not None else np.asarray(arr)
 
 
 def _metric_label(metric: str) -> str:
+    """Etichetta leggibile di una metrica."""
     return METRIC_LABELS.get(metric, metric.upper())
 
 
@@ -72,7 +73,7 @@ def _finalize_figure(
     dpi: int = 300,
     close: bool = True,
 ) -> Path | None:
-    """Salva la figura su disco (se save_path è valorizzato) e libera la memoria."""
+    """Salva la figura se richiesto e la chiude."""
     saved: Path | None = None
     if save_path is not None:
         saved = Path(save_path)
@@ -87,7 +88,7 @@ def _as_comparison_df(
     data: Union[pd.DataFrame, Sequence[Union[str, Path, Mapping[str, Any]]]],
     metrics: Sequence[str],
 ) -> pd.DataFrame:
-    """Normalizza in DataFrame sia una tabella già pronta sia una sequenza di report/JSON."""
+    """Restituisce i dati di confronto come DataFrame."""
     if "crps_quantile_approx" in metrics:
         raise ValueError("Alias storico rimosso; scegliere wis oppure crps.")
     if isinstance(data, pd.DataFrame):
@@ -108,7 +109,7 @@ def _plot_grouped_bars(
     title: str,
     ref_line: tuple[float, str] | None = None,
 ) -> None:
-    """Disegna barre raggruppate per (split x model) in puro Matplotlib senza warning di Seaborn."""
+    """Disegna barre raggruppate per split e modello."""
     if df.duplicated(["split", "model"]).any():
         raise ValueError("Confronto ambiguo: piu' report per modello e split. Selezionare un run.")
     splits = list(dict.fromkeys(df["split"].astype(str).tolist()))
@@ -183,10 +184,7 @@ def plot_model_comparison(
     dpi: int = 300,
     close: bool = True,
 ) -> Path | None:
-    """
-    Grafico a barre raggruppate per confrontare più modelli sugli split (es. val_id, ood_s, ood_t)
-    su una singola metrica (es. 'rmse', 'mase', 'crps', 'pinball_loss').
-    """
+    """Grafico a barre di confronto tra modelli su una metrica."""
     df = _as_comparison_df(data, metrics=(metric,))
     if df.empty or metric not in df.columns:
         raise ValueError(f"Impossibile generare il confronto: metrica '{metric}' assente o DataFrame vuoto.")
@@ -221,10 +219,7 @@ def plot_horizon_degradation(
     dpi: int = 300,
     close: bool = True,
 ) -> Path | None:
-    """
-    Mostra l'andamento della metrica da step_1 a step_3 separatamente per ogni indice
-    (NDVI, GNDVI, EVI) e per la media complessiva (overall).
-    """
+    """Andamento della metrica sugli step di previsione per ogni indice."""
     if report_schema(report) != METRIC_SCHEMA:
         raise ValueError("Grafico per orizzonte: report E.3.2 versionato richiesto.")
     if metric not in report.get("overall", {}):
@@ -320,10 +315,7 @@ def plot_climate_breakdown(
     dpi: int = 300,
     close: bool = True,
 ) -> Path | None:
-    """
-    Grafico a barre orizzontali ordinato per classe climatica di Köppen, con conteggio campioni
-    e linea verticale di riferimento sulla media complessiva (utile per analizzare ood_s).
-    """
+    """Metrica per classe climatica, con la media complessiva come riferimento."""
     if report_schema(report) != METRIC_SCHEMA:
         raise ValueError("Grafico climatico: report E.3.2 versionato richiesto.")
     by_climate = report.get("by_climate", {})
@@ -405,15 +397,7 @@ def plot_calibration_summary(
     dpi: int = 300,
     close: bool = True,
 ) -> Path | None:
-    """
-    Grafico affiancato di calibrazione probabilistica:
-      - Pannello sinistro: PICP (Coverage empirica rispetto al target nominale 0.80)
-      - Pannello destro:   MPIW (ampiezza media dell'intervallo [q10, q90])
-
-    Accetta:
-      - un singolo report (confronta overall + NDVI/GNDVI/EVI), oppure
-      - un DataFrame / lista di report (confronta modelli su val_id, ood_s, ood_t).
-    """
+    """Copertura e ampiezza degli intervalli a confronto."""
     if isinstance(data, Mapping):
         if report_schema(data) != METRIC_SCHEMA or data.get("metadata", {}).get("forecast_kind") != "probabilistic":
             raise ValueError("Calibrazione richiede report probabilistico E.3.2.")
@@ -481,21 +465,14 @@ def plot_reliability_diagram(
     dpi: int = 300,
     close: bool = True,
 ) -> Path | None:
-    """
-    Reliability Diagram (calibrazione marginale per singolo quantile):
-    confronta il livello nominale q_k (asse X) con la copertura empirica P(y <= y_hat_{q_k})
-    (asse Y) rispetto alla diagonale ideale y = x.
-
-    Accetta:
-      - un singolo report (mostra Overall + NDVI/GNDVI/EVI), oppure
-      - una sequenza di report o percorsi JSON (confronta più modelli/split).
-    """
+    """Diagramma di affidabilita' dei quantili."""
     curves: list[tuple[str, np.ndarray, np.ndarray, float, bool]] = []
 
     def _extract_curve(
         slice_dict: Mapping[str, Any],
         q_vals: Sequence[float],
     ) -> tuple[np.ndarray, np.ndarray, float] | None:
+        """Estrae la copertura empirica per ogni quantile."""
         q_arr = np.asarray(q_vals, dtype=np.float64)
         emp = np.array(
             [
@@ -632,14 +609,7 @@ def plot_forecast_examples(
     dpi: int = 300,
     close: bool = True,
 ) -> Path | None:
-    """
-    Griglia qualitativa (n_examples x 3 indici) che mostra per ciascuna finestra:
-      - ultimo valore clear-sky storico (t = 0, se disponibile)
-      - valori reali futuri y_true (escludendo eventuali target mascherati)
-      - mediana prevista q50 e banda di incertezza ombreggiata [q_low, q_high]
-
-    Parametro `selection`: 'random', 'best' (MAE minore) o 'worst' (MAE maggiore).
-    """
+    """Griglia di esempi di previsione con valori reali e intervalli."""
     yt = _to_numpy(y_true, dtype=np.float64)            # (N, H, C)
     yp = _to_numpy(y_pred, dtype=np.float64)            # (N, H, C, Q)
     if yt.ndim != 3 or yp.ndim != 4 or yp.shape[:3] != yt.shape:
@@ -827,13 +797,7 @@ def generate_all_report_plots(
     n_examples: int = 4,
     dpi: int = 300,
 ) -> dict[str, Path]:
-    """
-    Genera e salva in `output_dir` l'intera suite di grafici diagnostici per un singolo report:
-      - curve di degrado per orizzonte (per ciascuna metrica in `horizon_metrics`)
-      - breakdown per classe climatica di Köppen (se presente nel report)
-      - riepilogo calibrazione probabilistica (PICP + MPIW)
-      - esempi qualitativi di serie temporali con banda [q_low, q_high] (se presenti le predizioni)
-    """
+    """Genera e salva tutti i grafici di un report."""
     out_dir = Path(output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 

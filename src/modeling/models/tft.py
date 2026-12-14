@@ -1,10 +1,3 @@
-"""tft: architettura di Gabriele Di Marzio (dbc403f6).
-
-Adattamento A.5.1a: input del Data Contract, teste residuali con ultimo valore
-normalizzato comune, trainer condiviso in src.modeling.training.
-Le scelte architetturali restano candidate sperimentali.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -28,24 +21,26 @@ SEED = 42
 N_VI = 3
 
 
-
 class GateAddNorm(nn.Module):
-    """dropout -> GLU -> somma con lo skip -> LayerNorm. Il GLU puo' "spegnere" il blocco."""
+    """Gate GLU, somma con lo skip e LayerNorm."""
 
     def __init__(self, d_in: int, d: int, dropout: float):
+        """Crea dropout, GLU e normalizzazione."""
         super().__init__()
         self.drop = nn.Dropout(dropout)
         self.glu = nn.Linear(d_in, 2 * d)
         self.norm = nn.LayerNorm(d)
 
     def forward(self, x, skip):
+        """Applica gate, somma residuale e normalizzazione."""
         return self.norm(skip + F.glu(self.glu(self.drop(x)), dim=-1))
 
 
 class GRN(nn.Module):
-    """Gated Residual Network: Linear -> ELU -> Linear -> GateAddNorm con skip."""
+    """Gated Residual Network."""
 
     def __init__(self, d_in: int, d_hidden: int, d_out: int, dropout: float):
+        """Crea gli strati lineari, lo skip e il gate."""
         super().__init__()
         self.skip = nn.Linear(d_in, d_out) if d_in != d_out else nn.Identity()
         self.fc1 = nn.Linear(d_in, d_hidden)
@@ -53,20 +48,20 @@ class GRN(nn.Module):
         self.gate = GateAddNorm(d_hidden, d_out, dropout)
 
     def forward(self, x):
+        """Applica la GRN all'input."""
         return self.gate(self.fc2(F.elu(self.fc1(x))), self.skip(x))
 
 
 def per_variable(x, w, b):
-    """Una Linear diversa per ogni variabile: x (B,T,V,i), w (V,i,o), b (V,o) -> (B,T,V,o)."""
+    """Applica uno strato lineare diverso a ogni variabile."""
     return torch.einsum("btvi,vio->btvo", x, w) + b
 
 
 class VariableGRNs(nn.Module):
-    """Una GRN (d -> d) indipendente per ogni variabile, calcolate tutte insieme.
-    Lo strato interno e' piccolo (d/4): basta per trasformare UNA variabile e tiene basso il
-    numero di parametri (con d x d sarebbero ~640k solo qui, su 39 variabili)."""
+    """Una GRN indipendente per ogni variabile."""
 
     def __init__(self, n_var: int, d: int, dropout: float):
+        """Crea i pesi delle GRN di tutte le variabili."""
         super().__init__()
         dh = max(8, d // 4)
         init = lambda *s: nn.Parameter(torch.randn(*s) / s[-2] ** 0.5)
@@ -77,29 +72,32 @@ class VariableGRNs(nn.Module):
         self.norm = nn.LayerNorm(d)
 
     def forward(self, x):                                    # (B, T, V, d)
+        """Applica a ogni variabile la sua GRN."""
         h = per_variable(F.elu(per_variable(x, self.w1, self.b1)), self.w2, self.b2)
         return self.norm(x + F.glu(per_variable(self.drop(h), self.wg, self.bg), dim=-1))
 
 
 class VariableSelection(nn.Module):
-    """Pesi softmax sulle variabili (da una GRN su tutte insieme) * GRN di ogni variabile."""
+    """Selezione delle variabili con pesi softmax."""
 
     def __init__(self, n_var: int, d: int, dropout: float):
+        """Crea la rete di selezione e le GRN per variabile."""
         super().__init__()
         # strato interno piccolo come in pytorch-forecasting: l'ingresso e' gia' n_var * d
         self.select = GRN(n_var * d, min(d, n_var), n_var, dropout)
         self.grns = VariableGRNs(n_var, d, dropout)
 
     def forward(self, emb):                                  # (B, T, V, d)
+        """Combina le variabili pesate e restituisce anche i pesi."""
         w = torch.softmax(self.select(emb.flatten(-2)), dim=-1)          # (B, T, V)
         return (w.unsqueeze(-1) * self.grns(emb)).sum(-2), w           # (B, T, d)
 
 
 class InterpretableAttention(nn.Module):
-    """Multi-head attention del TFT: query/key per head, valori CONDIVISI tra le head e
-    media delle head, cosi' i pesi medi si leggono come importanza dei giorni."""
+    """Attenzione multi-head con valori condivisi tra le head."""
 
     def __init__(self, d: int, heads: int, dropout: float):
+        """Crea le proiezioni di query, key e value."""
         super().__init__()
         assert d % heads == 0, "hidden deve essere divisibile per heads"
         self.h, self.dk = heads, d // heads
@@ -110,6 +108,7 @@ class InterpretableAttention(nn.Module):
         self.drop = nn.Dropout(dropout)
 
     def forward(self, query, keys, allowed):    # (B,Q,d), (B,K,d), allowed (B,Q,K) bool
+        """Calcola l'attenzione e restituisce output e pesi medi."""
         B, Q, K = query.size(0), query.size(1), keys.size(1)
         q = self.q(query).view(B, Q, self.h, self.dk).transpose(1, 2)     # (B, h, Q, dk)
         k = self.k(keys).view(B, K, self.h, self.dk).transpose(1, 2)      # (B, h, K, dk)
@@ -121,20 +120,20 @@ class InterpretableAttention(nn.Module):
 
 
 def days_since_observed(m: torch.Tensor) -> torch.Tensor:
-    """m (B,T,V) 1 = osservato -> giorni dall'ultima osservazione (0 se osservato oggi;
-    t+1 se l'indice non e' ancora mai stato osservato)."""
+    """Giorni dall'ultima osservazione di ogni indice."""
     t = torch.arange(m.size(1), device=m.device, dtype=m.dtype).view(1, -1, 1).expand_as(m)
     last = torch.where(m > 0, t, torch.full_like(t, -1)).cummax(dim=1).values
     return torch.where(last >= 0, t - last, t + 1)
 
 
-
 class TFT(nn.Module):
+    """Temporal Fusion Transformer per la previsione dei quantili."""
     name = NAME
     output_is_normalized = True      # contratto di src.evaluation.evaluate_model
 
     def __init__(self, feature_names: list[str], scaler: ArcsinhScaler, hidden=64, heads=1,
                  dropout=0.1, n_steps=3):
+        """Costruisce embedding, selezione variabili, LSTM, attenzione e testa."""
         super().__init__()
         d = hidden
         self.ablation = "none"
@@ -169,10 +168,12 @@ class TFT(nn.Module):
         self.interp: dict = {}
 
     def _feat_to_target_scale(self, x):
+        """Porta gli indici dalla scala delle feature a quella dei target."""
         raw = torch.sinh(x) * self.f_std + self.f_mean
         return torch.asinh((raw - self.t_mean) / self.t_std)
 
     def forward(self, b: dict) -> torch.Tensor:
+        """Predice i quantili normalizzati dei tre step."""
         b = adapt_daily_batch(mask_features(b, self.ablation))
         hist, fut = b["history"], b["future"]
         h_pad, f_pad = b["history_padding"], b["future_padding"]   # True = giorno aggiunto
@@ -228,8 +229,8 @@ class TFT(nn.Module):
         return q                                             # (B, 3, 3, 3)
 
 
-
 def build_parser(ap: argparse.ArgumentParser | None = None) -> argparse.ArgumentParser:
+    """Aggiunge al parser gli iperparametri del modello."""
     ap = ap or argparse.ArgumentParser()
     ap.add_argument("--epochs", type=int, default=20)
     ap.add_argument("--patience", type=int, default=4, help="epoche senza miglioramento prima di fermarsi")
@@ -249,6 +250,7 @@ def build_parser(ap: argparse.ArgumentParser | None = None) -> argparse.Argument
 
 
 def build_model(feature_names, scaler, hp: dict) -> TFT:
+    """Costruisce il modello dagli iperparametri."""
     model = TFT(feature_names, scaler, hidden=hp.get("hidden", 64), heads=hp.get("heads", 1),
                 dropout=hp.get("dropout", 0.1))
     return configure_model(model, NAME, hp)

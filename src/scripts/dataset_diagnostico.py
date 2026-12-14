@@ -1,5 +1,3 @@
-"""Controlli sui metadati dei dataset e verifica numerica opzionale del solo fit."""
-
 import argparse
 from collections import Counter
 from datetime import date
@@ -17,6 +15,7 @@ SPLITS = ("train", "val_id", "ood_s", "ood_t")
 
 
 def metadata_counts(files):
+    """Conta le finestre per split leggendo i metadati."""
     counts = Counter()
     for path in files:
         for record in read_area_metadata(path):
@@ -30,6 +29,7 @@ def metadata_counts(files):
 
 
 def fit_counts(files, root, scaler):
+    """Conta le finestre della partizione di fit."""
     counts = Counter()
     seen = set()
     policy = SplitPolicy()
@@ -60,6 +60,7 @@ def fit_counts(files, root, scaler):
 
 
 def main() -> None:
+    """Stampa il riepilogo diagnostico del dataset."""
     ap = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     ap.add_argument("--split", choices=(*SPLITS, "all"), default="all")
     ap.add_argument("--transform", action="store_true", help="Controllo numerico del fit, solo con --split train.")

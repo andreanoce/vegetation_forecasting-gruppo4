@@ -1,4 +1,3 @@
-"""Ingresso comune P.5.2: riusa la pipeline integrata, non implementa trainer o metriche."""
 from __future__ import annotations
 
 import argparse
@@ -18,6 +17,7 @@ from src.protocol.pipeline import (
 
 
 def parse_args(argv=None):
+    """Legge gli argomenti da riga di comando."""
     ap = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     ap.add_argument('--mode', choices=('check', 'pipeline', 'train', 'eval', 'predict'), default='check')
     ap.add_argument('--model', choices=(*MODEL_CHOICES, 'all'), default=None)
@@ -70,6 +70,7 @@ def parse_args(argv=None):
 
 
 def main(argv=None):
+    """Esegue la pipeline nella modalita' richiesta."""
     args = parse_args(argv)
     if args.dry_run:
         if args.mode == 'check':

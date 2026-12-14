@@ -1,4 +1,3 @@
-"""Ensemble convesso di quantili in scala originale (Vincentization)."""
 from __future__ import annotations
 
 from typing import Any, Mapping, Sequence
@@ -18,7 +17,7 @@ def validate_weights(
     n_members: int,
     weights: Sequence[float] | None = None,
 ) -> tuple[float, ...]:
-    """Valida e restituisce pesi convessi (non negativi, somma unitaria)."""
+    """Controlla che i pesi siano non negativi e sommino a 1."""
     if type(n_members) is not int or n_members < 2:
         raise ValueError(f"Un ensemble richiede almeno 2 membri, ricevuti: {n_members}.")
     if weights is None:
@@ -42,10 +41,7 @@ def combine_raw_predictions(
     predictions: Sequence[np.ndarray | torch.Tensor],
     weights: Sequence[float] | None = None,
 ) -> np.ndarray | torch.Tensor:
-    """Combina predizioni raw (N, 3, 3, 3) con media convessa sui quantili.
-
-    Utility condivisa tra `EnsembleModel.forward()` e le verifiche offline su NPZ.
-    """
+    """Media pesata dei quantili di piu' modelli."""
     n_members = len(predictions)
     w = validate_weights(n_members, weights)
 
@@ -80,12 +76,7 @@ def combine_raw_predictions(
 
 
 class EnsembleModel(nn.Module):
-    """Combina K modelli probabilistici mediando i quantili in scala originale.
-
-    Compatibile con `evaluate_model`, `CalibratedModel` (che salta la
-    denormalizzazione quando `output_is_normalized = False`) e con membri che
-    usano ablation diverse (`mask_features` opera sempre su copie del batch).
-    """
+    """Ensemble che media i quantili di piu' modelli in scala originale."""
 
     name = NAME
     output_is_normalized = False
@@ -99,6 +90,7 @@ class EnsembleModel(nn.Module):
         *,
         name: str = NAME,
     ) -> None:
+        """Salva membri, scaler e pesi dell'ensemble."""
         super().__init__()
         if not isinstance(members, Sequence) or len(members) < 2:
             raise ValueError("EnsembleModel richiede una sequenza di almeno 2 modelli.")
@@ -123,7 +115,7 @@ class EnsembleModel(nn.Module):
         self.register_buffer("weights", torch.tensor(w, dtype=torch.float32))
 
     def forward(self, batch: Mapping[str, Any]) -> torch.Tensor:
-        """Restituisce quantili raw validati di shape (B, 3, 3, 3)."""
+        """Predizione dell'ensemble (B, 3, 3, 3)."""
         if "history_seq" in batch:
             batch_size: int | None = int(batch["history_seq"].shape[0])
         elif "last_clear_target_raw" in batch:

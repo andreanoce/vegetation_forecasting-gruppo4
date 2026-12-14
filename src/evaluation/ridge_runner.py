@@ -1,4 +1,3 @@
-"""Esegue la baseline Ridge su fit e selection fissi."""
 from __future__ import annotations
 import json
 from pathlib import Path
@@ -15,7 +14,7 @@ from src.evaluation.endpoints import RIDGE_NAMES as NAMES
 
 
 def extract(dataset, *, fit=False):
-    """Accesso alle finestre gia' validate dalla Foundation, non nuova lettura NPZ."""
+    """Estrae feature e target Ridge dalle finestre del dataset."""
     from src.preprocessing.contracts import dataset_indices, dataset_provenance
     root, idx = dataset_indices(dataset)
     if root.split not in (('train',) if fit else ('train_val',)):
@@ -40,12 +39,14 @@ def extract(dataset, *, fit=False):
 
 
 def runner_sha256():
+    """Hash di questo file."""
     from src.core.artifacts import sha256
 
     return sha256(Path(__file__))
 
 
 def execute(a):
+    """Addestra, valuta e salva la sessione Ridge."""
     from src.protocol.inputs import prepare_scaler
     from src.evaluation.artifact_validation import check_prediction
     from src.core.artifacts import sha256, write_json

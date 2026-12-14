@@ -1,4 +1,3 @@
-"""Verifica tabelle, supporti, hash e riproducibilita' del postprocessing P.5.4."""
 from __future__ import annotations
 
 import argparse
@@ -18,6 +17,7 @@ from src.evaluation.report_schema import METRIC_SCHEMA, WINDOW_COUNT_FIELDS, WIN
 
 
 def verify(root):
+    """Verifica una sessione di valutazione avanzata."""
     root = Path(root).resolve()
     s = read_json(root/'session.json')
     legacy = s.get('schema') == 'greenearthnet.advanced_evaluation.v1' and 'metric_schema' not in s
@@ -130,6 +130,7 @@ def verify(root):
 
 
 def main():
+    """Legge gli argomenti e avvia la verifica."""
     p = argparse.ArgumentParser(description=__doc__,allow_abbrev=False)
     p.add_argument('--run-dir',type=Path,required=True)
     p.add_argument('--repeat',type=Path)

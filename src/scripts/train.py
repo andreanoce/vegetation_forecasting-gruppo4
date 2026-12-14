@@ -1,8 +1,3 @@
-"""Entry point provvisorio A.5.1a; il preprocessing resta in src/preprocessing.
-
-Training e debug solo sulle partizioni interne (fit / train_val). Estensioni: reservation
-della meta' calibration della validation e fine-tuning climatico a budget fisso.
-"""
 from __future__ import annotations
 
 import argparse
@@ -20,6 +15,7 @@ OFFICIAL = ("val_id", "ood_s", "ood_t")
 
 
 def parse_args():
+    """Legge gli argomenti da riga di comando, inclusi quelli del modello."""
     pre = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
     pre.add_argument("--model", choices=AVAILABLE_MODELS, default="cnn_grud")
     module = load_model_module(pre.parse_known_args()[0].model)
@@ -87,6 +83,7 @@ def parse_args():
 
 
 def main():
+    """Avvia training e valutazione."""
     execute(parse_args())
 
 

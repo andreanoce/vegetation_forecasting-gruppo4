@@ -1,4 +1,3 @@
-"""Controlla artefatti Ridge, reload esatto e popolazioni appaiate con P.5.2."""
 from __future__ import annotations
 import argparse
 from pathlib import Path
@@ -15,6 +14,7 @@ from src.protocol.inputs import INTERNAL as SPLITS
 
 
 def main():
+    """Verifica una sessione Ridge."""
     p=argparse.ArgumentParser(description=__doc__,allow_abbrev=False)
     p.add_argument('--run-dir',type=Path,required=True)
     p.add_argument('--reload',type=Path)

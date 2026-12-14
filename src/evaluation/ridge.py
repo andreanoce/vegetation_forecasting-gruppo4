@@ -1,4 +1,3 @@
-"""P.5.3: Ridge residuale in scala originale, feature causali e banca OOF fit-only."""
 from __future__ import annotations
 
 from collections import Counter
@@ -22,7 +21,7 @@ FEATURES = {'history': H, 'weather_future': W}
 
 
 def summarize(x):
-    """Media osservata e quota mancante; non usare riempimento futuro."""
+    """Media dei valori osservati e quota di mancanti."""
     valid = np.isfinite(x)
     n = valid.sum(axis=0)
     if not len(x):
@@ -33,11 +32,7 @@ def summarize(x):
 
 
 def window_features(history, future, history_mask, future_mask, positions):
-    """Solo input validati da RawWindow; nessuna etichetta, data futura o clima.
-
-    La Foundation verifica timeline giornaliera consecutiva: le differenze di
-    posizione equivalgono a giorni. Replica H e HM+W_F di A.5.2.3/6.
-    """
+    """Calcola le feature Ridge di una finestra."""
     h, f = np.asarray(history), np.asarray(future)
     hm, fm = np.asarray(history_mask), np.asarray(future_mask)
     pos = np.asarray(positions)
@@ -69,6 +64,7 @@ def window_features(history, future, history_mask, future_mask, positions):
 
 
 def checked_arrays(x, last, y=None, valid=None):
+    """Converte e controlla gli array di input della Ridge."""
     x, last = np.asarray(x, dtype=np.float64), np.asarray(last, dtype=np.float64)
     require(x.ndim == 3 and x.shape[1] == 3 and x.shape[2] in (len(H), len(W))
             and last.shape == (len(x), 3) and len(x)>0 and not np.isinf(x).any()
@@ -82,12 +78,7 @@ def checked_arrays(x, last, y=None, valid=None):
 
 
 def fit_ridge(x, last, y, valid):
-    """Tre regressioni multi-output; maschere per indice, intercept non penalizzato.
-
-    Standardizzazione stimata solo sulle righe del training del fold; le NaN
-    sono imputate con media del training (zero dopo centering). Per target
-    mancanti, fit per indice sui soli residui validi. Snapshot ufficiale completo.
-    """
+    """Addestra le regressioni Ridge, una per indice."""
     x, last, y, valid = checked_arrays(x, last, y, valid)
     n, _, d = x.shape
     fallback = np.empty(3)
@@ -126,7 +117,7 @@ def fit_ridge(x, last, y, valid):
 
 
 def predict_point(model, x, last):
-    """Forward non supervisionato; se manca l'anchor, fallback esatto alla media fit."""
+    """Predizione puntuale della Ridge."""
     x, last = checked_arrays(x, last)
     n, _, d = x.shape
     mu, sd, beta, bias, fallback = (np.asarray(model[k], dtype=np.float64) for k in
@@ -143,7 +134,7 @@ def predict_point(model, x, last):
 
 
 def spatial_folds(areas):
-    """Stesso bilanciamento greedy di A.5.2.3, nessuna etichetta consultata."""
+    """Divide le aree in fold spaziali bilanciati."""
     a = np.asarray(areas, dtype=str)
     sizes = Counter(a.tolist())
     require(len(sizes)>=3, 'OOF richiede almeno tre aree fit.')
@@ -156,11 +147,12 @@ def spatial_folds(areas):
 
 
 def hash_ids(ids):
+    """Hash della lista di ID."""
     return hashlib.sha256(''.join(str(i)+'\n' for i in ids).encode()).hexdigest()
 
 
 def fit_oof(x, last, y, valid, areas, ids):
-    """Ogni residuo proviene da un modello che non ha visto l'area della finestra."""
+    """Calcola i residui out-of-fold per area."""
     x, last, y, valid = checked_arrays(x, last, y, valid)
     areas, ids = np.asarray(areas, dtype=str), np.asarray(ids, dtype=str)
     require(areas.shape == ids.shape == (len(x),) and len(set(ids)) == len(x), 'ID o aree non validi.')
@@ -188,6 +180,7 @@ def fit_oof(x, last, y, valid, areas, ids):
 
 
 def predict_quantiles(model, x, last, bank=None):
+    """Predizione dei quantili: punto Ridge piu' offset dei residui."""
     point = predict_point(model, x, last)
     offsets = np.zeros((3, 3, 3)) if bank is None else np.asarray(bank['offsets'], dtype=np.float64)
     require(offsets.shape == (3, 3, 3) and np.isfinite(offsets).all() and (np.diff(offsets, axis=-1)>=0).all()

@@ -1,6 +1,3 @@
-"""Specializzazione climatica CNN-GRU-D: adattamento di Modelli/finetune.py
-(commit dbc403f6). Confronti a budget fisso; solo fit e selection interne.
-"""
 from __future__ import annotations
 
 import copy
@@ -19,18 +16,14 @@ from src.protocol.advanced_protocol import (reconstruct_fit, reconstruct_validat
     matched_training_sets, climate_subset, require_general_checkpoint, file_sha256)
 
 
-
 def freeze_encoder(model):
+    """Congela CNN ed encoder del modello."""
     for block in (model.cnn, model.encoder):
         block.requires_grad_(False)
 
 
 def train_variant(model, name, train, selection, scaler, parent, parent_sha, args, device, out):
-    """Riusa run_epoch, la loss, le protezioni e il salvataggio comuni.
-
-    Niente scheduler/early stopping: budget fisso e LR costante in tutte le
-    varianti. La validazione e' solo diagnostica, non seleziona il checkpoint.
-    """
+    """Addestra una variante di fine-tuning con budget fisso."""
     set_seed(args.seed)
     loader = make_loader(train, args.batch, shuffle=True, seed=args.seed)
     parameters = [p for p in model.parameters() if p.requires_grad]
@@ -76,6 +69,7 @@ def train_variant(model, name, train, selection, scaler, parent, parent_sha, arg
 
 
 def execute(args):
+    """Esegue il fine-tuning climatico e ne valuta le varianti."""
     from src.evaluation.service import evaluate_and_save
     from src.modeling.checkpoints import checkpoint_info
     from src.modeling.integrated import safe_run_dir

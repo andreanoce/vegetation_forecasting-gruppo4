@@ -1,4 +1,3 @@
-"""Verifica una sessione Ridge interna da artefatti esportati."""
 from __future__ import annotations
 
 import csv
@@ -13,11 +12,13 @@ from src.protocol.inputs import INTERNAL as SPLITS
 
 
 def same_population(a, b):
+    """Verifica che due popolazioni coincidano."""
     require(a[0]==b[0] and np.array_equal(a[1],b[1],equal_nan=True)
             and np.array_equal(a[2],b[2]), 'Popolazioni non appaiate.')
 
 
 def verify(root):
+    """Verifica una sessione Ridge completata."""
     state=read_json(root/'session.json'); ck=read_json(root/'ridge.json')
     require(state['schema']=='greenearthnet.ridge_session.v1' and state['status']=='completed', 'Sessione non completata.')
     require(sha256(root/'ridge.json')==state['checkpoint_sha256'] and sha256(root/'scaler.json')==state['scaler_sha256']

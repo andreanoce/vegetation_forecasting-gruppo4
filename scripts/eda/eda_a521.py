@@ -1,8 +1,3 @@
-"""A.5.2.1: audit raw del train ufficiale. Verifica in sola lettura integrità strutturale,
-distribuzioni, maschere e sovrapposizioni temporali/spaziali del training set ufficiale
-(`train_multi_output_clear_sky`). Nessuna lettura degli split ID/OOD o di `future_noise`.
-Non modifica dati o pipeline."""
-
 import argparse
 import hashlib
 import io
@@ -57,9 +52,7 @@ TARGETS = [f"avg_{j}_clear_sky" for j in ("NDVI", "GNDVI", "EVI")]
 
 
 def iter_areas(src: Path):
-    """Itera sulle coppie (.npz, .json) di ogni area del train, ordinate per nome.
-    Supporta sia un archivio .zip (con prefisso fisso PROJECT/DATA/<FOLDER>/)
-    sia una cartella locale."""
+    """Itera sulle coppie (.npz, .json) delle aree del train."""
     if src.is_file():
         with zipfile.ZipFile(src) as z:
             prefix = f"PROJECT/DATA/{FOLDER}/"
@@ -81,7 +74,7 @@ def iter_areas(src: Path):
 
 
 def stats(x) -> dict:
-    """Calcola statistiche descrittive e percentuali di dominio su un vettore 1D."""
+    """Statistiche descrittive di un vettore."""
     x = np.asarray(x)
     valid = x[np.isfinite(x)].astype(np.float64)
     result = {
@@ -106,7 +99,7 @@ def stats(x) -> dict:
 
 
 def profile(src: Path, out: Path) -> None:
-    """Esegue l'audit completo sul train e salva tabelle CSV e JSON in `out`."""
+    """Audit del train: salva tabelle CSV e JSON."""
     rows = []
     chunks = defaultdict(list)          # Accumula dati validi per (part, side)
     raw_checks = Counter()              # Contatori di coerenza maschere/dominio

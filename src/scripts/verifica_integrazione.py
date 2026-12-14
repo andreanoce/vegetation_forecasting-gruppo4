@@ -1,5 +1,3 @@
-"""Verifica i batch di fit e selection interni con lo scaler fit-only salvato."""
-
 import argparse
 import gc
 import time
@@ -18,12 +16,13 @@ from src.protocol.experiment_manifest import check_partition, load_manifest, spl
 
 
 def require(condition, message):
+    """Solleva un errore se la condizione e' falsa."""
     if not condition:
         raise AssertionError(message)
 
 
 def check_device(scaler):
-    """Smoke test aritmetico sul backend disponibile, non benchmark di training."""
+    """Piccolo test numerico sul dispositivo disponibile."""
     device = get_device()
     x = torch.tensor([[[[.1, .2, .3], [.2, .3, .4], [.3, .4, .5]]]],
                      dtype=torch.float32, device=device)
@@ -33,6 +32,7 @@ def check_device(scaler):
 
 
 def main():
+    """Verifica l'integrazione tra dataset, scaler e modelli."""
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--scaler-path", required=True)
     ap.add_argument("--batch-size", type=int, default=128)

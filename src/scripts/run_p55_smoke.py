@@ -1,4 +1,3 @@
-"""P.5.5: sette smoke run appaiati, con reload dei checkpoint, non ranking M1/M2."""
 import argparse
 import os
 from pathlib import Path
@@ -24,6 +23,7 @@ CASES=(('C','cnn_grud','none'),('T','tft','none'),('G','gru_compact','none'),
 
 
 def command(a, folder, model, ablation, scaler):
+    """Comando di training per un caso dello smoke test."""
     return [sys.executable,'-m','src.scripts.train','--mode','train','--model',model,
             '--ablation',ablation,'--fixed-manifest','--fixed-budget','--epochs','1',
             '--seed','42','--limit',str(a.limit),'--batch',str(a.batch),'--val-batch',str(a.val_batch),
@@ -32,6 +32,7 @@ def command(a, folder, model, ablation, scaler):
 
 
 def verify_case(folder, model, ablation, a, scaler, code):
+    """Verifica checkpoint e report di un caso."""
     ckpath=folder/'best.pt';ck=load_fixed_checkpoint(ckpath);args=ck['args']
     require(ck['name']==model and ck['debug'] and args['ablation']==ablation and args['fixed_budget']
             and args['epochs']==1 and args['seed']==42 and args['limit']==a.limit and args['batch']==a.batch
@@ -56,11 +57,13 @@ def verify_case(folder, model, ablation, a, scaler, code):
 
 
 def same_record(x,y,*,pred=False):
+    """Verifica che due record di popolazione coincidano."""
     require(x[0]==y[0] and np.array_equal(x[1],y[1],equal_nan=True) and np.array_equal(x[2],y[2]),'Popolazioni non appaiate.')
     if pred:require(np.array_equal(x[3],y[3]),'Quantili diversi al reload.')
 
 
 def main(argv=None):
+    """Esegue lo smoke test su modelli e ablation."""
     p=argparse.ArgumentParser(description=__doc__,allow_abbrev=False);p.add_argument('--scaler-path',type=Path,required=True);p.add_argument('--run-dir',type=Path,required=True)
     p.add_argument('--device',choices=('cpu','mps','cuda'),default='mps');p.add_argument('--limit',type=int,default=128);p.add_argument('--batch',type=int,default=8);p.add_argument('--val-batch',type=int,default=8)
     p.add_argument('--dry-run',action='store_true');a=p.parse_args(argv)

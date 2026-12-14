@@ -11,20 +11,7 @@ from src.evaluation.report_metrics import QUANTILES
 
 
 class MaskedPinballLoss(nn.Module):
-    """
-    Pinball Loss (Quantile Loss) differenziabile e mascherata per il training multi-orizzonte
-    e multi-output su GreenEarthNet, pienamente coerente con `src.evaluation.report_metrics`.
-
-    Caratteristiche principali:
-      - Contratto shape: `y_pred` di shape (B, H, C, Q), `y_true` e `target_valid` di shape (B, H, C).
-      - Autograd NaN-safe: sostituisce i target mascherati/NaN con `torch.where` prima della
-        differenza `y_true - y_pred`, evitando gradienti `NaN` nel backward pass (`0.0 * NaN = NaN`).
-      - Batch interamente mascherati: gestiti senza sincronizzazioni CPU-GPU e mantenendo il grafo
-        computazionale attivo (così `.backward()` non va in errore).
-      - Penalità opzionale anti-crossing: `crossing_weight * ReLU(q_k - q_{k+1})` per scoraggiare
-        l'inversione dei quantili nelle teste lineari non vincolate.
-      - Pesi opzionali per orizzonte (`horizon_weights`) e per indice (`target_weights`).
-    """
+    """Pinball loss mascherata per previsioni multi-orizzonte e multi-indice."""
 
     def __init__(
         self,
@@ -34,6 +21,7 @@ class MaskedPinballLoss(nn.Module):
         horizon_weights: Sequence[float] | None = None,
         target_weights: Sequence[float] | None = None,
     ) -> None:
+        """Imposta quantili, penalita' anti-crossing e pesi."""
         super().__init__()
 
         q_arr = np.asarray(quantiles, dtype=np.float64)
@@ -65,6 +53,7 @@ class MaskedPinballLoss(nn.Module):
         weights: Sequence[float] | None,
         name: str,
     ) -> torch.Tensor | None:
+        """Converte e controlla un vettore di pesi opzionale."""
         if weights is None:
             return None
         w_arr = np.asarray(weights, dtype=np.float32)
@@ -81,15 +70,7 @@ class MaskedPinballLoss(nn.Module):
         target_valid: torch.Tensor | None = None,
         return_components: bool = False,
     ) -> torch.Tensor | dict[str, torch.Tensor]:
-        """
-        Calcola la Pinball Loss mascherata (più eventuale penalità anti-crossing).
-
-        Parametri:
-          - y_pred:       tensore (B, H, C, Q) predetto dal modello (tipicamente in spazio arcsinh).
-          - y_true:       tensore (B, H, C) dei target (es. `batch["target_norm"]`).
-          - target_valid: tensore (B, H, C) opzionale (1.0/True = valido, 0.0/False = nuvoloso/mascherato).
-          - return_components: se True, restituisce un dizionario con `loss`, `pinball_loss` e `crossing_penalty`.
-        """
+        """Calcola la pinball loss sui soli target validi."""
         if y_true.ndim != 3:
             raise ValueError(f"y_true deve avere shape (B, H, C), trovata {tuple(y_true.shape)}.")
         expected_pred_shape = (*y_true.shape, int(self.quantiles.numel()))
@@ -187,9 +168,7 @@ class MaskedPinballLoss(nn.Module):
         valid_key: str = "target_valid",
         return_components: bool = False,
     ) -> torch.Tensor | dict[str, torch.Tensor]:
-        """
-        Helper per il loop di training: estrae direttamente target e maschera dal dizionario `batch`.
-        """
+        """Calcola la loss prendendo target e maschera dal batch."""
         if target_key not in batch:
             raise KeyError(f"Chiave target '{target_key}' mancante nel batch.")
         y_true = batch[target_key]
@@ -206,14 +185,7 @@ class MaskedPinballLoss(nn.Module):
 
 def info_nce(emb_a: torch.Tensor, emb_b: torch.Tensor, logit_scale: torch.Tensor,
              same_group: torch.Tensor | None = None) -> torch.Tensor:
-    """InfoNCE simmetrica stile CLIP: la riga i di `emb_a` deve riconoscere la riga i di `emb_b`.
-
-    - emb_a, emb_b: (N, D), coppie positive sulla diagonale; vengono normalizzate L2.
-    - logit_scale: log(1/temperatura), scalare apprendibile (clamp a log(100) come in CLIP).
-    - same_group: (N, N) bool opzionale; True fuori diagonale = falso negativo da escludere
-      (es. finestre della stessa area). La diagonale resta sempre il positivo.
-    Con meno di due coppie non c'e' contrasto: ritorna zero agganciato al grafo.
-    """
+    """Loss InfoNCE simmetrica tra due insiemi di embedding."""
     if emb_a.ndim != 2 or emb_a.shape != emb_b.shape:
         raise ValueError("InfoNCE: embedding con shape diverse o non 2D.")
     n = emb_a.shape[0]

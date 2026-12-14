@@ -1,4 +1,3 @@
-"""GRU compatta: tre acquisizioni storiche e tre step futuri, senza daily encoder."""
 from __future__ import annotations
 import argparse
 from pathlib import Path
@@ -15,10 +14,12 @@ NAME = 'gru_compact'
 
 
 class GRUCompact(nn.Module):
+    """GRU encoder-decoder sugli step compatti di storia e futuro."""
     name = NAME
     output_is_normalized = True
 
     def __init__(self, hidden=64, dropout=.1):
+        """Crea encoder, decoder e teste di output."""
         super().__init__()
         if not isinstance(hidden, int) or hidden <= 0 or not 0 <= dropout < 1:
             raise ValueError('Hidden/dropout non validi.')
@@ -29,6 +30,7 @@ class GRUCompact(nn.Module):
         self.heads = nn.ModuleList(nn.Linear(hidden+3, 9) for _ in range(3))
 
     def forward(self, batch):
+        """Predice i quantili normalizzati dei tre step."""
         b = mask_features(batch, self.ablation)
         h, f, last = (b[k] for k in ('hist_clear_steps','future_step_features','last_clear_target_norm'))
         n = h.shape[0]
@@ -42,6 +44,7 @@ class GRUCompact(nn.Module):
 
 
 def build_parser(ap=None):
+    """Aggiunge al parser gli iperparametri del modello."""
     ap = ap or argparse.ArgumentParser()
     ap.add_argument('--epochs',type=int,default=20)
     ap.add_argument('--patience',type=int,default=5)
@@ -59,6 +62,7 @@ def build_parser(ap=None):
 
 
 def build_model(feature_names, scaler, hp):
+    """Costruisce il modello dagli iperparametri."""
     if list(feature_names) != list(FEATURE_NAMES) or (HIST_STEP_DIM,FUTURE_STEP_DIM) != (30,35):
         raise ValueError('Schema feature compact diverso dalla Foundation.')
     return configure_model(GRUCompact(hp.get('hidden',64),hp.get('dropout',.1)),NAME,hp)

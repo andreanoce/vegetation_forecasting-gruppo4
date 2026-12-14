@@ -1,4 +1,3 @@
-"""Verifica in sola lettura una sessione V tramite predizioni congelate e tabelle."""
 from __future__ import annotations
 
 import argparse
@@ -20,6 +19,7 @@ POPULATION_FIELDS = ('sample_ids', 'y_true', 'target_valid', 'last_clear_raw', '
 
 
 def read_predictions(path):
+    """Legge e controlla un file di predizioni."""
     with np.load(path, allow_pickle=False) as archive:
         fields = {*POPULATION_FIELDS, 'y_pred'}
         require(set(archive.files) in (fields, fields | {'climate'})
@@ -41,7 +41,7 @@ def read_predictions(path):
 
 
 def verify(final_path, digest, run_dir, *, session_sha256=None):
-    """Controlla hash, coppie, supporto e riproducibilità dei CSV dai soli NPZ esportati."""
+    """Verifica hash, predizioni e CSV della valutazione ufficiale."""
     identity = final.protocol_identity(clean=False)
     final_path, freeze, _, _ = final.read_final(final_path, digest, current=identity, verify_sources=False)
     root = Path(run_dir).expanduser().resolve()
@@ -119,6 +119,7 @@ def verify(final_path, digest, run_dir, *, session_sha256=None):
 
 
 def main():
+    """Legge gli argomenti e avvia la verifica."""
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument('--manifest', required=True, type=Path)
     parser.add_argument('--sha256', required=True)

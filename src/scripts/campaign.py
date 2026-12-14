@@ -1,4 +1,3 @@
-"""P.5.7: esecuzione per stage, verifica e summary M0-M4; mai calibration/test."""
 from __future__ import annotations
 
 import argparse
@@ -18,6 +17,7 @@ from src.protocol.campaign import (
 
 
 def main(argv=None):
+    """Avvia la campagna nella modalita' richiesta."""
     os.environ['PYTORCH_ENABLE_MPS_FALLBACK']='0'
     ap=argparse.ArgumentParser(description=__doc__,allow_abbrev=False);sub=ap.add_subparsers(dest='mode',required=True)
     sub.add_parser('plan',allow_abbrev=False)

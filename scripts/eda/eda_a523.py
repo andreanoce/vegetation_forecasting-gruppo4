@@ -1,7 +1,3 @@
-"""A.5.2.3: probe di informazione meteo solo sulla partizione fit, sullo snapshot NPZ fidato del corso.
-Nessuno split di valutazione esterno, nessun future_noise, nessuna VI futura nelle feature.
-Tutte le trasformazioni e i coefficienti dei probe sono stimati dentro ciascun fold di training."""
-
 import argparse
 import hashlib
 import json
@@ -41,11 +37,13 @@ T_START = np.datetime64('2019-01-08')
 
 
 def indices(names):
+    """Indici delle colonne richieste."""
     # Restituisce l'array di indici di colonna corrispondenti ai nomi richiesti.
     return np.array([COL[k] for k in names], dtype=int)
 
 
 def block(segments, kind, variables):
+    """Nomi delle feature di un blocco."""
     # Genera i nomi colonna per la combinazione (segmenti x tipo statistica x variabili).
     return [f'{s}_{kind}_{v}' for s in segments for v in variables]
 
@@ -86,6 +84,7 @@ MAIN=PRIMARY+list(SENSITIVITY)
 
 @lru_cache(maxsize=4096)
 def calendar(d):
+    """Feature di calendario (seno e coseno) di una data."""
     # Calcola le 3 armoniche di Fourier (sin, cos) della frazione dell'anno per la data `d`.
     d = np.datetime64(d, 'D')
     jan = d.astype('datetime64[Y]').astype('datetime64[D]')
@@ -95,6 +94,7 @@ def calendar(d):
 
 
 def summarize(x):
+    """Media e quota di mancanti per colonna."""
     # Riassume un segmento temporale (T x C) concatenando media per colonna (NaN se tutta mancante) e frazione missing.
     valid = np.isfinite(x)
     n = valid.sum(axis=0)
@@ -104,7 +104,7 @@ def summarize(x):
 
 
 def window_features(history, future, hm, fm, hd, fd, td, pos):
-    """Indipendente dai target e dai giorni futuri successivi allo specifico orizzonte."""
+    """Feature di una finestra per ogni orizzonte."""
     # Applica le maschere (True = mancante): nel futuro legge solo le 11 covariate meteo+nuvole (mai le VI).
     h = np.where(~hm & np.isfinite(history),history,np.nan)
     f = np.where(~fm[:,:11] & np.isfinite(future[:,:11]),future[:,:11],np.nan)
@@ -129,6 +129,7 @@ def window_features(history, future, hm, fm, hd, fd, td, pos):
 
 
 def extract(src):
+    """Estrae feature, ultimi valori e target dal train."""
     # Legge il train ufficiale, verifica gli hash dello split completo ed estrae (X, L, Y, leads, meta) sul solo fit.
     xs=[]; last=[]; ys=[]; info=[]; leads=[]
     counts=Counter(); fp=hashlib.sha256(); fh=hashlib.sha256()
@@ -166,11 +167,13 @@ def extract(src):
 
 
 def hash_ids(meta,sel):
+    """Hash degli ID selezionati."""
     # Calcola lo SHA-256 della lista ordinata di ID delle finestre selezionate dalla maschera booleana `sel`.
     return hashlib.sha256(''.join(f'{v}\n' for v in meta.id[sel]).encode()).hexdigest()
 
 
 def folds(meta):
+    """Fold spaziali bilanciati per area."""
     # Genera 3 fold spaziali (aree disgiunte bilanciate greedy per numerosità) + 1 fold temporale con buffer di 7 giorni.
     sizes=meta.groupby('area').size().sort_index().to_dict(); groups=[[],[],[]]; loads=[0,0,0]
     for a,n in sorted(sizes.items(),key=lambda z:(-z[1],z[0])):
@@ -189,6 +192,7 @@ def folds(meta):
 
 
 def transform(train,test):
+    """Standardizza train e test con le statistiche del train."""
     # Imputazione alla media e standardizzazione stimate solo sul fold di training (i missing diventano 0 dopo centratura).
     valid=np.isfinite(train); n=valid.sum(axis=0)
     mu=np.divide(np.where(valid,train,0).sum(axis=0),n,out=np.zeros(train.shape[1]),where=n>0)
@@ -198,18 +202,21 @@ def transform(train,test):
 
 
 def predict(gram, cross, z_test, cols, ymean, lam):
+    """Predizione Ridge con le colonne scelte."""
     # Risolve il sistema normale Ridge (Z^T Z + lam*I) beta = Z^T (y - ymean) estraendo la sottomatrice delle colonne `cols`.
     k=indices(cols); a=gram[np.ix_(k,k)].copy();a.flat[::len(k)+1]+=lam
     beta=np.linalg.solve(a,cross[k]);return z_test[:,k]@beta+ymean
 
 
 def correlation_stats(x,y):
+    """Somme parziali per la correlazione."""
     # Calcola le 6 somme sufficienti sui soli punti finiti per aggregare tra fold.
     mask=np.isfinite(x)&np.isfinite(y);x=x[mask].astype(np.float64);y=y[mask].astype(np.float64)
     return np.array([len(x),x.sum(),y.sum(),x@x,y@y,x@y],dtype=np.float64)
 
 
 def corr_from(s):
+    """Correlazione a partire dalle somme parziali."""
     # Ricostruisce la correlazione di Pearson a partire dalle 6 somme sufficienti aggregate.
     n,sx,sy,sxx,syy,sxy=s
     if n<2:return np.nan
@@ -218,6 +225,7 @@ def corr_from(s):
 
 
 def run_probes(X,L,Y,leads,meta):
+    """Esegue le sonde Ridge su tutti i fold."""
     # Esegue tutti i probe Ridge su ogni fold (spaziale e temporale) e su ciascuno dei 3 orizzonti target.
     metric=[];area_metric=[];by_lead=[];assoc=[];manifest=[];by_month=[];sample_month=[]
     area_array=meta.area.to_numpy()
@@ -284,6 +292,7 @@ def run_probes(X,L,Y,leads,meta):
 
 
 def metrics(d,keys):
+    """MAE, RMSE e bias per gruppo."""
     # Aggrega somme di errore secondo `keys` e calcola MAE, RMSE e bias (y - pred).
     q=d.groupby(keys,sort=False,observed=True)[['n','sum_abs','sum_sq','sum_error']].sum().reset_index()
     q['mae']=q.sum_abs/q.n;q['rmse']=np.sqrt(q.sum_sq/q.n);q['bias_y_minus_pred']=q.sum_error/q.n
@@ -291,6 +300,7 @@ def metrics(d,keys):
 
 
 def verify_causality():
+    """Controlla che le feature non usino dati futuri."""
     # Test sintetico anti-leakage: perturba meteo dopo il 1° target e le VI future verificando che x[0] resti invariato.
     h=np.ones((11,21),np.float32);hm=np.zeros_like(h,bool);h[:,18:]=np.nan;h[[0,5,10],18:]=.4;hm[:,18:]=~np.isfinite(h[:,18:])
     f=np.ones((15,21),np.float32);fm=np.zeros_like(f,bool);f[:,18:]=np.nan;fm[:,18:]=True
@@ -303,6 +313,7 @@ def verify_causality():
 
 
 def main(src,out):
+    """Esegue l'analisi e salva i risultati."""
     # Pipeline principale: controllo causalità -> estrazione fit -> probe CV -> aggregazione e salvataggio CSV/JSON.
     verify_causality();X,L,Y,leads,meta,m=extract(src)
     a,b,c,d,fold_info,mo,sm=run_probes(X,L,Y,leads,meta)

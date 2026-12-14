@@ -1,8 +1,3 @@
-"""Calibrazione empirica di riferimento, NON il modulo originale di Gabriele.
-
-Fattori per indice in scala raw. La stima operativa usa le finestre interne
-riservate e viene avviata dal Final Protocol dopo il freeze della selezione.
-"""
 from __future__ import annotations
 
 import math
@@ -19,11 +14,7 @@ NOMINAL = .8
 
 
 def fit_interval_scale(predictions):
-    """Statistica d'ordine ceil(0.8*n) dei moltiplicatori minimi di copertura.
-
-    Richiede intervalli strettamente positivi sui target validi; nessun fallback
-    silenzioso per un indice assente. Le finestre sono dipendenti: coverage empirica.
-    """
+    """Stima i fattori di scala degli intervalli per la copertura nominale."""
     p = np.asarray(predictions["y_pred"], dtype=np.float64)
     y = np.asarray(predictions["y_true"], dtype=np.float64)
     mask = np.asarray(predictions["target_valid"])
@@ -55,7 +46,7 @@ def fit_interval_scale(predictions):
 
 
 def scale_intervals(pred, factors):
-    """Mantiene bitwise la mediana raw; k=1 e' identita' anche in floating point."""
+    """Allarga o stringe gli intervalli attorno alla mediana."""
     validate_output(pred, pred.shape[0])
     k = torch.as_tensor(factors, dtype=pred.dtype, device=pred.device)
     if k.shape != (3,) or not torch.isfinite(k).all() or (k < 0).any():
@@ -69,9 +60,11 @@ def scale_intervals(pred, factors):
 
 
 class CalibratedModel(nn.Module):
+    """Modello che applica la calibrazione degli intervalli alle predizioni."""
     output_is_normalized = False
 
     def __init__(self, model, scaler, factors):
+        """Salva modello, scaler e fattori di calibrazione."""
         super().__init__()
         self.model = model
         self.scaler = scaler
@@ -82,6 +75,7 @@ class CalibratedModel(nn.Module):
         self.name = f"{getattr(model, 'name', 'model')}_calibrated"
 
     def forward(self, batch):
+        """Predizione in scala originale con intervalli calibrati."""
         pred = self.model(batch)
         if self.model.output_is_normalized:
             pred = self.scaler.inverse_transform_target(pred, target_axis=-2)
@@ -89,6 +83,7 @@ class CalibratedModel(nn.Module):
 
 
 def wrap_checkpoint(model, scaler, ck):
+    """Avvolge il modello con la calibrazione salvata nel checkpoint, se presente."""
     record = ck.get("calibration")
     if record is None:
         return model

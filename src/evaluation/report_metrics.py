@@ -34,19 +34,19 @@ WIS_QUANTILES = (0.1, 0.5, 0.9)
 
 
 def _short_target_name(raw_name: str) -> str:
-    """Trasforma 'avg_NDVI_clear_sky' in 'NDVI' per output leggibili in tabelle e grafici."""
+    """Nome breve dell'indice (es. NDVI)."""
     return raw_name.replace("avg_", "").replace("_clear_sky", "")
 
 
 def _to_numpy(arr: Any, dtype: Any | None = None) -> np.ndarray:
-    """Converte in sicurezza NumPy array, liste o PyTorch Tensor in np.ndarray."""
+    """Converte tensor, array o liste in array NumPy."""
     if hasattr(arr, "detach"):
         arr = arr.detach().cpu().numpy()
     return np.asarray(arr, dtype=dtype) if dtype is not None else np.asarray(arr)
 
 
 def _validate_quantiles(quantiles: Sequence[float]) -> tuple[np.ndarray, int]:
-    """Valida l'ordine strettamente crescente dei quantili e individua l'indice della mediana (0.5)."""
+    """Controlla che i quantili siano crescenti e trova la mediana."""
     q_arr = np.asarray(quantiles, dtype=np.float64)
     if q_arr.ndim != 1 or q_arr.size < 1:
         raise ValueError(f"Serve almeno un quantile in 1D, ricevuti: {quantiles}.")
@@ -63,7 +63,7 @@ def _validate_quantiles(quantiles: Sequence[float]) -> tuple[np.ndarray, int]:
     return q_arr, int(median_matches[0])
 
 def _empty_metrics_dict(q_arr: np.ndarray, n_windows: int = 0) -> dict[str, float | int]:
-    """Schema per slice vuote; le metriche probabilistiche non valgono per Q=1."""
+    """Dizionario di metriche per una selezione vuota."""
     result: dict[str, float | int] = dict.fromkeys(
         ("mse", "mse_std", "rmse", "rmse_std", "mae", "mae_std",
          "wmape", "wmape_std", "naive_mae", "mase", "mase_std",
@@ -91,11 +91,7 @@ def _compute_macro_average(
     q_arr: np.ndarray,
     overall: dict[str, float | int],
 ) -> dict[str, float | int]:
-    """
-    Calcola la media aritmetica equa (peso 1/C per ciascun indice) delle metriche in `by_target`.
-    I conteggi degli item vengono sommati; le finestre condivise non vengono duplicate.
-    Le deviazioni standard macro sono medie diagnostiche, non deviazioni pooled.
-    """
+    """Media non pesata delle metriche dei tre indici."""
     template = _empty_metrics_dict(q_arr)
     if not by_target:
         return {**template, **{key: overall[key] for key in WINDOW_COUNT_FIELDS}}
@@ -124,19 +120,7 @@ def compute_metrics_slice(
     quantiles: Sequence[float] = QUANTILES,
     eps: float = METRIC_EPS,
 ) -> dict[str, float | int]:
-    """Metriche raw su una slice (N, ...) con finestre sul primo asse.
-
-    Le metriche ufficiali (MSE, RMSE, MAE, WMAPE, MASE, pinball, CRPS, coverage,
-    interval width, crossing, pinball per quantile e relative std) sono calcolate
-    DIRETTAMENTE da `metrics.metrics()` dei docenti (src.evaluation.official), senza
-    reimplementazione. La slice viene appiattita in item (finestra, step[, VI]):
-    tutte le metriche ufficiali sono medie sugli item validi, quindi il pooling
-    e' identico a quello dello script. Qui si aggiungono solo diagnostiche interne
-    che lo script non fornisce (RelMAE, WIS, PICP/MPIW, calibrazione per quantile).
-
-    La maschera interna vale True per un target valido (opposta a target_mask).
-    Q=1 identifica una previsione puntuale.
-    """
+    """Calcola le metriche su una porzione di dati."""
     from src.evaluation import official
 
     q_arr, med_idx = _validate_quantiles(quantiles)
@@ -221,23 +205,7 @@ def compute_all_metrics(
     target_names: Sequence[str] = TARGET_NAMES,
     climate_classes: Sequence[str] = CLIMATE_CLASSES,
 ) -> dict[str, Any]:
-    """
-    Calcola il report completo delle metriche in scala originale, con breakdown per:
-      - overall: aggregato su tutti i campioni, step e indici
-      - by_target: NDVI, GNDVI, EVI
-      - by_step: step_1, step_2, step_3
-      - by_step_and_target: incrocio (step, indice) per curve di degrado
-      - by_climate: per classe climatica di Köppen (se climate_idx è fornito)
-      - by_val_type: spatial vs temporal (se is_spatial_val contiene entrambe le tipologie)
-
-    Shape attese:
-      - y_true:          (N, H, C)       es. (N, 3, 3)
-      - y_pred:          (N, H, C, Q)    es. (N, 3, 3, 3) con Q quantili ordinati; Q=1 puntuale
-      - target_valid:    (N, H, C)       obbligatoria (1.0/True = valido, 0.0/False = mascherato)
-      - last_clear_raw:  (N, C)          opzionale (può contenere NaN se indice mai osservato)
-      - climate_idx:     (N,)            opzionale (indici interi in climate_classes)
-      - is_spatial_val:  (N,)            opzionale (booleani per split spatial/temporal)
-    """
+    """Calcola il report completo: globale, per indice, step e clima."""
     yt = _to_numpy(y_true, dtype=np.float64)
     yp = _to_numpy(y_pred, dtype=np.float64)
     q_arr, _ = _validate_quantiles(quantiles)

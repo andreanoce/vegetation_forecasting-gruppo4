@@ -1,6 +1,3 @@
-"""Specializzazione climatica CNN-GRU-D: adattamento di Modelli/finetune.py
-(commit dbc403f6). Confronti a budget fisso; solo fit e selection interne.
-"""
 from __future__ import annotations
 
 import argparse
@@ -11,6 +8,7 @@ from src.modeling.finetune import execute, freeze_encoder, train_variant
 
 
 def parse_args():
+    """Legge gli argomenti da riga di comando."""
     ap = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     ap.add_argument("--base-ckpt", type=Path, required=True)
     ap.add_argument("--climate", required=True, help="Classe Koppen; auto solo debug.")
@@ -32,6 +30,7 @@ def parse_args():
 
 
 def main():
+    """Avvia il fine-tuning climatico."""
     execute(parse_args())
 
 
