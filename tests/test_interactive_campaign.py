@@ -18,7 +18,7 @@ def test_automatic_stage_keeps_wis_and_lock_checks(tmp_path, monkeypatch):
     wis.assert_called_once_with(tmp_path)
     lock.assert_called_once_with(p)
     prompt.assert_not_called()
-    launch.assert_called_once_with("run_campaign.py", "run", "--run-dir", tmp_path,
+    launch.assert_called_once_with("-m", "src.core.run_campaign", "run", "--run-dir", tmp_path,
                                    "--stage", "M2", "--execute-scientific")
     wis.side_effect = ValueError("Ratifica mancante")
     launch.reset_mock()

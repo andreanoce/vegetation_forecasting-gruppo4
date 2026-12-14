@@ -16,7 +16,7 @@ from src.protocol import experiment_manifest
 class TestMigrationR3(unittest.TestCase):
     def test_historical_and_canonical_imports_share_modules(self):
         names = {
-            "run_campaign": "src.scripts.campaign",
+            "src.core.run_campaign": "src.scripts.campaign",
         }
         for previous, canonical in names.items():
             self.assertIs(import_module(previous), import_module(canonical))

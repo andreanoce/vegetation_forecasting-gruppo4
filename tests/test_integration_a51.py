@@ -219,7 +219,7 @@ class TestA51(unittest.TestCase):
                     torch.testing.assert_close(model.eval()(inputs), loaded(inputs), rtol=0, atol=0)
 
     def test_replay_neural_forward_checks_exported_values(self):
-        from run_campaign import verify_neural_forward
+        from src.core.run_campaign import verify_neural_forward
         from src.preprocessing.dataset import GreenEarthNetDataset
 
         class SyntheticSelection(GreenEarthNetDataset):

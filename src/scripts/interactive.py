@@ -522,7 +522,7 @@ def esperimento_libero():
         titolo("RITORNO AL PREPROCESSING")
 
 
-# Qui il file fa solo da regista: lancia run_campaign.py e src/scripts/final_protocol.py come
+# Qui il file fa solo da regista: lancia src/core/run_campaign.py e src/scripts/final_protocol.py come
 # sottoprocessi, nell'ordine giusto, e legge i loro file per sapere a che punto si e'.
 
 STAGES = ("M0", "M1", "M2", "M3", "M4")
@@ -674,7 +674,7 @@ def passo_init(p, cfg):
                 print("  File non trovato.")
                 return False
             p["scaler"].write_bytes(src.read_bytes())
-    return lancia("run_campaign.py", "init", "--run-dir", p["campagna"], "--scaler-path", p["scaler"],
+    return lancia("-m", "src.core.run_campaign", "init", "--run-dir", p["campagna"], "--scaler-path", p["scaler"],
                   "--device", cfg["device"], "--batch", cfg["batch"], *(["--smoke"] if cfg["smoke"] else []))
 
 
@@ -708,14 +708,14 @@ def passo_stage(p, cfg, stage, *, automatico=False):
     print(f"\n  {stage}: {DESCRIZIONI_STAGE[stage]}")
     if stage != "M0" and not automatico and not si_no(f"  Avviare {stage}? Puo' richiedere ore.", True):
         return False
-    return lancia("run_campaign.py", "run", "--run-dir", p["campagna"], "--stage", stage, *extra)
+    return lancia("-m", "src.core.run_campaign", "run", "--run-dir", p["campagna"], "--stage", stage, *extra)
 
 
 def passo_approval(p):
     """Verifica la campagna e prepara il modulo di approvazione."""
-    if not lancia("run_campaign.py", "verify", "--run-dir", p["campagna"]):
+    if not lancia("-m", "src.core.run_campaign", "verify", "--run-dir", p["campagna"]):
         return False
-    if not lancia("run_campaign.py", "approval-template", "--run-dir", p["campagna"], "--out", p["approval"]):
+    if not lancia("-m", "src.core.run_campaign", "approval-template", "--run-dir", p["campagna"], "--out", p["approval"]):
         return False
     return False  # ci si ferma: serve la decisione del gruppo (istruzioni stampate dal menu)
 
@@ -828,7 +828,7 @@ def fine_campagna(p):
     print(f"  Cartella calibrazione: {p['calibrazione']}")
     scelta = scegli("Vuoi andare avanti con i test su un dataset a scelta (run_evaluation.py)?", [
         ("Vai avanti con i test", "Copia i checkpoint in checkpoints_finali/ e lancia run_evaluation.py "
-                                  "(chiede se usare l'hidden test, un percorso o il test ufficiale)."),
+                                  "(menu: [1] hidden test con percorso, [2] test ufficiali)."),
     ], zero="Salta")
     if scelta != -1 and copia_checkpoint_finali(p):
         lancia("run_evaluation.py", "--checkpoint-dir", CHECKPOINT_FINALI)
@@ -842,12 +842,12 @@ def esegui_passo(p, cfg, passo, *, automatico=False):
     if passo == "complete-summary":
         if not controlla_lock(p):
             return False
-        return lancia("run_campaign.py", "complete-summary",
+        return lancia("-m", "src.core.run_campaign", "complete-summary",
                       "--run-dir", p["campagna"])
     if passo in STAGES:
         return passo_stage(p, cfg, passo, automatico=automatico)
     if passo == "verify-smoke":
-        ok = lancia("run_campaign.py", "verify", "--run-dir", p["campagna"])
+        ok = lancia("-m", "src.core.run_campaign", "verify", "--run-dir", p["campagna"])
         if ok:
             cfg["smoke_verificato"] = True
             p["config"].write_text(json.dumps(cfg, indent=2), encoding="utf-8")

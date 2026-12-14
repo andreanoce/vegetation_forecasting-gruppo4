@@ -7,12 +7,10 @@ def code_identity():
     # Import locale per evitare dipendenze circolari e facilitare eventuali override di PROJECT_ROOT nei test.
     from src.config import PROJECT_ROOT
 
-    # Raccoglie tutti i sorgenti Python in src/ e scripts/, i JSON in configs/ e i tre file principali espliciti.
+    # Raccoglie i sorgenti Python in src/ (launcher in src/core compresi) e scripts/, i JSON in configs/ e la lista crop60.
     patterns = ("src/**/*.py", "scripts/**/*.py", "configs/*.json")
     paths = [path for pattern in patterns for path in PROJECT_ROOT.glob(pattern)]
-    paths.extend(PROJECT_ROOT / name for name in (
-        "main_interattivo.py", "run_campaign.py", "configs/train_tiles_crop60.txt",
-    ))
+    paths.append(PROJECT_ROOT / "configs/train_tiles_crop60.txt")
 
     # Calcola un hash SHA-256 cumulativo in ordine deterministico indipendente dal sistema operativo.
     h = hashlib.sha256()

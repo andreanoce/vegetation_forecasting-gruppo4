@@ -1,18 +1,14 @@
-"""Valutazione finale dei due ensemble consegnati.
+"""Valutazione finale dell'ensemble consegnato.
 
-Checkpoint (default `checkpoints_finali/`): ogni sottocartella con `ensemble_calibration.json`
-e' un ensemble, con i suoi membri non calibrati `<famiglia>.pt`:
-    ensemble/       cnn_grud, gru_compact                         (2 finalisti, endpoint del freeze)
-    ensemblefull/   cnn_grud, gru_compact, tcn_delay, tft, tsmixer (5 famiglie)
-Per ogni ensemble si valutano `<nome>` (media dei quantili raw con i pesi del JSON) e
-`<nome>_calibrated` (intervalli scalati con i fattori del JSON). I membri condivisi tra
-ensemble (stesso sha256) vengono eseguiti una sola volta.
+Usa solo l'ensemble a 2 finalisti (cnn_grud, gru_compact) in `checkpoints_finali/ensemble/`,
+l'endpoint designato dal freeze. Gli altri ensemble presenti (es. ensemblefull/) vengono ignorati.
+Si valutano `ensemble` (media dei quantili raw con i pesi del JSON) ed `ensemble_calibrated`
+(intervalli scalati con i fattori del JSON).
 
-Dataset di test, chiesto all'avvio:
-    s   hidden test, cercato in HIDDEN_TEST_DIR, nella variabile GREENEARTHNET_HIDDEN_TEST_DIR
-        o in una cartella `hidden_test*` dentro DATA o nel progetto
-    n   percorso inserito a mano (<area>.npz + <area>.json con target e target_mask)
-    test ufficiale   val_id, ood-s e ood-t della cartella DATA
+Dataset di test, scelto all'avvio da un menu:
+    [1] Hidden test     chiede il percorso della cartella (<area>.npz + <area>.json con target
+                        e target_mask); se trova gia' una cartella hidden la propone come default
+    [2] Test ufficiali  val_id, ood_s e ood_t della cartella DATA
 Da riga di comando: --test hidden | ufficiale | <percorso>.
 
 Output in risultati_valutazione/valutazione_<data_ora>/: metrics.csv, predizioni NPZ per
@@ -43,11 +39,11 @@ CHECKPOINT_DIR = PROJECT_ROOT / "checkpoints_finali"
 OUTPUT_DIR = PROJECT_ROOT / "risultati_valutazione"
 CALIBRATION_JSON = "ensemble_calibration.json"
 CAL = "_calibrated"
+ENSEMBLE_NAME = "ensemble"   # unico ensemble valutato (2 finalisti del freeze)
 BATCH_SIZE = 128
 OFFICIAL_SPLITS = ("val_id", "ood_s", "ood_t")
 
 
-# --------------------------------------------------------------------------- checkpoint
 
 def sha256(path: Path) -> str:
     h = hashlib.sha256()
@@ -58,13 +54,14 @@ def sha256(path: Path) -> str:
 
 
 def find_ensembles(ckpt_dir: Path) -> list[dict]:
-    """Ensemble in ckpt_dir e nelle sue sottocartelle: nome, membri, pesi, fattori, percorsi."""
+    """Trova l'ensemble ENSEMBLE_NAME in ckpt_dir o nelle sottocartelle e ne verifica i membri."""
     from src.modeling.ensemble import validate_weights
     if not ckpt_dir.is_dir():
         raise SystemExit(f"Cartella checkpoint inesistente: {ckpt_dir}.")
-    folders = [d for d in (ckpt_dir, *sorted(ckpt_dir.iterdir())) if (d / CALIBRATION_JSON).is_file()]
+    folders = [d for d in (ckpt_dir, *sorted(ckpt_dir.iterdir())) if (d / CALIBRATION_JSON).is_file()
+               and json.loads((d / CALIBRATION_JSON).read_text(encoding="utf-8")).get("name", "ensemble") == ENSEMBLE_NAME]
     if not folders:
-        raise SystemExit(f"Nessun {CALIBRATION_JSON} in {ckpt_dir} o nelle sue sottocartelle.")
+        raise SystemExit(f"Ensemble '{ENSEMBLE_NAME}' non trovato in {ckpt_dir} o nelle sue sottocartelle.")
     ensembles = []
     for folder in folders:
         record = json.loads((folder / CALIBRATION_JSON).read_text(encoding="utf-8"))
@@ -111,7 +108,6 @@ def load_members(ensembles: list[dict], device):
     return models, scaler
 
 
-# --------------------------------------------------------------------------- dataset di test
 
 def valid_data_dir(path: Path) -> bool:
     path = Path(path).expanduser()
@@ -130,9 +126,13 @@ def find_hidden_test() -> Path | None:
     return None
 
 
-def ask_path() -> Path:
+def ask_path(default: Path | None = None) -> Path:
+    """Chiede il percorso del dataset di test; con Invio usa il default, se c'e'."""
+    hint = f" [Invio = {default}]" if default else ""
     while True:
-        raw = input("Inserisci qui il path da cui prendere il dataset di test: ").strip().strip('"').strip("'")
+        raw = input(f"Inserisci il path del dataset di test{hint}: ").strip().strip('"').strip("'")
+        if not raw and default:
+            return default
         if raw and valid_data_dir(Path(raw)):
             return Path(raw).expanduser().resolve()
         print("  Percorso non valido: la cartella deve esistere e contenere i file <area>.npz e <area>.json.")
@@ -171,16 +171,17 @@ def choose_tests(arg: str | None) -> list[tuple[str, Path]]:
         if not valid_data_dir(path):
             raise SystemExit(f"--test non valido: {arg} (atteso hidden, ufficiale o una cartella con NPZ).")
         return [(path.resolve().name, path.resolve())]
+    print("\nSu quale dataset vuoi fare il test?")
+    print("  [1] Hidden test ")
+    print("  [2] Test ufficiali    (val_id, ood_s, ood_t gia' presenti in DATA)")
     while True:
-        answer = input("\nVuoi usare l'hidden test? [s/n] (oppure scrivi 'test ufficiale'): ").strip().lower()
-        if answer in ("s", "si", "sì", "y", "yes"):
-            return hidden_or_ask()
-        if answer in ("n", "no"):
-            path = ask_path()
+        answer = input("Scelta [1/2]: ").strip()
+        if answer == "1":
+            path = ask_path(default=find_hidden_test())
             return [(path.name, path)]
-        if answer in ("test ufficiale", "ufficiale", "official"):
+        if answer == "2":
             return official_tests()
-        print("  Risposta non valida: s, n oppure 'test ufficiale'.")
+        print("  Scelta non valida: scrivi 1 oppure 2.")
 
 
 def load_references(data_dir: Path) -> dict[str, dict]:
@@ -231,11 +232,10 @@ def make_dataset(split: str, folder: Path, scaler):
         return GreenEarthNetDataset("custom", data_dir=folder, trusted_custom_npz=True, **common)
     except ValueError as exc:
         if "split ufficiale" in str(exc).lower():
-            raise SystemExit(f"{folder} e' uno split ufficiale: rilanciare e scrivere 'test ufficiale'.")
+            raise SystemExit(f"{folder} e' uno split ufficiale: rilanciare e scegliere [2] Test ufficiali.")
         raise
 
 
-# --------------------------------------------------------------------------- inferenza e metriche
 
 def predict(model, dataset, scaler, device, batch) -> tuple[np.ndarray, np.ndarray]:
     """Quantili in scala originale (N, 3 step, 3 VI, 3 quantili) e relativi ID."""
@@ -261,7 +261,7 @@ def main(argv=None) -> Path:
     parser.add_argument("--checkpoint-dir", type=Path, default=CHECKPOINT_DIR)
     parser.add_argument("--out", type=Path, default=OUTPUT_DIR)
     parser.add_argument("--model", nargs="+", default=None,
-                        help="Endpoint da valutare (es. ensemble_calibrated ensemblefull_calibrated). Default: tutti.")
+                        help="Endpoint da valutare: ensemble, ensemble_calibrated. Default: entrambi.")
     parser.add_argument("--device", default="auto")
     parser.add_argument("--batch", type=int, default=BATCH_SIZE)
     a = parser.parse_args(argv)
