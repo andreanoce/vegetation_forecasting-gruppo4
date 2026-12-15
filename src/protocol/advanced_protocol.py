@@ -6,7 +6,6 @@ import numpy as np
 from torch.utils.data import Subset
 from src.preprocessing.contracts import dataset_indices, dataset_provenance
 from src.preprocessing.dataset import GreenEarthNetDataset
-from src.core.artifacts import file_sha256
 from src.protocol.experiment_manifest import (recipe_manifest, verify_metadata_snapshot,
     split_fixed_validation, split_validation_partitions, check_partition, SUBSET_SEED)
 from src.config import CALIBRATION_FRACTION_OF_VAL
