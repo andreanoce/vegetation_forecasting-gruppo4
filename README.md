@@ -4,6 +4,22 @@
 
 Gianluca Addorisio · Gabriele Di Marzio · Andrea Nocera
 
+## Valutazione rapida sul test esterno
+
+Per valutare il modello consegnato basta eseguire **`run_evaluation.py`** dalla root del repository: i checkpoint addestrati sono già inclusi in `checkpoints_finali/` e non serve né il training né il dataset di train.
+
+```bash
+python -m pip install -r requirements.txt
+python run_evaluation.py --test /percorso/cartella_test
+```
+
+- La cartella di test deve contenere le coppie `<area>.npz` + `<area>.json` nel formato del dataset (inclusi `target` e `target_mask`).
+- Senza `--test` lo script chiede interattivamente: `[1] Hidden test` (percorso della cartella) oppure `[2] Test ufficiali` (val_id, ood_s, ood_t presenti in `DATA/`).
+- Viene valutato l'endpoint finale, l'ensemble a 2 membri di `checkpoints_finali/ensemble/`, nelle versioni `ensemble` ed `ensemble_calibrated`.
+- I risultati (`metrics.csv` per indice/split, predizioni NPZ, `run_info.json`) sono salvati in `risultati_valutazione/valutazione_<data_ora>/` (cambiabile con `--out`). `--device auto|cpu|cuda|mps` sceglie il dispositivo.
+
+Dettagli in [Evaluation del modello finale](#evaluation-del-modello-finale).
+
 ## Obiettivo
 
 Prevedere NDVI, GNDVI ed EVI alle prossime tre acquisizioni satellitari clear-sky, a partire dalle tre acquisizioni storiche, dal meteo osservato e dalle covariate future perturbate fornite dal benchmark derivato da GreenEarthNet. Le acquisizioni sono irregolari: circa 14 giorni è un orizzonte indicativo, non tre giorni consecutivi. I modelli elaborano serie temporali aggregate sui pixel agricoli validi, non immagini satellitari. Gli indici sono proxy dello stato vegetativo, non misure dirette della resa o dello stress idrico.
@@ -57,7 +73,7 @@ python -m pip check
 python run_evaluation.py --help
 ```
 
-Su Windows, usare `py -3.13 -m venv .venv` e `.\.venv\Scripts\Activate.ps1` in PowerShell. Per la suite sintetica installare `requirements-dev.txt` (include i requisiti runtime e pytest). I pin della repository e le versioni registrate nel training Colab non coincidono integralmente: vedere [riproducibilità](docs/experiments.md#6-riproducibilità-e-consegna). Non sostituire arbitrariamente i pin.
+Su Windows, usare `py -3.13 -m venv .venv` e `.\.venv\Scripts\Activate.ps1` in PowerShell. Per la suite sintetica installare `requirements-dev.txt` (include i requisiti runtime, pytest e Jupyter). I pin della repository e le versioni registrate nel training Colab non coincidono integralmente: vedere [riproducibilità](docs/experiments.md#6-riproducibilità-e-consegna). Non sostituire arbitrariamente i pin.
 
 Controllo sintetico facoltativo (shell POSIX/macOS/Linux; non avvia il training scientifico):
 
@@ -82,7 +98,7 @@ Il dataset non è incluso. Estrarlo nella directory `DATA/` o impostare `GREENEA
 
 Il launcher [`run_evaluation.py`](run_evaluation.py) consente di valutare checkpoint esistenti su dati esterni autorizzati con etichette (`<area>.npz` e `<area>.json`, inclusi `target` e `target_mask`). Non richiede il TRAIN per ricostruire lo scaler, perché questo è incorporato nei checkpoint. Il runner è distinto dal Final Protocol che ha prodotto la campagna ufficiale.
 
-Il runner valuta i due ensemble presenti nelle sottocartelle di `checkpoints_finali/` (ogni sottocartella con `ensemble_calibration.json` è un ensemble), **non ancora pubblicati nel repository esaminato**:
+I checkpoint sono inclusi nel repository, in `checkpoints_finali/` (ogni sottocartella con `ensemble_calibration.json` è un ensemble):
 
 ```text
 checkpoints_finali/
@@ -101,7 +117,7 @@ python run_evaluation.py
 
 All'avvio il runner mostra due opzioni: `[1] Hidden test`, che chiede il percorso della cartella del test (se trova già una cartella `hidden*`, o `HIDDEN_TEST_DIR` / `GREENEARTHNET_HIDDEN_TEST_DIR`, la propone come default), e `[2] Test ufficiali`, che usa val_id, ood_s e ood_t già presenti in DATA. Senza domande: `--test hidden|ufficiale|<percorso>`. Valuta solo l'ensemble a 2 finalisti di `checkpoints_finali/ensemble/`, nelle versioni `ensemble` ed `ensemble_calibrated` (`--model` per limitarle); `ensemblefull/` viene ignorato. `--device auto` seleziona CUDA, MPS o CPU. Il runner salva `metrics.csv` per indice/split, NPZ delle predizioni e `run_info.json` in `risultati_valutazione/valutazione_<data_ora>/` (o sotto `--out`); non produce i report WIS/bootstrap completi del Final Protocol.
 
-Il test nascosto dei docenti non è ancora disponibile. La comunicazione del 4 dicembre 2026 annuncia il medesimo formato NPZ/JSON con target e maschera; la procedura di consegna va confermata e collaudata senza riaprire i test già completati.
+Il test nascosto dei docenti usa, secondo la comunicazione del 4 dicembre 2026, il medesimo formato NPZ/JSON con target e maschera. Il runner è stato verificato da un clone pulito del repository con i checkpoint inclusi, sia su un hidden test simulato nello stesso formato sia sui tre test ufficiali, dove riproduce le metriche riportate in [Risultati](#risultati).
 
 ## Struttura software
 
@@ -117,7 +133,7 @@ configs/         # piano, manifest e lista crop60
 scripts/eda/     # analisi storiche
 tests/          # suite sintetica
 docs/           # documentazione
-checkpoints_finali/ # destinazione dei checkpoint per la consegna (solo LEGGIMI tracciato)
+checkpoints_finali/ # checkpoint addestrati consegnati (ensemble/ = endpoint finale, ensemblefull/ = analisi aggiuntiva)
 run_evaluation.py
 ```
 
@@ -125,7 +141,7 @@ Lo script originale dei docenti è [`src/evaluation/metrics.py`](src/evaluation/
 
 ## Stato della consegna e documentazione
 
-Campagna, freeze, calibrazione e valutazione dei tre split ufficiali sono completati. La pubblicazione dei checkpoint, dei manifest e dei risultati analitici è sospesa in attesa delle indicazioni dei docenti. Il codice in refactoring, l'esecuzione di consegna e la compatibilità dei checkpoint con la revisione finale devono essere ricontrollati. Nessuna relazione scientifica separata è prevista.
+Campagna, freeze, calibrazione e valutazione dei tre split ufficiali sono completati. I checkpoint finali sono inclusi nel repository in `checkpoints_finali/` e sono compatibili con la revisione corrente del codice, verificata con `run_evaluation.py` e con la suite di test. Nessuna relazione scientifica separata è prevista.
 
 - [Architettura software ed evaluation](docs/architecture.md)
 - [Dataset, preprocessing e partizioni](docs/data.md)
@@ -134,4 +150,4 @@ Campagna, freeze, calibrazione e valutazione dei tre split ufficiali sono comple
 - [EDA storica, precedente a crop60](docs/eda.md)
 - [Decision Log e cronologia](decision_log.md)
 
-Le evidenze storiche non costituiscono istruzioni operative correnti. Dati grezzi, archivi congelati, checkpoint e risultati rimangono locali fino all'autorizzazione alla pubblicazione.
+Le evidenze storiche non costituiscono istruzioni operative correnti. Dati grezzi, archivi congelati della campagna e risultati completi non sono inclusi nel repository; i checkpoint necessari alla valutazione sono in `checkpoints_finali/`.

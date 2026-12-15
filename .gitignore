@@ -157,7 +157,6 @@ mlruns/
 risultati_addestramento/
 
 # Checkpoint finali da consegnare: inclusi nel repository (e nello zip di git)
+# (tutti i file: .pt, .json, .csv, .npz, LEGGIMI servono ai docenti)
 !checkpoints_finali/
-!checkpoints_finali/*.pt
-!checkpoints_finali/*/
-!checkpoints_finali/*/*.pt
+!checkpoints_finali/**

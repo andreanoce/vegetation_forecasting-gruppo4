@@ -13,7 +13,8 @@ from src.preprocessing.contracts import make_loader, dataset_provenance
 from src.modeling.training import (load_checkpoint, load_model_module, observed_vi_mean,
                               run_epoch, save_checkpoint)
 from src.protocol.advanced_protocol import (reconstruct_fit, reconstruct_validation, eligible_climates,
-    matched_training_sets, climate_subset, require_general_checkpoint, file_sha256)
+    matched_training_sets, climate_subset, require_general_checkpoint)
+from src.core.artifacts import sha256 as file_sha256
 
 
 def freeze_encoder(model):

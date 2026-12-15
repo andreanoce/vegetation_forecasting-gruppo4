@@ -6,6 +6,4 @@ matplotlib==3.11.2
 seaborn==0.13.2
 PyYAML==6.0.4
 tqdm==4.70.1
-jupyter==1.1.1
-jupyterlab==4.6.6
 torch==2.15.0
