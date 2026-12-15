@@ -1,4 +1,3 @@
-"""Ricalcoli per verificare tabelle e predizioni già esportate."""
 from io import StringIO
 
 import numpy as np
@@ -8,7 +7,7 @@ from src.evaluation.report_metrics import METRIC_EPS
 
 
 def compare_csv(actual, expected, label):
-    """Confronta schema, ordine e valori usando la precisione della serializzazione CSV."""
+    """Confronta due CSV con la precisione della serializzazione."""
     expected = pd.read_csv(StringIO(expected.to_csv(index=False)))
     try:
         pd.testing.assert_frame_equal(actual, expected, check_dtype=False, check_exact=False,
@@ -18,7 +17,7 @@ def compare_csv(actual, expected, label):
 
 
 def replay_area_bootstrap(reference, candidate, metric, *, reps, seed):
-    """Replica le stime pooled e gli intervalli dal supporto già aggregato per area."""
+    """Ricalcola le stime del bootstrap per area dai dati aggregati."""
     if metric not in ("mae", "wis") or type(reps) is not int or reps < 1:
         raise ValueError("Ricetta bootstrap incoerente.")
     field = "sum_abs" if metric == "mae" else "sum_wis"

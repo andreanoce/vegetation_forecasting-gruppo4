@@ -91,7 +91,7 @@ checkpoints_finali/
                    ensemble_calibration.json                                      # analisi aggiuntiva
 ```
 
-I membri sono i checkpoint non calibrati seed 42; ciascun JSON contiene membri, pesi, fattori e digest dei membri. `ensemblefull/` è prodotto da [`ensemblefull.py`](ensemblefull.py), che riusa i checkpoint della campagna (miglior run per famiglia in M1–M4) e calibra l'ensemble a cinque sulla metà riservata della validation: è un'analisi successiva al freeze, l'endpoint designato resta `ensemble_calibrated`. Vedere [architettura](docs/architecture.md#3-evaluation-di-consegna).
+I membri sono i checkpoint non calibrati seed 42; ciascun JSON contiene membri, pesi, fattori e digest dei membri. `ensemblefull/` è prodotto da [`src/core/ensemblefull.py`](src/core/ensemblefull.py), che riusa i checkpoint della campagna (miglior run per famiglia in M1–M4) e calibra l'ensemble a cinque sulla metà riservata della validation: è un'analisi successiva al freeze, l'endpoint designato resta `ensemble_calibrated`. Vedere [architettura](docs/architecture.md#3-evaluation-di-consegna).
 
 Da root:
 
@@ -99,7 +99,7 @@ Da root:
 python run_evaluation.py
 ```
 
-All'avvio il runner chiede quale test usare: `s` per l'hidden test (cercato in `HIDDEN_TEST_DIR`, nella variabile `GREENEARTHNET_HIDDEN_TEST_DIR` o in una cartella `hidden*` dentro DATA o nel progetto), `n` per inserire un percorso, oppure `test ufficiale` per val_id, ood-s e ood-t di DATA. Senza domande: `--test hidden|ufficiale|<percorso>`. Per ogni ensemble valuta `<nome>` e `<nome>_calibrated` (`--model` per limitarli), eseguendo una sola volta i membri condivisi. `--device auto` seleziona CUDA, MPS o CPU. Il runner salva `metrics.csv` per indice/split, NPZ delle predizioni e `run_info.json` in `risultati_valutazione/valutazione_<data_ora>/` (o sotto `--out`); non produce i report WIS/bootstrap completi del Final Protocol.
+All'avvio il runner mostra due opzioni: `[1] Hidden test`, che chiede il percorso della cartella del test (se trova già una cartella `hidden*`, o `HIDDEN_TEST_DIR` / `GREENEARTHNET_HIDDEN_TEST_DIR`, la propone come default), e `[2] Test ufficiali`, che usa val_id, ood_s e ood_t già presenti in DATA. Senza domande: `--test hidden|ufficiale|<percorso>`. Valuta solo l'ensemble a 2 finalisti di `checkpoints_finali/ensemble/`, nelle versioni `ensemble` ed `ensemble_calibrated` (`--model` per limitarle); `ensemblefull/` viene ignorato. `--device auto` seleziona CUDA, MPS o CPU. Il runner salva `metrics.csv` per indice/split, NPZ delle predizioni e `run_info.json` in `risultati_valutazione/valutazione_<data_ora>/` (o sotto `--out`); non produce i report WIS/bootstrap completi del Final Protocol.
 
 Il test nascosto dei docenti non è ancora disponibile. La comunicazione del 4 dicembre 2026 annuncia il medesimo formato NPZ/JSON con target e maschera; la procedura di consegna va confermata e collaudata senza riaprire i test già completati.
 
@@ -107,7 +107,7 @@ Il test nascosto dei docenti non è ancora disponibile. La comunicazione del 4 d
 
 ```text
 src/
-  core/          # identità, runtime, artifact I/O, percorsi
+  core/          # identità, runtime, artifact I/O, percorsi, launcher (run_campaign, main_interattivo, ensemblefull)
   preprocessing/ # split, dataset, scaler, Data Contract
   modeling/      # registry, reti, loss, training, checkpoint, ensemble
   evaluation/    # baseline, Ridge, metriche, report, grafici
@@ -118,8 +118,6 @@ scripts/eda/     # analisi storiche
 tests/          # suite sintetica
 docs/           # documentazione
 checkpoints_finali/ # destinazione dei checkpoint per la consegna (solo LEGGIMI tracciato)
-run_campaign.py
-main_interattivo.py
 run_evaluation.py
 ```
 

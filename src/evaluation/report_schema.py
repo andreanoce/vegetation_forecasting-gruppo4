@@ -1,4 +1,3 @@
-"""E.3.3: identita' delle metriche e adattamento point-only, non fit o scoring."""
 from __future__ import annotations
 
 import numpy as np
@@ -19,11 +18,12 @@ CONVENTIONS = {
 
 
 def count_windows(mask: np.ndarray) -> int:
-    """Finestre con almeno un elemento selezionato, anche per slice 1D o vuote."""
+    """Conta le finestre con almeno un elemento selezionato."""
     return int(mask.any(axis=tuple(range(1, mask.ndim))).sum())
 
 
 def effective_mask(y, valid):
+    """Controlla e restituisce la maschera dei target validi."""
     y, valid = np.asarray(y), np.asarray(valid)
     if y.shape != valid.shape or not ((valid == 0) | (valid == 1)).all():
         raise ValueError("Maschera di evaluation non conforme.")
@@ -33,7 +33,7 @@ def effective_mask(y, valid):
 
 
 def metric_inputs(pred, kind, quantiles=(0.1, 0.5, 0.9)):
-    """Il trasporto Q=3 degenere resta ammesso; la valutazione e' Q=1."""
+    """Prepara le predizioni per il calcolo delle metriche."""
     p = np.asarray(pred)
     q = tuple(float(v) for v in quantiles)
     if p.ndim != 4 or p.shape[-1] != len(q) or not np.isfinite(p).all():
@@ -55,6 +55,7 @@ def metric_inputs(pred, kind, quantiles=(0.1, 0.5, 0.9)):
 
 
 def metric_metadata(kind, prediction_quantiles=(0.1, 0.5, 0.9)):
+    """Metadati dello schema delle metriche."""
     if kind not in ("point_only", "probabilistic"):
         raise ValueError("Tipo di forecast non valido.")
     return {
@@ -66,7 +67,7 @@ def metric_metadata(kind, prediction_quantiles=(0.1, 0.5, 0.9)):
 
 
 def report_schema(report):
-    """I report storici sono riconosciuti, mai riclassificati come E.3.2."""
+    """Restituisce lo schema di un report."""
     meta, overall = report.get("metadata", {}), report.get("overall", {})
     if report.get("window_counts_schema") not in (None, WINDOW_COUNTS_SCHEMA):
         raise ValueError("Schema dei conteggi delle finestre sconosciuto.")
@@ -85,5 +86,6 @@ def report_schema(report):
 
 
 def require_current_report(report):
+    """Errore se il report non usa lo schema corrente."""
     if report_schema(report) != METRIC_SCHEMA:
         raise ValueError("Report non E.3.2: usare verifica legacy o rigenerare da predizioni originali.")

@@ -1,6 +1,3 @@
-"""A.5.2.4: Fit-only audit di gap e missingness; probe Ridge senza tuning.
-Legge esclusivamente il train del dataset fidato; mai future_noise o VI future."""
-
 import argparse, hashlib, json
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -32,6 +29,7 @@ VARIANTS={'history_no_gaps':BASE,'history_gaps':H,'history_hmask':H+HM,
 # Tutti conservano il lead time del target. No calendario, no ID geografici/climatici.
 
 def runs(m):
+    """Lunghezze delle sequenze di valori mancanti."""
     # Dato un array booleano (T x C, True = mancante), calcola per ogni colonna:
     # - longest: lunghezza massima di un blocco consecutivo di missing.
     # - trailing: lunghezza del blocco di missing all'ultimo giorno.
@@ -42,6 +40,7 @@ def runs(m):
 
 
 def features(h,f,hm,fm,hd,fd,td,pos):
+    """Feature della finestra con le statistiche sui mancanti."""
     # Estende le feature causali di eda_a523 con le statistiche di run-length meteo
     # (costanti sui 3 orizzonti per history; troncate al giorno target pos[s] incluso per future).
     x,last,lead=window_features(h,f,hm,fm,hd,fd,td,pos)
@@ -49,6 +48,7 @@ def features(h,f,hm,fm,hd,fd,td,pos):
 
 
 def verify_features():
+    """Test delle feature su una finestra sintetica."""
     # Test sintetico su casi noti: verifica causalità dei prefissi futuri, esclusione VI future e correttezza di runs().
     h=np.ones((11,21),np.float32);h[:,18:]=np.nan;h[[0,5,10],18:]=.4
     f=np.ones((15,21),np.float32);f[:,18:]=np.nan;h[2:5,1]=np.nan;f[4:8,1]=np.nan
@@ -63,6 +63,7 @@ def verify_features():
 
 
 def extract(src,out):
+    """Estrae feature e statistiche sui mancanti dal train."""
     # Estrae le feature estese del fit e calcola in parallelo tutte le statistiche di missingness meteo:
     # pattern a 8 bit (256 stati), co-occorrenze Jaccard, segmentazioni per clima/mese/area e metadati finestra.
     X=[];L=[];Y=[];rows=[];counts=Counter();fp=hashlib.sha256();fh=hashlib.sha256()
@@ -135,6 +136,7 @@ def extract(src,out):
 
 
 def descriptive(L,Y,meta,out):
+    """Tabelle descrittive su gap e mancanti."""
     # Analisi descrittiva dei gap storici e delle prestazioni della persistenza stratificate
     # per gap_bin, history_missing_bin, future_missing_bin (con e senza fascia di lead time).
     pd.concat([meta.gap12,meta.gap23],ignore_index=True).value_counts().sort_index().rename_axis('gap_days').reset_index(name='n_gaps').to_csv(out/'history_gap_counts.csv',index=False)
@@ -151,6 +153,7 @@ def descriptive(L,Y,meta,out):
 
 
 def probes(X,L,Y,meta,out):
+    """Esegue le sonde Ridge sui fold."""
     # Esegue i probe Ridge sui 3 fold spaziali + 1 temporale (importati da eda_a523) sul residuo Y - ultima_VI
     # e salva le metriche per fold, complessive, per step, per area, macro-area e per strato.
     rows=[];ar=[];st=[];manifest=[]
@@ -183,6 +186,7 @@ def probes(X,L,Y,meta,out):
 
 
 def main(src,out):
+    """Esegue l'analisi e salva i risultati."""
     # Pipeline principale: test sintetico -> estrazione e audit missingness -> analisi descrittiva -> probe Ridge -> summary.json.
     verify_features();X,L,Y,meta,m=extract(src,out);descriptive(L,Y,meta,out);m['folds']=probes(X,L,Y,meta,out)
     (out/'summary.json').write_text(json.dumps(m,indent=2,allow_nan=False),encoding='utf-8');print(pd.read_csv(out/'weather_missingness.csv').to_string(index=False));print(pd.read_csv(out/'history_gap_counts.csv').to_string(index=False))

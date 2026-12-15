@@ -1,4 +1,3 @@
-"""Training e checkpoint comuni. Nessun uso degli split ufficiali per il fit."""
 from __future__ import annotations
 
 import json
@@ -23,7 +22,7 @@ from src.modeling.registry import MODEL_MODULES as MODELS, load_model_module
 
 
 def observed_vi_mean(dataset):
-    """Media empirica arcsinh sui soli indici storici realmente osservati nel fit selezionato."""
+    """Media degli indici osservati nella storia del training."""
     dataset_provenance(dataset, fit=True)
     total, count = np.zeros(3, dtype=np.float64), np.zeros(3, dtype=np.int64)
     for i in range(len(dataset)):
@@ -38,13 +37,7 @@ def observed_vi_mean(dataset):
 
 
 def run_epoch(model, loader, device, optimizer=None):
-    """Pinball normalizzata, accumulata per target valido; batch senza etichette esclusi.
-
-    Con la ricetta `contrastive_aux` il gradiente di training usa pinball + lambda * InfoNCE;
-    la `loss` riportata resta la sola pinball (anche in training), quindi early stopping,
-    checkpoint e confronto con il riferimento usano la stessa grandezza. La componente
-    ausiliaria e' registrata a parte in `aux_loss`.
-    """
+    """Esegue un'epoca di training o di validazione."""
     training = optimizer is not None
     if training:
         require_fit_loader(loader)
@@ -95,7 +88,7 @@ def run_epoch(model, loader, device, optimizer=None):
 
 
 def save_checkpoint(path, model, name, hp, scaler, provenance, epoch, validation, *, debug):
-    """Checkpoint d'inferenza, non resume del training. Solo tipi primitivi e tensori."""
+    """Salva il checkpoint del modello."""
     path = Path(path)
     payload = {"schema": CHECKPOINT_SCHEMA, "name": name,
                "model": {k: v.detach().cpu() for k, v in model.state_dict().items()},
@@ -113,7 +106,7 @@ def save_checkpoint(path, model, name, hp, scaler, provenance, epoch, validation
 
 
 def load_checkpoint(path, device):
-    """Non accetta checkpoint legacy privi di scaler e protocollo."""
+    """Carica un checkpoint e ricostruisce modello e scaler."""
     ck = torch.load(path, map_location="cpu", weights_only=True)
     if ck.get("schema") != CHECKPOINT_SCHEMA:
         raise ValueError("Checkpoint legacy/non compatibile: manca il contratto di riproducibilita'.")
@@ -149,7 +142,7 @@ def load_checkpoint(path, device):
 
 
 def fit_model(module, args, train_loader, val_loaders, scaler, device, run_dir, *, calibration_reserved=None):
-    """AdamW, scheduler e early stopping condivisi, usando esclusivamente validation interne."""
+    """Ciclo di training con early stopping sulle validation interne."""
     provenance = {"train": require_fit_loader(train_loader), "validation": {}}
     from src.protocol.advanced_protocol import INTERNAL
     if set(val_loaders) != set(INTERNAL):

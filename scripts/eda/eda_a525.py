@@ -1,7 +1,3 @@
-"""A.5.2.5: Eterogeneita' per clima/area e probe diagnostici Ridge fissi.
-Solo finestre della partizione fit dall'archivio fidato del corso; nessun test set ufficiale o future_noise.
-Eleggibilita' e trasformazioni dipendono esclusivamente dal fold di training."""
-
 import argparse, json
 from pathlib import Path
 import numpy as np
@@ -19,11 +15,13 @@ CLASSES=['BSk','Cfa','Cfb','Csa','Csb','Dfa','Dfb','Dfc']
 BLOCKS={'history':H,'weather_future':HM+W_F}
 
 def count_groups(m):
+    """Numero di coppie (area, CSV) distinte."""
     # Conta il numero di serie sorgente (area, source_csv) distinte nel DataFrame `m`.
     return len(m[['area','source_csv']].drop_duplicates())
 
 
 def climate_support(meta):
+    """Supporto di finestre, aree e CSV per clima."""
     # Calcola per ogni classe climatica il supporto statistico: numero di finestre, aree, CSV,
     # quota dell'area dominante e numero effettivo di aree.
     records=[]
@@ -35,6 +33,7 @@ def climate_support(meta):
 
 
 def eligible(train):
+    """Climi con supporto sufficiente."""
     # Determina quali climi soddisfano tutti i criteri di supporto usando esclusivamente il fold di training.
     q=climate_support(train)
     q['eligible']=q.climate.isin(CLASSES)&(q.n_windows>=MIN_WINDOWS)&(q.n_areas>=MIN_AREAS)&(q.n_csv>=MIN_CSV)
@@ -42,6 +41,7 @@ def eligible(train):
 
 
 def ridge(train_x,train_y,test_x):
+    """Ridge standardizzata: addestra e predice."""
     # Regressione Ridge multivariata con centratura di X e Y sul train e penalità RIDGE normalizzata per n_train.
     mu=train_x.mean(axis=0); ym=train_y.mean(axis=0); z=train_x-mu
     g=z.T@z/len(z);g.flat[::len(g)+1]+=RIDGE
@@ -49,6 +49,7 @@ def ridge(train_x,train_y,test_x):
 
 
 def climate_predict(ztr,zte,rtr,ctr,cte,allowed):
+    """Predizioni generali, condizionate e specialistiche per clima."""
     # ztr e zte usano gia' la stessa identica trasformazione stimata solo sul fold per tutte le varianti.
     # 1) Modello generale addestrato su tutto il fold di training senza informazione climatica.
     general=ridge(ztr,rtr,zte)
@@ -73,6 +74,7 @@ def climate_predict(ztr,zte,rtr,ctr,cte,allowed):
 
 
 def test():
+    """Test su dati sintetici."""
     # Test sintetici rapidi prima di leggere i dati: causalità, fallback su clima sconosciuto e soglia MIN_AREAS.
     verify_causality()
     x=np.arange(20,dtype=float).reshape(10,2);r=x[:,:1]*.03
@@ -85,6 +87,7 @@ def test():
 
 
 def descriptive(X,L,Y,leads,meta,out):
+    """Tabelle descrittive per clima."""
     # Analisi descrittiva dell'eterogeneità sul fit: supporto per clima, tavole incrociate area/mese x clima,
     # scomposizione della varianza e prestazioni della persistenza per clima, area e lead time.
     support=climate_support(meta);support.to_csv(out/'fit_climate_support.csv',index=False)
@@ -122,6 +125,7 @@ def descriptive(X,L,Y,leads,meta,out):
 
 
 def probes(X,L,Y,meta,out):
+    """Confronta i modelli generali e per clima sui fold."""
     # Esegue i probe Ridge (general, conditioned, specialist, persistence) sui 3 fold spaziali + 1 temporale
     # confrontando tutti i campioni di test (`all`) e il solo sottoinsieme di climi supportati (`supported`).
     rows=[];support_rows=[];man=[];c=meta.climate.to_numpy();a=meta.area.to_numpy()
@@ -161,6 +165,7 @@ def probes(X,L,Y,meta,out):
 
 
 def main(src,out):
+    """Esegue l'analisi e salva i risultati."""
     # Pipeline principale: test sintetici -> estrazione fit -> analisi descrittiva -> probe climatici -> summary.json.
     test();X,L,Y,leads,meta,summary=extract(src);meta=descriptive(X,L,Y,leads,meta,out);summary.update(scope='fit only',min_windows=MIN_WINDOWS,min_areas=MIN_AREAS,min_csv_groups=MIN_CSV,classes=CLASSES,ridge_alpha_per_training_row=RIDGE,blocks=BLOCKS,n_fit=len(meta),folds=probes(X,L,Y,meta,out),note='diagnostic; thresholds pre-set operational heuristics, not tuned; experts are independent local Ridge fits, not neural fine-tuning; identical global fold transform; exact general fallback for unknown/ineligible climates; no official evaluation')
     (out/'summary.json').write_text(json.dumps(summary,indent=2,allow_nan=False),encoding='utf-8');print(pd.read_csv(out/'fit_climate_support.csv').to_string(index=False),flush=True)

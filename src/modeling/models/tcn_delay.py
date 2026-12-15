@@ -1,18 +1,3 @@
-"""TCN causale con ritardi apprendibili (DCLS, Khalfaoui-Hassani et al., ICLR 2023) sulla vista giornaliera.
-
-Idea: in una TCN classica le posizioni dei tap del kernel sono fisse (t, t-d, t-2d, ...).
-Qui ogni filtro ha pochi tap con posizione CONTINUA e apprendibile in [0, max_delay] giorni,
-resa differenziabile con un'interpolazione gaussiana sulla griglia dei giorni. La rete impara
-quindi *a quale ritardo* guardare: nel primo strato (depthwise, un gruppo per variabile in
-ingresso) i ritardi appresi sono leggibili per variabile, es. pioggia -> NDVI dopo ~X giorni.
-`learned_delays()` li esporta. L'ablation `fixed_delays` congela le posizioni iniziali
-(griglia uniforme, equivalente a una convoluzione sparsa a spaziatura fissa) a parita' di parametri.
-
-History e future sono concatenate in un'unica timeline giornaliera senza buchi (il padding a
-destra del batch finisce in coda); la convoluzione e' causale, quindi il giorno t vede solo
-<= t e i giorni di padding non contaminano quelli reali. Le teste leggono i tre giorni target,
-come gli altri modelli: delta sull'ultimo valore osservato + semilarghezze softplus.
-"""
 from __future__ import annotations
 
 import argparse
@@ -50,13 +35,10 @@ CONTRASTIVE_TAU = 0.07      # temperatura iniziale (apprendibile, come in CLIP)
 
 
 class DelayConv1d(nn.Module):
-    """Convoluzione depthwise causale con `taps` ritardi apprendibili per canale di uscita.
-
-    Kernel denso di lunghezza max_delay+1 costruito come somma di gaussiane centrate nei
-    ritardi (normalizzate sulla griglia), pesate dai rispettivi pesi.
-    """
+    """Convoluzione causale con ritardi apprendibili per canale."""
 
     def __init__(self, channels: int, mult: int, taps: int, max_delay: int, sigma: float):
+        """Crea i parametri di ritardi e pesi."""
         super().__init__()
         sigma = float(sigma)
         if min(channels, mult, taps, max_delay) <= 0 or not math.isfinite(sigma) or sigma <= 0:
@@ -72,11 +54,11 @@ class DelayConv1d(nn.Module):
         self.register_buffer("grid", torch.arange(max_delay + 1, dtype=torch.float32), persistent=False)
 
     def delays(self) -> torch.Tensor:
-        """Ritardi in giorni, (out, taps), vincolati a [0, max_delay] (solo passato: causale)."""
+        """Ritardi correnti in giorni."""
         return self.delay_frac.clamp(0, 1) * self.max_delay
 
     def kernel(self) -> torch.Tensor:
-        """(out, max_delay+1): indice d = peso applicato al giorno t-d."""
+        """Costruisce il kernel dai ritardi e dai pesi."""
         distance_sq = (self.grid - self.delays()[..., None]).square()
         scale = 0.5 / self.sigma / self.sigma
         if not math.isfinite(scale) or scale > torch.finfo(distance_sq.dtype).max:
@@ -87,14 +69,16 @@ class DelayConv1d(nn.Module):
         return (self.weight[..., None] * weights).sum(1)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:          # (B, C, L) -> (B, C*mult, L)
+        """Applica la convoluzione causale."""
         k = self.kernel().flip(-1).unsqueeze(1)                    # conv1d: ultimo tap = giorno t
         return F.conv1d(F.pad(x, (self.max_delay, 0)), k, self.bias, groups=self.channels)
 
 
 class DelayBlock(nn.Module):
-    """Residuale: LayerNorm -> DelayConv depthwise -> MLP pointwise (C -> ff -> C)."""
+    """Blocco residuale con convoluzione a ritardi e MLP."""
 
     def __init__(self, hidden, ff_dim, taps, max_delay, sigma, dropout):
+        """Crea normalizzazione, convoluzione e MLP."""
         super().__init__()
         self.norm = nn.LayerNorm(hidden)
         self.conv = DelayConv1d(hidden, 1, taps, max_delay, sigma)
@@ -103,17 +87,20 @@ class DelayBlock(nn.Module):
         self.drop = nn.Dropout(dropout)
 
     def forward(self, x):                                          # (B, C, L)
+        """Applica il blocco con connessione residuale."""
         u = self.norm(x.transpose(1, 2)).transpose(1, 2)
         u = self.fc2(self.drop(F.gelu(self.fc1(self.conv(u)))))
         return x + self.drop(u)
 
 
 class TCNDelay(nn.Module):
+    """Rete convolutiva con ritardi apprendibili sulla timeline giornaliera."""
     name = NAME
     output_is_normalized = True
 
     def __init__(self, hidden=64, n_blocks=3, ff_dim=128, taps=5, max_delay=30, stem_mult=2,
                  sigma=1.0, dropout=0.1):
+        """Costruisce stem, blocchi e testa di output."""
         super().__init__()
         ints = (hidden, n_blocks, ff_dim, taps, max_delay, stem_mult)
         if not all(isinstance(v, int) and v > 0 for v in ints) or not 0 <= dropout < 1 or sigma <= 0:
@@ -132,12 +119,7 @@ class TCNDelay(nn.Module):
         self._aux_z = None
 
     def enable_contrastive(self):
-        """Aggiunge le proiezioni InfoNCE DOPO tutti i moduli del riferimento.
-
-        A parita' di seed l'inizializzazione della rete principale resta identica al riferimento
-        M1; cambia solo il consumo successivo del generatore (dropout). `proj_vi` e `logit_scale`
-        servono soltanto alla loss di training: in inferenza non si usano e non leggono target.
-        """
+        """Aggiunge le proiezioni per la loss contrastiva."""
         if self.contrastive_weight:
             return self
         self.proj_weather = nn.Sequential(nn.Linear(self.hidden, self.hidden), nn.GELU(),
@@ -150,7 +132,7 @@ class TCNDelay(nn.Module):
 
     @staticmethod
     def _timeline(b):
-        """Timeline (B, L, 33) history+future contigue e indici dei giorni target (B, 3)."""
+        """Unisce storia e futuro in un'unica timeline e trova i giorni target."""
         h, f = b["history_seq"], b["future_seq"]
         lh, lf = b["history_lengths"].long(), b["future_lengths"].long()
         if h.ndim != 3 or h.shape[-1] != 31 or f.ndim != 3 or f.shape[-1] != 28 or f.shape[0] != h.shape[0]:
@@ -178,6 +160,7 @@ class TCNDelay(nn.Module):
         return x, lh[:, None] + tpos
 
     def forward(self, batch: dict) -> torch.Tensor:
+        """Predice i quantili normalizzati dei tre step."""
         b = mask_features(batch, self.ablation)
         x, target_idx = self._timeline(b)
         last = b["last_clear_target_norm"]
@@ -195,17 +178,7 @@ class TCNDelay(nn.Module):
         return ordered_quantiles(last, d_med, d_lo, d_hi)
 
     def aux_loss(self, batch: dict, target_norm: torch.Tensor, valid: torch.Tensor) -> torch.Tensor:
-        """InfoNCE fra lo stato ai giorni target (meteo filtrato dai ritardi) e la variazione osservata.
-
-        Da chiamare subito dopo forward() in training. Una coppia per step con almeno un indice
-        valido; i target entrano solo qui, mai negli input. Si usa la variazione rispetto
-        all'ultimo valore osservato, non il livello, per non premiare la scorciatoia
-        "riconosco stagione e luogo". Non sono negativi gli altri step della stessa finestra e
-        le finestre della stessa area con periodo sovrapposto (quasi duplicati: falsi negativi).
-        Restano negativi la stessa area in periodi diversi e le altre aree: escludere tutta
-        l'area spingerebbe il modello a riconoscere l'area, la scorciatoia da evitare.
-        Senza metadati (Dataset sintetici) si esclude solo la stessa finestra.
-        """
+        """Loss contrastiva ausiliaria calcolata sull'ultimo forward."""
         from src.modeling.losses import info_nce
         z = self._aux_z
         if z is None:
@@ -234,16 +207,12 @@ class TCNDelay(nn.Module):
         return info_nce(e_weather[keep], e_vi[keep], self.logit_scale, excluded)
 
     def delay_parameters(self):
+        """Parametri dei ritardi di tutte le convoluzioni."""
         return [m.delay_frac for m in self.modules() if isinstance(m, DelayConv1d)]
 
     @torch.no_grad()
     def learned_delays(self) -> dict:
-        """Ritardi del primo strato per variabile in ingresso (giorni), per il report.
-
-        peak_delay_days: ritardo con energia massima del kernel (somma sui filtri della variabile);
-        taps: [ritardo, peso] di ogni tap, ordinati per |peso| decrescente.
-        Descrittivo, non una prova causale.
-        """
+        """Ritardi appresi nel primo strato, per variabile."""
         k = self.stem.kernel().reshape(N_IN, self.stem_mult, -1)
         energy = (k ** 2).sum(1)
         p = self.stem.delays().reshape(N_IN, self.stem_mult, -1)
@@ -257,6 +226,7 @@ class TCNDelay(nn.Module):
 
 
 def build_parser(ap: argparse.ArgumentParser | None = None) -> argparse.ArgumentParser:
+    """Aggiunge al parser gli iperparametri del modello."""
     ap = ap or argparse.ArgumentParser()
     ap.add_argument("--epochs", type=int, default=20)
     ap.add_argument("--patience", type=int, default=5)
@@ -280,6 +250,7 @@ def build_parser(ap: argparse.ArgumentParser | None = None) -> argparse.Argument
 
 
 def build_model(feature_names, scaler, hp: dict) -> TCNDelay:
+    """Costruisce il modello dagli iperparametri."""
     if list(feature_names) != list(FEATURE_NAMES):
         raise ValueError("Schema feature diverso dalla Foundation.")
     model = TCNDelay(hidden=hp.get("hidden", 64), n_blocks=hp.get("n_blocks", 3), ff_dim=hp.get("ff_dim", 128),

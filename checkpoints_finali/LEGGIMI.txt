@@ -1,6 +1,6 @@
 Checkpoint di consegna GreenEarthNet - Gruppo 4
 
-Ogni sottocartella con ensemble_calibration.json e' un ensemble valutato da run_evaluation.py.
+run_evaluation.py valuta solo ensemble/ (endpoint designato); ensemblefull/ resta come analisi aggiuntiva.
 
 ensemble/          endpoint designato dal freeze: ensemble_calibrated (2 finalisti, seed 42)
   cnn_grud.pt                  da freeze/ (= campagna M3/C_H3)
@@ -12,7 +12,7 @@ ensemblefull/      analisi aggiuntiva post-freeze: ensemblefull_calibrated (5 fa
   tft.pt                       campagna M2/A2 (no_attention)
   tcn_delay.pt                 campagna M2/A5 (contrastive_aux)
   tsmixer.pt                   campagna M1/M
-  ensemble_calibration.json    prodotto da ensemblefull.py (pesi 1/5 e fattori)
+  ensemble_calibration.json    prodotto da src/core/ensemblefull.py (pesi 1/5 e fattori)
   ensemblefull_metrics.csv     metriche su selection e calibration (diagnostica)
   ensemblefull_predictions.npz predizioni su selection e calibration (diagnostica)
 
@@ -22,4 +22,4 @@ avere lo sha256 registrato in member_sha256, altrimenti il runner si ferma.
 Non ricalibrare, rinominare checkpoint di altre ricette o mescolare sessioni.
 
 Uso:  python run_evaluation.py
-      (chiede: hidden test, percorso a mano, oppure 'test ufficiale' = val_id, ood-s, ood-t)
+      (menu: [1] hidden test con percorso, [2] test ufficiali = val_id, ood_s, ood_t)

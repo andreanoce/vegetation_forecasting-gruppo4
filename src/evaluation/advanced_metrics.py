@@ -1,4 +1,3 @@
-"""P.5.4: metriche raw su popolazioni appaiate e bootstrap per area."""
 from __future__ import annotations
 
 import numpy as np
@@ -44,11 +43,13 @@ PROB_KEYS = frozenset((
 ))
 
 def lead_bins(days):
+    """Assegna ogni lead (in giorni) alla sua fascia."""
     days = np.asarray(days)
     require(np.issubdtype(days.dtype, np.integer) and (days > 0).all(), 'Lead interi positivi richiesti.')
     return np.searchsorted(BOUNDS, days, side='left')
 
 def checked_population(y, pred, valid, last, areas, climate, days, kind):
+    """Converte e controlla la coerenza degli array di una popolazione di valutazione."""
     y, pred, last = (
         np.asarray(v, dtype=np.float64)
         for v in (y, pred, last)
@@ -134,7 +135,7 @@ def checked_population(y, pred, valid, last, areas, climate, days, kind):
     )
 
 def slice_metrics(y, pred, valid, last, select, kind, *, include_window_counts=False):
-    """Metriche canoniche e diagnostiche sul medesimo supporto raw."""
+    """Calcola metriche canoniche e diagnostiche su una selezione di elementi."""
 
     m = valid & select
     n = int(m.sum())
@@ -192,7 +193,7 @@ def slice_metrics(y, pred, valid, last, select, kind, *, include_window_counts=F
 
 
 def macro_average(rows, expected_groups):
-    """Media equa delle metriche definite dei gruppi; supporto distinto per metrica."""
+    """Media non pesata delle metriche dei gruppi."""
     count_keys = {
         'n_items',
         'n_valid',
@@ -214,7 +215,7 @@ def macro_average(rows, expected_groups):
 
 
 def summarize(y, pred, valid, last, areas, climate, days, kind, *, include_window_counts=False):
-    """Una riga per aggregazione; gruppi fisici e indici non mescolati in un macro."""
+    """Costruisce le righe di metriche per ogni livello di aggregazione."""
     y, pred, valid, last, areas, climate, bins = checked_population(y, pred, valid, last, areas, climate, days, kind)
     n = len(y)
     shape = y.shape
@@ -224,6 +225,7 @@ def summarize(y, pred, valid, last, areas, climate, days, kind, *, include_windo
     index = np.arange(3)[None, None, :]
 
     def add(level, group, mask, sub_group=''):
+        """Aggiunge una riga di metriche per il gruppo selezionato dalla maschera."""
         mask = np.broadcast_to(mask, shape)
         result = slice_metrics(y, pred, valid, last, mask, kind, include_window_counts=include_window_counts)
         rows.append(dict(level=level, group=str(group), sub_group=str(sub_group), **result))
@@ -284,11 +286,7 @@ def summarize(y, pred, valid, last, areas, climate, days, kind, *, include_windo
 
 
 def paired_area_bootstrap(reference, candidate, metric, *, reps=BOOT_REPS, seed=BOOT_SEED):
-    """Intervalli percentili descrittivi condizionati alle predizioni, non ai retraining.
-
-    Ogni replica campiona le stesse aree (con rimpiazzo) nei due modelli e
-    ricalcola la metrica pooled, pesando i target validi. Positivo = miglioramento.
-    """
+    """Bootstrap appaiato per area della differenza di metrica tra due modelli."""
     require(metric in ('mae', 'wis') and reps >= 1, 'Metrica o repliche non valide.')
     a = sorted(reference, key=lambda x: x['area']); b = sorted(candidate, key=lambda x: x['area'])
     require([r['area'] for r in a] == [r['area'] for r in b] and len({r['area'] for r in a}) == len(a)

@@ -1,4 +1,3 @@
-"""Identità della ricetta e tabelle delle sessioni esplorative."""
 import hashlib
 import json
 
@@ -9,6 +8,7 @@ OUTPUT_OPTIONS = frozenset(("run_dir", "scaler_path", "ckpt", "plots", "data_dir
 
 
 def run_recipe(run_id, parameters, *, fit, selection, scaler_sha256, checkpoint_sha256):
+    """Costruisce la ricetta di un run e ne calcola l'hash."""
     recipe = {
         "parameters": {key: value for key, value in parameters.items() if key not in OUTPUT_OPTIONS},
         "fit": fit,
@@ -21,6 +21,7 @@ def run_recipe(run_id, parameters, *, fit, selection, scaler_sha256, checkpoint_
 
 
 def comparison_by_run(reports, runs, *, section, metrics):
+    """Tabella di confronto con l'hash della ricetta di ogni run."""
     table = build_comparison_table(reports, section=section, metrics=metrics, include_window_counts=True)
     if not table.empty:
         recipes = {run["run_id"]: run["recipe_sha256"] for run in runs}
@@ -29,5 +30,5 @@ def comparison_by_run(reports, runs, *, section, metrics):
 
 
 def rank_by_run(table):
-    """Ordina le singole righe con WIS per split, senza medie tra run."""
+    """Ordina le righe per WIS all'interno di ogni split."""
     return table.dropna(subset=["wis"]).sort_values(["split", "wis", "run_id", "model"])

@@ -32,7 +32,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-PROJECT_ROOT = Path(__file__).resolve().parent
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
@@ -92,7 +92,7 @@ def main(argv=None) -> Path:
     if out.exists():
         fail(f"{out} esiste gia': scegliere un'altra --out per non sovrascrivere un rilascio precedente.")
 
-    # --- Membri, scaler e manifest ------------------------------------------------------------
+    # Membri, scaler e manifest
     members = select_members(campaign)
     print("Membri dell'ensemble (miglior WIS selection seed 42, M1-M4):")
     for r in members.itertuples():
@@ -126,7 +126,7 @@ def main(argv=None) -> Path:
         models[r.model] = model
     names = sorted(models)
 
-    # --- Popolazioni interne (selection e calibration) ----------------------------------------
+    # Popolazioni interne (selection e calibration)
     datasets = internal_datasets(scaler, manifest)
     pops = {role: population(ds, ("train_val",)) for role, ds in datasets.items()}
     for role, p in pops.items():
@@ -142,7 +142,7 @@ def main(argv=None) -> Path:
                      for role, ds in datasets.items()}
     del models
 
-    # --- Ensemble a 5 e calibrazione ----------------------------------------------------------
+    # Ensemble a 5 e calibrazione
     weights = list(validate_weights(len(names)))
     ens = {role: combine_raw_predictions([raw[m][role] for m in names], weights) for role in datasets}
     cal = pops["calibration"]
@@ -155,7 +155,7 @@ def main(argv=None) -> Path:
     f2, _ = fit_interval_scale(dict(y_pred=ens2["calibration"], y_true=cal["y"], target_valid=cal["valid"]))
     ens2_cal = {role: scale_intervals(torch.as_tensor(p), f2).numpy() for role, p in ens2.items()}
 
-    # --- Rilascio -----------------------------------------------------------------------------
+    # Rilascio
     out.mkdir(parents=True)
     member_sha = {}
     for r in members.itertuples():

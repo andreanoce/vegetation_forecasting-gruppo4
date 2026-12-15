@@ -1,5 +1,3 @@
-"""Confronta le statistiche ufficiali con quelle stimate sulle finestre di fit."""
-
 import argparse
 
 import numpy as np
@@ -9,6 +7,7 @@ from src.preprocessing.scaler import ArcsinhScaler
 
 
 def main() -> None:
+    """Confronta lo scaler ufficiale con quello fit-only."""
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--save", default=None, help="Salva lo scaler fit-only in un nuovo JSON fuori da DATA")
     args = ap.parse_args()

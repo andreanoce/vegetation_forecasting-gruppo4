@@ -1,4 +1,3 @@
-"""P.5.4: postprocessa sessioni P.5.2/P.5.3 appaiate, senza training o forward."""
 from __future__ import annotations
 
 import argparse
@@ -12,6 +11,7 @@ from src.evaluation.endpoints import RIDGE_NAMES
 
 
 def parse_args(argv=None):
+    """Legge gli argomenti da riga di comando."""
     p = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     p.add_argument('--neural-run', type=Path, required=True)
     p.add_argument('--ridge-run', type=Path, required=True)
@@ -20,6 +20,7 @@ def parse_args(argv=None):
 
 
 def main(argv=None):
+    """Avvia la valutazione avanzata."""
     args = parse_args(argv)
     execute(args.neural_run, args.ridge_run, args.run_dir)
 

@@ -1,6 +1,3 @@
-"""A.5.2.6: Baseline puntuali e probabilistiche sul fit originale.. Riserva aree del train di ogni fold
-per quantili residui, mai test diagnostici o split ufficiali."""
-
 import argparse
 import hashlib
 import json
@@ -37,6 +34,7 @@ STATS = ['n','sum_abs','sum_sq','sum_error','sum_target_abs','sum_persistence_ab
 
 
 def reserve(meta,tr):
+    """Riserva una parte delle aree di training per la calibrazione."""
     # Divide in modo deterministico le aree del training fold `tr` in sub-fit (`ft`) e calibrazione (`ca`) disgiunte.
     areas=sorted(set(meta.area[tr]),key=lambda a:(hashlib.sha256(f'a526/cal/{CAL_SEED}/{a}'.encode()).hexdigest(),a))
     n=max(1,int(np.ceil(CAL_FRAC*len(areas))))
@@ -48,7 +46,7 @@ def reserve(meta,tr):
 
 
 def ridge_fit_predict(xtr,rtr,*xs):
-    """Stesso obiettivo Ridge standardizzato di A.5.2.3, con alpha=N*RIDGE."""
+    """Addestra la Ridge sul train e predice sugli altri insiemi."""
     # Stima media e deviazione standard solo su `xtr`.
     ztr,_,mu,sd=transform(xtr,xtr[:1]);mean=rtr.mean(axis=0)
     gram=ztr.T@ztr
@@ -59,7 +57,7 @@ def ridge_fit_predict(xtr,rtr,*xs):
 
 
 def trend(X,leads):
-    """Pendenza OLS sensibile al tempo sulle tre acquisizioni osservate; ancorata all'ultima VI."""
+    """Pendenza delle ultime tre osservazioni."""
     # Estrae le 3 acquisizioni storiche clear-sky (prime 9 colonne: 3 tempi x 3 indici) e i 2 gap in giorni.
     h=X[:,0,:9].astype(float).reshape(-1,3,3)
     a=X[:,0,COL['history_gap12']].astype(float)
@@ -73,13 +71,13 @@ def trend(X,leads):
 
 
 def lead_bin(days):
+    """Fascia di lead di ogni orizzonte."""
     # Mappa i giorni di lead time nell'indice della fascia corrispondente in LEAD_LABELS (0..6).
     return np.searchsorted(LEAD_BOUNDS,days,side='left')
 
 
 def qbank(errors,lb,conditional):
-    """Errori y - previsione puntuale; restituisce offset indicizzati per fascia di lead, indice, quantile.
-    Ripiega sui quantili non condizionati dello step se il supporto e' < MIN_CAL."""
+    """Quantili degli errori per fascia di lead."""
     assert errors.ndim==2 and errors.shape[1]==3 and np.isfinite(errors).all()
     # Quantili globali dello step (shape: 3 indici x 3 quantili) usati come base e come fallback.
     base=np.quantile(errors,Q,axis=0).T
@@ -94,6 +92,7 @@ def qbank(errors,lb,conditional):
 
 
 def metrics(d,keys):
+    """Metriche puntuali e probabilistiche per gruppo."""
     # Aggrega le somme sufficienti per `keys` (min_count=1 preserva NaN per le metriche probabilistiche dei modelli puntuali).
     q=d.groupby(keys,sort=True,observed=True)[STATS].sum(min_count=1).reset_index()
     # Metriche puntuali: MAE, RMSE, bias, WMAPE e RelMAE rispetto alla persistenza.
@@ -115,6 +114,7 @@ def metrics(d,keys):
 
 
 def record(protocol,fold,s,variant,kind,yp,y,L,group_codes,groups):
+    """Calcola le statistiche di errore di una variante."""
     # Accumula le somme sufficienti di errore puntuale (e probabilistico se kind=='prob') per ogni strato (area, clima, lead_bin).
     assert yp.shape==(*y.shape,3) and np.isfinite(yp).all()
     e=y-yp[:,:,1];ep=y-L
@@ -138,10 +138,12 @@ def record(protocol,fold,s,variant,kind,yp,y,L,group_codes,groups):
 
 
 # Replica una previsione puntuale (N x 3) lungo l'asse dei 3 quantili per riusare record().
+# Replica la predizione puntuale sui tre quantili.
 def point_q(p):return np.repeat(p[:,:,None],3,axis=-1)
 
 
 def run(X,L,Y,leads,meta):
+    """Esegue tutte le varianti sui fold."""
     # Esegue tutte le baseline puntuali e probabilistiche sui 3 fold spaziali + 1 temporale.
     trd=trend(X,leads);r=Y-L[:,None,:];area=meta.area.to_numpy();cl=meta.climate.to_numpy()
     lb=lead_bin(leads)
@@ -204,6 +206,7 @@ def run(X,L,Y,leads,meta):
 
 
 def summaries(d,out):
+    """Salva i riepiloghi per livello di aggregazione."""
     # Esporta le tabelle di metriche aggregate (overall, per step, per lead, per area, macro-area, per clima, per fold).
     common=['protocol','kind','variant']
     for name,keys in [('overall',common),('by_step',common+['step','index']),('by_lead',common+['lead_bin','index']),('by_area',common+['area']),('by_climate',common+['climate']),('by_fold',common+['fold'])]:
@@ -213,8 +216,7 @@ def summaries(d,out):
 
 
 def bootstrap(d):
-    """Cluster bootstrap appaiato per area su predizioni out-of-sample fisse.
-    Non misura l'incertezza tra riaddestramenti; assume le aree ricampionate come unita' scambiabili."""
+    """Bootstrap per area delle differenze tra varianti."""
     a=metrics(d,['protocol','kind','variant','area']);pairs=[('point','persistence','ridge_history','mae'),('point','persistence','ridge_weather_future','mae'),('point','ridge_history','ridge_weather_future','mae'),('prob','persistence_empirical_cal','persistence_lead_cal','crps_quantile_approx'),('prob','persistence_empirical_cal','ridge_history_cal','crps_quantile_approx'),('prob','persistence_empirical_cal','ridge_weather_future_cal','crps_quantile_approx'),('prob','persistence_empirical_cal','ridge_weather_future_lead_cal','crps_quantile_approx')]
     rows=[];rng=np.random.default_rng(42)
     for protocol in sorted(a.protocol.unique()):
@@ -232,6 +234,7 @@ def bootstrap(d):
 
 
 def tests():
+    """Test su dati sintetici."""
     # Test unitari rapidi su dati sintetici: causalità, fallback di qbank, fasce di lead, Ridge e identità CRPS/WIS.
     verify_causality()
     e=np.tile(np.arange(201,dtype=float)[:,None],(1,3));b=np.r_[np.zeros(200,int),1]
@@ -252,6 +255,7 @@ def tests():
 
 
 def main(src,out):
+    """Esegue l'analisi e salva i risultati."""
     # Pipeline principale: test sintetici -> estrazione fit -> esecuzione baseline -> export CSV, bootstrap e summary.json.
     tests();X,L,Y,leads,meta,m=extract(src)
     for s in range(3):meta[f'lead_{s+1}']=leads[:,s]

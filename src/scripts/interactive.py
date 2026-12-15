@@ -1,29 +1,3 @@
-"""Avvio interattivo del progetto: python main_interattivo.py
-
-Menu principale con due modalita':
-
-[1] Esperimento libero
-    1. Chiede come fare il preprocessing (debug veloce, completo o personalizzato) e lo scaler.
-    2. Esegue il preprocessing di TUTTE le finestre richieste e le tiene in RAM.
-    3. Verifica i batch e che ogni modello accetti l'output del preprocessing.
-    4. Chiede quale modello addestrare (anche piu' di uno, senza rifare il preprocessing),
-       addestra e valuta sulla validation interna (selection: meta' della validation temporale,
-       ~20% delle finestre delle aree crop >= 60%).
-    5. All'uscita: riepilogo e classifica per WIS sulla sola validation interna.
-       I test (val_id, ood_s, ood_t) NON vengono mai toccati qui, per evitare data snooping:
-       si usano una sola volta sui finalisti congelati, con il protocollo completo.
-    Risultati in risultati_addestramento/sessione_<data_ora>/.
-
-[2] Protocollo completo
-    Coordina run_campaign.py (init, M0–M4, ratifica WIS, verifica e approvazione) e
-    src/scripts/final_protocol.py (freeze, calibrate) come sottoprocessi. Si ferma
-    quando serve l'approvazione del gruppo e riprende da dove era rimasto.
-    A checkpoint pronti chiede se andare avanti con i test tramite run_evaluation.py
-    (dataset di test indicato da chi lancia); poi, con una scelta separata, se fare i test
-    ufficiali (val_id, ood_s, ood_t) oppure uscire: la campagna da sola non li lancia mai.
-    Restano disponibili anche dalla CLI del Final Protocol (evaluate --execute-official).
-    Risultati in risultati_addestramento/protocollo_<data_ora>/.
-"""
 from __future__ import annotations
 
 import argparse
@@ -82,17 +56,13 @@ DESCRIZIONI_MODELLI = {
 }
 
 
-# --------------------------------------------------------------------------- input
-
 def titolo(testo):
+    """Stampa un titolo incorniciato."""
     print("\n" + "=" * 70 + f"\n {testo}\n" + "=" * 70, flush=True)
 
 
 def scegli(domanda, opzioni, default=1, zero=None):
-    """opzioni: lista di (etichetta, descrizione). Ritorna l'indice 0-based scelto.
-
-    Con zero="testo" compare anche l'opzione [0]; se scelta, ritorna -1.
-    """
+    """Mostra un menu numerato e restituisce l'indice scelto."""
     print(f"\n{domanda}")
     for i, (label, descr) in enumerate(opzioni, 1):
         print(f"  [{i}] {label}" + (f"\n      {descr}" if descr else ""))
@@ -109,6 +79,7 @@ def scegli(domanda, opzioni, default=1, zero=None):
 
 
 def chiedi(domanda, default, tipo=int, minimo=None):
+    """Chiede un valore all'utente con un default."""
     while True:
         raw = input(f"{domanda} [{default}]: ").strip()
         if not raw:
@@ -125,6 +96,7 @@ def chiedi(domanda, default, tipo=int, minimo=None):
 
 
 def si_no(domanda, default=True):
+    """Domanda si'/no."""
     suffix = "S/n" if default else "s/N"
     while True:
         raw = input(f"{domanda} [{suffix}]: ").strip().lower()
@@ -136,9 +108,8 @@ def si_no(domanda, default=True):
             return False
 
 
-# --------------------------------------------------------------------------- preprocessing
-
 def stampa_fasi():
+    """Descrive le fasi del preprocessing."""
     titolo("PREPROCESSING ")
     print("""  FASE 1  Scaler: normalizzazione arcsinh stimata SOLO sulle finestre di fit
           (nessuna informazione da validation o test).
@@ -150,6 +121,7 @@ def stampa_fasi():
 
 
 def configura_preprocessing():
+    """Chiede modalita' di preprocessing, scaler e dispositivo."""
     stampa_fasi()
     modo = scegli("Quale preprocessing vuoi eseguire?", [
         ("Debug veloce", "128 finestre di fit e 32 per ciascuna validation. Pochi minuti: serve a provare che tutto funziona."),
@@ -187,6 +159,7 @@ def configura_preprocessing():
 
 
 def memoria_cache(datasets):
+    """Stima la memoria occupata dalla cache dei dataset."""
     total, seen = 0, set()
     for ds in datasets:
         root, _ = dataset_indices(ds)
@@ -199,7 +172,7 @@ def memoria_cache(datasets):
 
 
 def precalcola(ds, nome):
-    """Esegue il preprocessing di ogni finestra: il Dataset la conserva nella cache RAM."""
+    """Preprocessa tutte le finestre del dataset e le tiene in cache."""
     root, ids = dataset_indices(ds)
     n, t0, step = len(ids), time.perf_counter(), max(1, len(ids) // 50)
     for k, i in enumerate(ids, 1):
@@ -213,6 +186,7 @@ def precalcola(ds, nome):
 
 
 def esegui_preprocessing(limit, scaler_path, sessione):
+    """Prepara scaler e dataset di fit e validation."""
     titolo("FASE 1 - Scaler")
     scaler, manifest = prepare_scaler(scaler_path)  # verifica anche lo snapshot dei metadati
     scaler.to_json(sessione / "scaler.json")
@@ -246,7 +220,7 @@ def esegui_preprocessing(limit, scaler_path, sessione):
 
 
 def argomenti(nome, dati, device, run_dir, **override):
-    """Stessa ricetta che src/scripts/train.py costruirebbe da riga di comando."""
+    """Argomenti di training di default per il modello."""
     module = load_model_module(nome)
     ap = argparse.ArgumentParser(add_help=False)
     module.build_parser(ap)
@@ -263,6 +237,7 @@ def argomenti(nome, dati, device, run_dir, **override):
 
 
 def verifica_compatibilita(dati, device):
+    """Controlla un batch e il forward di ogni modello."""
     titolo("FASE 4 - Verifica batch e modelli")
     for nome, ds in (("fit", dati["train"]), *dati["vals"].items()):
         batch = next(iter(make_loader(ds, min(8, len(ds)), seed=SUBSET_SEED)))
@@ -292,10 +267,8 @@ def verifica_compatibilita(dati, device):
     return ok
 
 
-# --------------------------------------------------------------------------- training
-
 def valuta_baseline(dati, device, sessione):
-    """Persistenza deterministica e probabilistica: riferimento comune a tutti i modelli."""
+    """Valuta le baseline di persistenza."""
     out = sessione / "baseline"
     out.mkdir()
     fb = dati["scaler"].target_mean.tolist()
@@ -309,6 +282,7 @@ def valuta_baseline(dati, device, sessione):
 
 
 def configura_iperparametri(nome, dati, device, run_dir):
+    """Chiede all'utente gli iperparametri del modello."""
     args = argomenti(nome, dati, str(device), run_dir)
     print(f"\nIperparametri di {nome} (Invio = valore di default):")
     args.epochs = chiedi("  Epoche massime", args.epochs, int, minimo=1)
@@ -323,7 +297,7 @@ def configura_iperparametri(nome, dati, device, run_dir):
 
 
 def chiedi_confronto_contrastivo(args):
-    """TCN-Delay: offre di addestrare anche la variante contrastive_aux con la stessa ricetta."""
+    """Chiede se addestrare anche la variante contrastiva di TCN-Delay."""
     if args.model != "tcn_delay" or args.ablation != "none":
         return False  # un solo intervento per ricetta: niente combinazioni con fixed_delays
     from src.modeling.models.tcn_delay import CONTRASTIVE_LAMBDA, CONTRASTIVE_DIM, CONTRASTIVE_TAU
@@ -336,7 +310,7 @@ def chiedi_confronto_contrastivo(args):
 
 
 def confronta_varianti(sessione, reports, runs):
-    """Stampa riferimento vs contrastive_aux sulla selection interna (WIS piu' basso e' meglio)."""
+    """Confronta la variante base e quella contrastiva."""
     df = comparison_by_run(reports, runs, section="overall", metrics=METRICHE)
     df = df[df["run_id"].isin([r["run_id"] for r in runs])]
     cols = [c for c in ("run_id", "model", "split", "mae", "rmse", "wis", "crps", "picp", "mpiw") if c in df.columns]
@@ -356,6 +330,7 @@ def confronta_varianti(sessione, reports, runs):
 
 
 def nuova_cartella(sessione, nome):
+    """Restituisce una cartella di run non ancora usata."""
     run_dir = sessione / nome
     k = 2
     while run_dir.exists():  # stesso modello addestrato piu' volte nella sessione
@@ -365,6 +340,7 @@ def nuova_cartella(sessione, nome):
 
 
 def addestra(nome, dati, device, sessione, baseline_reports, chiedi_hp=True, args=None):
+    """Addestra e valuta un modello nella sessione."""
     if args is None:
         run_dir = nuova_cartella(sessione, nome)
         args = (configura_iperparametri(nome, dati, device, run_dir) if chiedi_hp
@@ -401,7 +377,7 @@ def addestra(nome, dati, device, sessione, baseline_reports, chiedi_hp=True, arg
 
 
 def salva_ritardi(model, run_dir):
-    """TCN-Delay: ritardi appresi nel primo strato, per variabile (descrittivi, non causali)."""
+    """Salva i ritardi appresi da TCN-Delay."""
     ritardi = model.learned_delays()
     (run_dir / "learned_delays.json").write_text(json.dumps(ritardi, indent=2), encoding="utf-8")
     print("\n  Ritardi appresi (picco del kernel del primo strato, giorni):")
@@ -413,7 +389,7 @@ def salva_ritardi(model, run_dir):
 
 
 def addestra_ridge(dati, sessione):
-    """Ridge rilegge i dati da solo (script esistente), non usa la cache in RAM."""
+    """Addestra e valuta la baseline Ridge."""
     out = sessione / "ridge"
     titolo(f"RIDGE (baseline lineare)  ->  {out}")
     cmd = [sys.executable, "-m", "src.scripts.run_ridge", "--scaler-path", str(sessione / "scaler.json"),
@@ -429,11 +405,8 @@ def addestra_ridge(dati, sessione):
     return reports, dict(run, modello="ridge", cartella=str(out))
 
 
-# --------------------------------------------------------------------------- main
-
 def salva_confronto(sessione, reports, runs, config):
-    """Aggiorna confronto_modelli(_macro).csv e sessione.json. Chiamata dopo la baseline e dopo
-    ogni modello: i file esistono e sono aggiornati anche se la sessione viene interrotta."""
+    """Aggiorna i CSV di confronto e il file di sessione."""
     df = comparison_by_run(reports, runs, section="overall", metrics=METRICHE)
     df.to_csv(sessione / "confronto_modelli.csv", index=False)
     macro = comparison_by_run(reports, runs, section="macro_overall", metrics=METRICHE)
@@ -444,6 +417,7 @@ def salva_confronto(sessione, reports, runs, config):
 
 
 def riepilogo(sessione, reports, runs, config):
+    """Stampa la tabella finale dei risultati."""
     titolo("RISULTATI (validation interna, WIS piu' basso e' meglio)")
     df = salva_confronto(sessione, reports, runs, config)
     cols = [c for c in ("run_id", "model", "split", "n_windows_population", "n_windows_evaluated",
@@ -462,6 +436,7 @@ def riepilogo(sessione, reports, runs, config):
 
 
 def esperimento_libero():
+    """Sessione di esperimenti liberi: preprocessing e training dei modelli scelti."""
     # CICLO ESTERNO (Fase 1): preprocessing. Ogni preprocessing apre una nuova sessione,
     # perche' modelli addestrati su dati diversi non sono confrontabili tra loro.
     while True:
@@ -497,7 +472,7 @@ def esperimento_libero():
             if scelta == len(opzioni) - 1:  # torna alla Fase 1
                 break
             def esegui(nome, funzione):
-                """Un modello che fallisce non ferma gli altri; il confronto si aggiorna dopo ogni successo."""
+                """Addestra un modello; se fallisce gli altri proseguono."""
                 try:
                     r, info = funzione()
                 except Exception as exc:
@@ -547,8 +522,7 @@ def esperimento_libero():
         titolo("RITORNO AL PREPROCESSING")
 
 
-# --------------------------------------------------------------------------- protocollo completo
-# Qui il file fa solo da regista: lancia run_campaign.py e src/scripts/final_protocol.py come
+# Qui il file fa solo da regista: lancia src/core/run_campaign.py e src/scripts/final_protocol.py come
 # sottoprocessi, nell'ordine giusto, e legge i loro file per sapere a che punto si e'.
 
 STAGES = ("M0", "M1", "M2", "M3", "M4")
@@ -562,7 +536,7 @@ DESCRIZIONI_STAGE = {
 
 
 def lancia(*argomenti):
-    """Esegue uno script del progetto come sottoprocesso, con l'output a schermo."""
+    """Esegue uno script del progetto come sottoprocesso."""
     cmd = [sys.executable, *map(str, argomenti)]
     print("\n  > python " + " ".join(map(str, argomenti)) + "\n", flush=True)
     try:
@@ -576,7 +550,7 @@ def lancia(*argomenti):
 
 
 def git_pulito():
-    """run_campaign e final_protocol rifiutano un progetto con modifiche non committate."""
+    """Controlla che non ci siano modifiche non committate."""
     r = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"], cwd=PROJECT_ROOT, capture_output=True, text=True)
     if r.returncode != 0:
         print("  Impossibile leggere lo stato git: il protocollo completo richiede un repository git.")
@@ -592,6 +566,7 @@ def git_pulito():
 
 
 def percorsi(root):
+    """Percorsi dei file del protocollo."""
     # Cartelle separate: final_protocol rifiuta output sovrapposti alle sue sorgenti.
     return dict(root=root, config=root / "protocollo.json", scaler=root / "scaler" / "scaler_fit_only.json",
                 campagna=root / "campagna", approval=root / "approvazione" / "approval.json",
@@ -600,7 +575,7 @@ def percorsi(root):
 
 
 def prossimo_passo(p, cfg):
-    """Ricava lo stato SOLO dai file prodotti da run_campaign e final_protocol."""
+    """Ricava dai file prodotti il prossimo passo del protocollo."""
     c = p["campagna"]
     if not (c / "campaign.json").is_file():
         return "init"
@@ -649,8 +624,10 @@ def prossimo_passo(p, cfg):
 
 
 def stampa_stato(p, cfg, passo):
+    """Stampa lo stato di avanzamento del protocollo."""
     c = p["campagna"]
     def riga(fatto, testo):
+        """Stampa una riga della checklist."""
         print(f"  [{'x' if fatto else ' '}] {testo}")
     titolo(f"PROTOCOLLO {'SMOKE (prova)' if cfg['smoke'] else 'COMPLETO'}  -  {p['root']}")
     riga((c / "campaign.json").is_file(), "init: scaler fit-only + campaign.json (run_campaign.py init)")
@@ -669,6 +646,7 @@ def stampa_stato(p, cfg, passo):
 
 
 def scegli_dispositivo_esplicito():
+    """Chiede il dispositivo di calcolo tra quelli disponibili."""
     opz = [("cpu", "")]
     if torch.cuda.is_available():
         opz.append(("cuda", torch.cuda.get_device_name(0)))
@@ -678,6 +656,7 @@ def scegli_dispositivo_esplicito():
 
 
 def passo_init(p, cfg):
+    """Inizializza la campagna."""
     if not cfg["smoke"] and not git_pulito():
         return False
     if not p["scaler"].is_file():
@@ -695,11 +674,12 @@ def passo_init(p, cfg):
                 print("  File non trovato.")
                 return False
             p["scaler"].write_bytes(src.read_bytes())
-    return lancia("run_campaign.py", "init", "--run-dir", p["campagna"], "--scaler-path", p["scaler"],
+    return lancia("-m", "src.core.run_campaign", "init", "--run-dir", p["campagna"], "--scaler-path", p["scaler"],
                   "--device", cfg["device"], "--batch", cfg["batch"], *(["--smoke"] if cfg["smoke"] else []))
 
 
 def controlla_lock(p, *, phase="campagna", name=".campaign.lock"):
+    """Controlla se la fase e' bloccata da un lock."""
     lock = p[phase] / name
     if not lock.exists():
         return True
@@ -709,6 +689,7 @@ def controlla_lock(p, *, phase="campagna", name=".campaign.lock"):
 
 
 def passo_stage(p, cfg, stage, *, automatico=False):
+    """Esegue uno stage della campagna."""
     if stage != "M0":
         try:
             ensure_wis_ratification(p["campagna"])
@@ -727,18 +708,20 @@ def passo_stage(p, cfg, stage, *, automatico=False):
     print(f"\n  {stage}: {DESCRIZIONI_STAGE[stage]}")
     if stage != "M0" and not automatico and not si_no(f"  Avviare {stage}? Puo' richiedere ore.", True):
         return False
-    return lancia("run_campaign.py", "run", "--run-dir", p["campagna"], "--stage", stage, *extra)
+    return lancia("-m", "src.core.run_campaign", "run", "--run-dir", p["campagna"], "--stage", stage, *extra)
 
 
 def passo_approval(p):
-    if not lancia("run_campaign.py", "verify", "--run-dir", p["campagna"]):
+    """Verifica la campagna e prepara il modulo di approvazione."""
+    if not lancia("-m", "src.core.run_campaign", "verify", "--run-dir", p["campagna"]):
         return False
-    if not lancia("run_campaign.py", "approval-template", "--run-dir", p["campagna"], "--out", p["approval"]):
+    if not lancia("-m", "src.core.run_campaign", "approval-template", "--run-dir", p["campagna"], "--out", p["approval"]):
         return False
     return False  # ci si ferma: serve la decisione del gruppo (istruzioni stampate dal menu)
 
 
 def istruzioni_approvazione(p):
+    """Spiega come compilare l'approvazione del gruppo."""
     a = leggi_json(p["approval"])
     titolo("SERVE L'APPROVAZIONE DEL GRUPPO")
     print(f"""  Guardate insieme i risultati interni in {p['campagna']}
@@ -758,9 +741,7 @@ CHECKPOINT_FINALI = PROJECT_ROOT / "checkpoints_finali"
 
 
 def copia_checkpoint_finali(p):
-    """Copia in checkpoints_finali/ensemble/ i .pt dei 2 finalisti (seed 42, dal freeze) e
-    ensemble_calibration.json (pesi e fattori dell'ensemble). Altri ensemble (es. ensemblefull/)
-    restano nelle rispettive sottocartelle."""
+    """Copia i checkpoint finali e la calibrazione dell'ensemble."""
     import shutil
     sorgenti = sorted(p["freeze"].glob("*.pt"))
     if len(sorgenti) != 2:
@@ -787,7 +768,7 @@ def copia_checkpoint_finali(p):
 
 
 def ultimo_ufficiale(p):
-    """Ultimo tentativo di valutazione ufficiale e il suo stato (None se assente)."""
+    """Ultima valutazione ufficiale e il suo stato."""
     tentativi = sorted(p["calibrazione"].glob("official_attempt_*"))
     if not tentativi:
         return None, None
@@ -796,6 +777,7 @@ def ultimo_ufficiale(p):
 
 
 def mostra_risultati_ufficiali(cartella):
+    """Stampa i risultati della valutazione ufficiale."""
     import pandas as pd
     csv = cartella / "comparison.csv"
     titolo("RISULTATI UFFICIALI (val_id, ood_s, ood_t)")
@@ -810,7 +792,7 @@ def mostra_risultati_ufficiali(cartella):
 
 
 def test_ufficiali(p):
-    """Scelta separata dalla campagna: test ufficiali su val_id, ood_s, ood_t oppure uscita."""
+    """Lancia i test ufficiali su val_id, ood_s e ood_t."""
     cartella, stato = ultimo_ufficiale(p)
     if stato == "completed":
         print("\n  I test ufficiali sono gia' stati eseguiti per questo protocollo.")
@@ -839,14 +821,14 @@ def test_ufficiali(p):
 
 
 def fine_campagna(p):
-    """A campagna e calibrazione finite: test con run_evaluation.py, poi a parte i test ufficiali."""
+    """Passi finali dopo campagna e calibrazione."""
     titolo("CAMPAGNA COMPLETATA: CHECKPOINT PRONTI")
     print(f"  Finalisti congelati (seed 42): {', '.join(f.name for f in sorted(p['freeze'].glob('*.pt')))}")
     print(f"  Cartella freeze:       {p['freeze']}")
     print(f"  Cartella calibrazione: {p['calibrazione']}")
     scelta = scegli("Vuoi andare avanti con i test su un dataset a scelta (run_evaluation.py)?", [
         ("Vai avanti con i test", "Copia i checkpoint in checkpoints_finali/ e lancia run_evaluation.py "
-                                  "(chiede se usare l'hidden test, un percorso o il test ufficiale)."),
+                                  "(menu: [1] hidden test con percorso, [2] test ufficiali)."),
     ], zero="Salta")
     if scelta != -1 and copia_checkpoint_finali(p):
         lancia("run_evaluation.py", "--checkpoint-dir", CHECKPOINT_FINALI)
@@ -854,18 +836,18 @@ def fine_campagna(p):
 
 
 def esegui_passo(p, cfg, passo, *, automatico=False):
-    """Ritorna True se si puo' proseguire automaticamente con il passo successivo."""
+    """Esegue un passo del protocollo."""
     if passo == "init":
         return passo_init(p, cfg)
     if passo == "complete-summary":
         if not controlla_lock(p):
             return False
-        return lancia("run_campaign.py", "complete-summary",
+        return lancia("-m", "src.core.run_campaign", "complete-summary",
                       "--run-dir", p["campagna"])
     if passo in STAGES:
         return passo_stage(p, cfg, passo, automatico=automatico)
     if passo == "verify-smoke":
-        ok = lancia("run_campaign.py", "verify", "--run-dir", p["campagna"])
+        ok = lancia("-m", "src.core.run_campaign", "verify", "--run-dir", p["campagna"])
         if ok:
             cfg["smoke_verificato"] = True
             p["config"].write_text(json.dumps(cfg, indent=2), encoding="utf-8")
@@ -885,6 +867,7 @@ def esegui_passo(p, cfg, passo, *, automatico=False):
 
 
 def apri_protocollo():
+    """Crea un nuovo protocollo o ne riapre uno esistente."""
     esistenti = sorted(d for d in RESULTS_ROOT.glob("protocollo_*") if (d / "protocollo.json").is_file())
     opz = [("Nuovo protocollo completo", "M0 -> M1–M4 -> approvazione -> freeze -> calibrazione -> test (run_evaluation.py). "
                                            "Richiede un commit pulito e molte ore di calcolo."),
@@ -912,6 +895,7 @@ def apri_protocollo():
 
 
 def protocollo_completo():
+    """Esegue il protocollo completo passo per passo."""
     p, cfg = apri_protocollo()
     if p is None:
         return
@@ -963,9 +947,8 @@ def protocollo_completo():
                 break
 
 
-# --------------------------------------------------------------------------- menu principale
-
 def main():
+    """Menu principale."""
     titolo("GreenEarthNet - avvio interattivo")
     print(f"  Dati: {DATA_DIR}")
     if not (DATA_DIR / "train_multi_output_clear_sky").is_dir():

@@ -1,4 +1,3 @@
-"""Metadati dei checkpoint e lettura dei checkpoint a manifest fisso."""
 from pathlib import Path
 
 from src.core.artifacts import sha256
@@ -9,6 +8,7 @@ CHECKPOINT_SCHEMA = "greenearthnet.integration.v1"
 
 
 def checkpoint_info(path, ck):
+    """Informazioni principali di un checkpoint per i report."""
     return {"path": str(Path(path).resolve()), "sha256": sha256(path),
             "epoch": ck["epoch"], "debug": ck["debug"], "code": ck["code"],
             "calibration": ck.get("calibration"), "finetuning": ck["provenance"].get("finetuning"),
@@ -16,6 +16,7 @@ def checkpoint_info(path, ck):
 
 
 def load_fixed_checkpoint(path):
+    """Carica un checkpoint e ne verifica schema e manifest."""
     import torch
     from src.protocol.experiment_manifest import MANIFEST_SHA256, SUBSET_SEED
     ck = torch.load(Path(path).expanduser().resolve(), map_location='cpu', weights_only=True)

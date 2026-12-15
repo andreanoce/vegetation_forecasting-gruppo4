@@ -1,4 +1,3 @@
-"""Archivia un lock orfano conservando i registri dei tentativi interrotti."""
 import argparse
 from pathlib import Path
 
@@ -7,6 +6,7 @@ from src.protocol.campaign import root_path
 
 
 def main():
+    """Archivia un lock rimasto dopo un'interruzione."""
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--root", required=True, type=Path)
     parser.add_argument("--lock", required=True, choices=LOCKS)

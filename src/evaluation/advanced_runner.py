@@ -1,4 +1,3 @@
-"""Calcola le tabelle P.5.4 da due sessioni interne appaiate."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -22,7 +21,7 @@ from src.evaluation.report_schema import METRIC_SCHEMA, WINDOW_COUNT_FIELDS, WIN
 
 
 def source_sessions(neural, ridge):
-    """Accetta due sessioni completate, con manifest/scaler identici e stessa ricetta di subset."""
+    """Controlla che le sessioni neurale e Ridge siano complete e compatibili."""
     from src.protocol.experiment_manifest import MANIFEST_SHA256, SUBSET_SEED
     from src.modeling.checkpoints import load_fixed_checkpoint
     from src.evaluation.ridge_verification import verify as verify_ridge
@@ -65,7 +64,7 @@ def source_sessions(neural, ridge):
 
 
 def validation_rows(metrics):
-    """Confronto sintetico sulla selection interna (una riga per modello)."""
+    """Una riga di confronto per modello sulla selection interna."""
     out = []
     for model in sorted({r['model'] for r in metrics}):
         r = [m for m in metrics if m['model'] == model and m['level'] == 'overall']
@@ -78,6 +77,7 @@ def validation_rows(metrics):
 
 
 def build_tables(records, populations, debug, *, include_window_counts=False):
+    """Costruisce le tabelle di metriche, aree, bootstrap e popolazioni."""
     rows, area_rows, bootstrap, pop_rows = [], [], [], []
     stats = {}
     for split in INTERNAL:
@@ -110,6 +110,7 @@ def build_tables(records, populations, debug, *, include_window_counts=False):
 
 
 def execute(neural, ridge, out):
+    """Esegue la valutazione avanzata e salva tabelle e sessione."""
     from src.config import DATA_DIR
     from src.core.identity import code_identity
     from src.protocol.experiment_manifest import MANIFEST_SHA256, SUBSET_SEED

@@ -1,8 +1,3 @@
-"""A.5.2.2: dinamiche temporali solo sulla partizione fit, su file NPZ fidati del corso.
-Nessuna lettura di ID/OOD o future_noise. Nessuna modifica al dataset o alla pipeline.
-La ricostruzione usa sia history sia target esclusivamente per EDA retrospettiva,
-non come input per alcun modello predittivo."""
-
 import argparse
 import hashlib
 import json
@@ -25,6 +20,7 @@ GROUP = ['area', 'source_csv']
 TOL = 1e-6
 
 def corr(x, y):
+    """Correlazione di Pearson tra due vettori."""
     # Calcola la correlazione di Pearson tra due vettori 1D, restituisce NaN se <2 punti o varianza nulla.
     x, y = np.asarray(x, dtype=np.float64), np.asarray(y, dtype=np.float64)
     if len(x) < 2:
@@ -34,6 +30,7 @@ def corr(x, y):
     return float(np.dot(x, y) / den) if den else np.nan
 
 def extract(src):
+    """Estrae osservazioni e origini delle previsioni dal train."""
     # Estrae tutte le osservazioni VI (history + target) e le coppie nella sola partizione fit.
     # Legge comunque i timestamp di tutto il train per verificare l'integrità dello split (conteggi e SHA-256).
     obs, forecasts = [], []
@@ -107,7 +104,7 @@ def extract(src):
 
 
 def reconstruct(obs):
-    """Una singola acquisizione per area/CSV/data, escludendo solo le componenti in conflitto."""
+    """Ricostruisce una sola acquisizione per area, CSV e data."""
     # Raggruppa le osservazioni ripetute (da finestre sovrapposte) per (area, source_csv, date).
     gr = obs.groupby(KEY, sort=True, observed=True)
     lo, hi, av = gr[NAMES].min(), gr[NAMES].max(), gr[NAMES].mean()
@@ -136,6 +133,7 @@ def reconstruct(obs):
 
 
 def lag_profile(acq):
+    """Correlazione degli indici per ogni lag temporale."""
     # Calcola autocorrelazione (pooled e within-CSV centrata) ed entità delle variazioni
     # tra coppie di acquisizioni della stessa serie CSV separate esattamente da `lag` giorni.
     rows = []
@@ -164,6 +162,7 @@ def lag_profile(acq):
 
 
 def origin_profile(origins):
+    """Variazioni tra ultimo valore osservato e target."""
     # Valuta le prestazioni della persistenza (target - ultima osservazione storica) aggregando:
     # (1) per step/indice/lag esatto, (2) per step/indice, (3) per fasce di giorni trascorsi.
     d=origins.copy()
@@ -187,6 +186,7 @@ def origin_profile(origins):
 
 
 def seasonality(acq):
+    """Profilo stagionale mensile degli indici."""
     # Analizza la stagionalità mensile nel 2018 (unico anno completo nel fit) sia su tutte le aree
     # sia su un pannello fisso bilanciato di aree con >= 10 acquisizioni in ciascuno dei 12 mesi.
     d=acq.copy(); dates=pd.to_datetime(d.date,unit='D'); d['year'],d['month']=dates.dt.year,dates.dt.month
@@ -207,6 +207,7 @@ def seasonality(acq):
 
 
 def main(src,out):
+    """Esegue l'analisi delle dinamiche temporali e salva i risultati."""
     # Pipeline principale: estrazione -> ricostruzione -> lag -> persistenza -> stagionalità -> correlazioni incrociate.
     obs,origins,manifest=extract(src)
     acq,reconstruction=reconstruct(obs)

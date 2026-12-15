@@ -1,4 +1,3 @@
-"""P.5.1: verifica il manifest sul Dataset reale, senza training o forward."""
 from __future__ import annotations
 import argparse
 import gc
@@ -13,6 +12,7 @@ from src.preprocessing.scaler import ArcsinhScaler
 
 
 def main():
+    """Verifica il manifest dell'esperimento."""
     p=argparse.ArgumentParser(description=__doc__,allow_abbrev=False)
     p.add_argument('--scaler-path',type=Path,required=True)
     p.add_argument('--pilot-limit',type=int,default=128)

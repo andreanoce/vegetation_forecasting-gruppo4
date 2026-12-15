@@ -1,12 +1,3 @@
-"""Manifest congelato dello split interno, costruito solo dai metadati JSON del train ufficiale.
-
-Aree crop >= 60% (configs/train_tiles_crop60.txt, elenco dei docenti) e validation interna
-temporale (~20% delle finestre filtrate), divisa a meta' in selection e calibration (src.preprocessing.splitting).
-Non apre array, target, ID/OOD o future_noise.
-
-    python -m src.scripts.build_experiment_manifest --data DATA --out configs/split_manifest.json
-    python -m src.scripts.build_experiment_manifest --data DATA --verify configs/split_manifest.json
-"""
 from __future__ import annotations
 
 import argparse
@@ -17,6 +8,7 @@ from src.protocol.manifest_builder import FOLDER, ROLES, build, check, describe,
 
 
 def main():
+    """Crea o verifica il manifest dell'esperimento."""
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--data', required=True, type=Path)
     p.add_argument('--out', type=Path)

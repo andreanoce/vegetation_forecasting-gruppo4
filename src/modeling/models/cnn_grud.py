@@ -1,10 +1,3 @@
-"""cnn_grud: architettura di Gabriele Di Marzio (dbc403f6).
-
-Adattamento A.5.1a: input del Data Contract, teste residuali con ultimo valore
-normalizzato comune, trainer condiviso in src.modeling.training.
-Le scelte architetturali restano candidate sperimentali.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -29,16 +22,15 @@ N_VI = 3
 
 
 def meteo_columns(feature_names: list[str]) -> list[int]:
-    """Le 18 covariate (meteo, nubi, giorno dell'anno): tutte le colonne tranne i 3 indici."""
+    """Indici delle colonne meteo (tutte tranne i tre indici)."""
     return [i for i, name in enumerate(feature_names) if name not in VEGETATION_INDEX_COLUMNS]
 
 
-
 class MeteoCNN(nn.Module):
-    """Due Conv1d CAUSALI (padding solo a sinistra): il giorno t vede t-k+1..t.
-    Cosi' il padding a destra dei batch non contamina gli ultimi giorni reali."""
+    """Due convoluzioni causali sulle serie meteo."""
 
     def __init__(self, n_in: int, channels: int = 64, kernel: int = 5, dropout: float = 0.1):
+        """Crea i due strati convolutivi."""
         super().__init__()
         self.k = kernel
         self.conv1 = nn.Conv1d(n_in, channels, kernel)
@@ -46,15 +38,17 @@ class MeteoCNN(nn.Module):
         self.drop = nn.Dropout(dropout)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:      # (B, T, F) -> (B, T, C)
+        """Applica le convoluzioni causali alla sequenza."""
         x = x.transpose(1, 2)
         x = self.drop(F.relu(self.conv1(F.pad(x, (self.k - 1, 0)))))
         x = self.drop(F.relu(self.conv2(F.pad(x, (self.k - 1, 0)))))
         return x.transpose(1, 2)
 
 
-#
 class GRUDEncoder(nn.Module):
+    """Encoder GRU-D che gestisce i valori mancanti con decadimento."""
     def __init__(self, n_emb: int, n_vi: int = N_VI, hidden: int = 128):
+        """Crea la cella GRU e i parametri di decadimento."""
         super().__init__()
         self.hidden = hidden
         self.disable_decay = False
@@ -69,9 +63,7 @@ class GRUDEncoder(nn.Module):
         self.register_buffer("x_mean", torch.zeros(n_vi))   # media empirica (scala normalizzata)
 
     def forward(self, emb, x, m, pad):
-        """emb (B,T,E) embedding meteo; x (B,T,V) indici normalizzati (0 dove mancano);
-        m (B,T,V) maschera 1=osservato; pad (B,T) True=padding.
-        Ritorna stato finale (B,H) e ultimo valore osservato (B,V) in scala normalizzata."""
+        """Scorre la sequenza e restituisce lo stato finale."""
         B, T, V = x.shape
         h = emb.new_zeros(B, self.hidden)
         x_last = self.x_mean.expand(B, V).clone()
@@ -96,13 +88,14 @@ class GRUDEncoder(nn.Module):
         return h, x_last
 
 
-
 class CNNGRUD(nn.Module):
+    """Modello CNN + GRU-D per la previsione dei quantili."""
     name = NAME
     output_is_normalized = True      # contratto di src.evaluation.evaluate_model
 
     def __init__(self, feature_names: list[str], scaler: ArcsinhScaler, channels=64,
                  kernel=5, hidden=128, dropout=0.1, n_steps=3):
+        """Costruisce i blocchi del modello e salva le statistiche dello scaler."""
         super().__init__()
         self.ablation = "none"
         self.meteo_idx = meteo_columns(feature_names)
@@ -124,13 +117,16 @@ class CNNGRUD(nn.Module):
             self.register_buffer(name, torch.tensor(v, dtype=torch.float32))
 
     def set_vi_mean(self, x_mean: torch.Tensor):
+        """Imposta la media degli indici usata dal decadimento."""
         self.encoder.x_mean.copy_(x_mean)
 
     def _feat_to_target_scale(self, x):
+        """Porta gli indici dalla scala delle feature a quella dei target."""
         raw = torch.sinh(x) * self.f_std + self.f_mean
         return torch.asinh((raw - self.t_mean) / self.t_std)
 
     def forward(self, b: dict) -> torch.Tensor:
+        """Predice i quantili normalizzati dei tre step."""
         b = adapt_daily_batch(mask_features(b, self.ablation))
         h_met = b["history"][..., self.meteo_idx]
         f_met = b["future"][..., self.meteo_idx]
@@ -151,9 +147,8 @@ class CNNGRUD(nn.Module):
         return ordered_quantiles(last, d_med, d_lo, d_hi)
 
 
-
 def build_parser(ap: argparse.ArgumentParser | None = None) -> argparse.ArgumentParser:
-    """Iperparametri di questo modello. main.py li aggiunge al proprio parser."""
+    """Aggiunge al parser gli iperparametri del modello."""
     ap = ap or argparse.ArgumentParser()
     ap.add_argument("--epochs", type=int, default=30)   # ~20 s/epoca sul train completo
     ap.add_argument("--patience", type=int, default=6, help="epoche senza miglioramento prima di fermarsi")
@@ -174,7 +169,7 @@ def build_parser(ap: argparse.ArgumentParser | None = None) -> argparse.Argument
 
 
 def build_model(feature_names, scaler, hp: dict) -> CNNGRUD:
-    """Costruisce il modello dagli iperparametri (args di train o salvati nel checkpoint)."""
+    """Costruisce il modello dagli iperparametri."""
     model = CNNGRUD(feature_names, scaler, channels=hp.get("channels", 64),
                     kernel=hp.get("kernel", 5), hidden=hp.get("hidden", 128),
                     dropout=hp.get("dropout", 0.1))

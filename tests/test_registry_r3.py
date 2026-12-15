@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-import run_campaign
+from src.core import run_campaign
 from src.scripts import train as main, pipeline
 from src.modeling import ablations, training
 from src.protocol import experiment_manifest as manifest

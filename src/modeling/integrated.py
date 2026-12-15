@@ -1,4 +1,3 @@
-"""Orchestrazione applicativa di training, valutazione interna e predict."""
 from __future__ import annotations
 
 import json
@@ -29,6 +28,7 @@ from src.protocol.inputs import INTERNAL
 
 
 def selected_dataset(split, scaler, limit, seed, data_dir=None, *, trusted_npz=False):
+    """Crea il dataset di uno split, eventualmente sottocampionato."""
     ds = GreenEarthNetDataset(split=split, data_dir=data_dir, scaler=scaler,
                               climate_dropout_prob=0, weather_dropout_prob=0,
                               trusted_custom_npz=trusted_npz)
@@ -39,10 +39,12 @@ def selected_dataset(split, scaler, limit, seed, data_dir=None, *, trusted_npz=F
 
 
 def safe_run_dir(path, data_dir):
+    """Crea la cartella del run fuori dalla cartella dei dati."""
     return create_run_dir(path, DATA_DIR, data_dir)
 
 
 def execute(args):
+    """Esegue training e/o valutazione secondo la modalita' scelta."""
     guard_stage(args)
     set_seed(args.seed)
     device = select_device(args.device)

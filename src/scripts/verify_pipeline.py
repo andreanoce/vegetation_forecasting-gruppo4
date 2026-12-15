@@ -1,4 +1,3 @@
-"""Verifica la sessione pubblica P.5.2 e il reload dei checkpoint reali."""
 from __future__ import annotations
 import argparse
 import csv
@@ -16,6 +15,7 @@ from src.core.validation import require
 
 
 def verify_reload(path, result, model, split='train_val'):
+    """Verifica che il modello ricaricato dia lo stesso report."""
     ck = result['ck']
     report = read_json(path/f'{model}_{split}_metrics.json')
     meta = report['metadata']
@@ -34,6 +34,7 @@ def verify_reload(path, result, model, split='train_val'):
 
 
 def main():
+    """Verifica gli output della pipeline."""
     p=argparse.ArgumentParser(description=__doc__,allow_abbrev=False)
     p.add_argument('--run-dir',type=Path,required=True)
     p.add_argument('--reload-cnn',type=Path)

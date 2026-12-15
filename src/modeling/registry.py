@@ -1,4 +1,3 @@
-"""Famiglie disponibili e insiemi ammessi dai diversi ingressi."""
 import importlib
 
 
@@ -17,6 +16,7 @@ CAMPAIGN_MODELS = tuple(CAMPAIGN_REFERENCES.values())
 
 
 def load_model_module(name):
+    """Importa il modulo del modello richiesto."""
     if name not in MODEL_MODULES:
         raise ValueError(f"Modello non riconosciuto: {name}")
     return importlib.import_module(MODEL_MODULES[name])

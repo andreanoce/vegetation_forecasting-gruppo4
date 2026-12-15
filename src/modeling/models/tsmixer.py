@@ -1,4 +1,3 @@
-"""TSMixer (Chen et al., 2023) causale sulla vista compatta con covariate storiche e future."""
 from __future__ import annotations
 
 import argparse
@@ -20,7 +19,7 @@ TIME_MULT = 4
 
 
 def _build_causal_step_masks(n_hist: int = N_STEPS, n_fut: int = N_STEPS, mult: int = TIME_MULT):
-    """Maschere blocco-causali per il Time-Mixing su [hist_1..3, fut_1..3]."""
+    """Maschere causali per il mixing lungo gli step."""
     total = n_hist + n_fut
     base = torch.zeros((total, total), dtype=torch.float32)
     base[:n_hist, :n_hist] = 1.0
@@ -32,9 +31,10 @@ def _build_causal_step_masks(n_hist: int = N_STEPS, n_fut: int = N_STEPS, mult: 
 
 
 class MixerBlock(nn.Module):
-    """Blocco residuale TSMixer: Causal Time-Mixing lungo gli step + Feature-Mixing lungo i canali."""
+    """Blocco TSMixer: mixing nel tempo e tra le feature."""
 
     def __init__(self, n_steps: int, hidden: int, ff_dim: int, dropout: float, time_mult: int = TIME_MULT):
+        """Crea pesi, maschere e normalizzazioni del blocco."""
         super().__init__()
         time_hidden = n_steps * time_mult
         m1, m2 = _build_causal_step_masks(N_STEPS, n_steps - N_STEPS, time_mult)
@@ -56,6 +56,7 @@ class MixerBlock(nn.Module):
         self.drop_feat = nn.Dropout(dropout)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """Applica time-mixing e feature-mixing con residui."""
         u = self.norm_time(x).transpose(1, 2)
         u = F.gelu(F.linear(u, self.time_w1 * self.mask_t1, self.time_b1))
         u = F.linear(self.drop_time(u), self.time_w2 * self.mask_t2, self.time_b2)
@@ -67,10 +68,12 @@ class MixerBlock(nn.Module):
 
 
 class TSMixer(nn.Module):
+    """Modello TSMixer sugli step compatti di storia e futuro."""
     name = NAME
     output_is_normalized = True
 
     def __init__(self, hidden: int = 64, n_blocks: int = 4, ff_dim: int = 128, dropout: float = 0.1):
+        """Costruisce proiezione d'ingresso, blocchi e testa."""
         super().__init__()
         if (
             not all(isinstance(v, int) and v > 0 for v in (hidden, n_blocks, ff_dim))
@@ -91,6 +94,7 @@ class TSMixer(nn.Module):
         self.heads = nn.ModuleList(nn.Linear(hidden + 3, 9) for _ in range(N_STEPS))
 
     def forward(self, batch: dict) -> torch.Tensor:
+        """Predice i quantili normalizzati dei tre step."""
         b = mask_features(batch, self.ablation)
         h, f, last = (b[k] for k in ("hist_clear_steps", "future_step_features", "last_clear_target_norm"))
         n = h.shape[0]
@@ -110,6 +114,7 @@ class TSMixer(nn.Module):
 
 
 def build_parser(ap: argparse.ArgumentParser | None = None) -> argparse.ArgumentParser:
+    """Aggiunge al parser gli iperparametri del modello."""
     ap = ap or argparse.ArgumentParser()
     ap.add_argument("--epochs", type=int, default=20)
     ap.add_argument("--patience", type=int, default=5)
@@ -129,6 +134,7 @@ def build_parser(ap: argparse.ArgumentParser | None = None) -> argparse.Argument
 
 
 def build_model(feature_names, scaler, hp: dict) -> TSMixer:
+    """Costruisce il modello dagli iperparametri."""
     if list(feature_names) != list(FEATURE_NAMES) or (HIST_STEP_DIM, FUTURE_STEP_DIM) != (30, 35):
         raise ValueError("Schema feature compact diverso dalla Foundation.")
     model = TSMixer(

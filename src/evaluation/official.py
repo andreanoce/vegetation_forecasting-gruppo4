@@ -1,11 +1,3 @@
-"""Accesso allo script ufficiale delle metriche fornito dai docenti (`src/evaluation/metrics.py`).
-
-Il file dei docenti NON va modificato: la valutazione del progetto chiama direttamente le sue
-funzioni `metrics()` e `last_observation()`. L'impronta SHA-256 viene verificata al caricamento,
-cosi' una modifica accidentale blocca la valutazione invece di produrre numeri non ufficiali.
-Se i docenti distribuiscono una nuova versione, sostituire il file e aggiornare OFFICIAL_SHA256.
-"""
-
 from __future__ import annotations
 
 import hashlib
@@ -20,13 +12,14 @@ OFFICIAL_SHA256 = "c22102d45fff2e384181b17fc8e943b216e120d2193acd3b41f52dee5bc8f
 
 
 def _digest(path: Path) -> str:
+    """SHA-256 del file con fine riga normalizzati."""
     # Normalizza CRLF -> LF: lo stesso file deve risultare identico su Windows e macOS.
     return hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
 
 
 @lru_cache(maxsize=1)
 def load() -> ModuleType:
-    """Carica `metrics.py` dei docenti dopo averne verificato l'integrita'."""
+    """Carica lo script delle metriche dei docenti dopo averne verificato l'hash."""
     path = OFFICIAL_METRICS_PATH
     if not path.is_file():
         raise FileNotFoundError(f"Script ufficiale delle metriche non trovato: {path}")
@@ -42,10 +35,10 @@ def load() -> ModuleType:
 
 
 def metrics(pred, target, naive, quantiles, threshold=1.0) -> dict:
-    """`metrics.metrics` dei docenti, invariata."""
+    """Chiama metrics() dello script dei docenti."""
     return load().metrics(pred, target, naive, quantiles, threshold=threshold)
 
 
 def last_observation(histories, history_masks, feature_names):
-    """`metrics.last_observation` dei docenti, invariata: ancora della persistenza."""
+    """Chiama last_observation() dello script dei docenti."""
     return load().last_observation(histories, history_masks, feature_names)

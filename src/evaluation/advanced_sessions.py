@@ -1,4 +1,3 @@
-"""Popolazioni interne e verifica di report avanzati appaiati."""
 from pathlib import Path
 
 import numpy as np
@@ -16,7 +15,7 @@ TABLES = ('metrics.csv', 'area_stats.csv', 'paired_area_bootstrap.csv', 'compari
 
 
 def population_from_dataset(dataset):
-    """Ricostruzione indipendente di ID, target, anchor e lead fisico dalle finestre Foundation."""
+    """Ricostruisce ID, target, anchor e lead dalle finestre del dataset."""
     from src.preprocessing.contracts import dataset_indices, dataset_provenance
     from src.config import CLIMATE_TO_IDX, FEATURE_NAMES
     from src.evaluation import official
@@ -39,6 +38,7 @@ def population_from_dataset(dataset):
 
 
 def load_populations(scaler_path, limit):
+    """Carica le popolazioni delle validation interne."""
     from src.protocol.experiment_manifest import split_fixed_validation, SUBSET_SEED
     from src.protocol.advanced_protocol import sample_subset
     from src.preprocessing.dataset import GreenEarthNetDataset
@@ -54,11 +54,12 @@ def load_populations(scaler_path, limit):
 
 
 def same_array(a, b, message, *, equal_nan=False):
+    """Verifica che due array siano identici."""
     require(np.array_equal(a, b, equal_nan=equal_nan), message)
 
 
 def verify_record(folder, name, split, population, scaler, source_code, checkpoint_sha, fit, *, ridge=False, allow_legacy=True):
-    """Verifica il report storico, non richiede il code hash del postprocessore corrente."""
+    """Verifica un report salvato e le sue predizioni rispetto alla popolazione."""
     prefix = folder/f'{name}_{split}'
     report_path = Path(str(prefix)+'_metrics.json'); npz_path = Path(str(prefix)+'_predictions.npz')
     # Hash prima e dopo la lettura: non usare una sorgente modificata durante l'analisi.

@@ -1,5 +1,3 @@
-"""Riepilogo dello split interno: aree crop >= 60%, validation temporale (selection + calibration)."""
-
 import hashlib
 import json
 from collections import Counter
@@ -9,6 +7,7 @@ from src.preprocessing.splitting import PARTITIONS, SplitPolicy
 
 
 def main() -> None:
+    """Stampa conteggi, climi e aree di ogni partizione."""
     root = resolve_dataset_folder("train")
     policy = SplitPolicy()
     counts, climates, areas = Counter(), {p: Counter() for p in PARTITIONS}, {p: set() for p in PARTITIONS}

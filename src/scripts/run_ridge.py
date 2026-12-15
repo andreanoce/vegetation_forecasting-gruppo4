@@ -1,4 +1,3 @@
-"""Esecuzione P.5.3 su fit e selection fissi; niente calibration o split ufficiali."""
 from __future__ import annotations
 import argparse
 from pathlib import Path
@@ -8,6 +7,7 @@ from src.evaluation.ridge_runner import execute, extract
 
 
 def parse_args(argv=None):
+    """Legge gli argomenti da riga di comando."""
     p = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     p.add_argument('--scaler-path', type=Path, required=True)
     p.add_argument('--run-dir', type=Path, required=True)
@@ -20,6 +20,7 @@ def parse_args(argv=None):
 
 
 def main(argv=None):
+    """Avvia il training della Ridge."""
     execute(parse_args(argv))
 
 

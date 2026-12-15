@@ -1,4 +1,3 @@
-"""Verifica indipendente delle predizioni e delle metriche negli artefatti."""
 import hashlib
 
 from src.core.validation import require
@@ -6,11 +5,7 @@ from src.evaluation.report_schema import WINDOW_COUNT_FIELDS, WINDOW_COUNTS_SCHE
 
 
 def _independent_metrics(y, p, mask, last, kind):
-    """Ricalcolo delle metriche dalle predizioni salvate.
-
-    Le chiavi ufficiali vengono dallo script dei docenti (metrics.py), chiamato direttamente;
-    le diagnostiche interne sono ricalcolate qui con formule indipendenti dal nucleo.
-    """
+    """Ricalcola le metriche a partire dalle predizioni salvate."""
     import warnings
     import numpy as np
     from src.evaluation import official
@@ -29,6 +24,7 @@ def _independent_metrics(y, p, mask, last, kind):
     nan = float('nan')
 
     def mean(v):
+        """Media di una lista, NaN se vuota."""
         return float(np.mean(v)) if len(v) else nan
 
     ae = np.abs(yp[:, 0 if point else 1] - yt)
@@ -56,6 +52,7 @@ def _independent_metrics(y, p, mask, last, kind):
 
 
 def _check_metric_values(observed, expected, label):
+    """Confronta le metriche salvate con quelle ricalcolate."""
     import numpy as np
     require(set(expected) <= set(observed), f'Metriche mancanti: {label}')
     for key, v in expected.items():
@@ -72,10 +69,7 @@ def _check_metric_values(observed, expected, label):
 
 
 def check_prediction(path, expected, report, *, allow_legacy=True):
-    """Verifica indipendente degli artefatti, con supporto storico in sola lettura.
-
-    Il formato legacy non e' un report E.3.2 e non puo' alimentare ranking nuovi.
-    """
+    """Verifica un file di predizioni e il report associato."""
     import numpy as np
     meta, overall = report.get('metadata', {}), report['overall']
     schema = meta.get('metric_schema')

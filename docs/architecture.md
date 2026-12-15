@@ -25,10 +25,10 @@ Il flusso di consegna è distinto: `run_evaluation.py` → due checkpoint seed 4
 
 | Operazione | Comando |
 |---|---|
-| Piano, init, stage M0–M4, status, verify, template e ratifica WIS | `python -m src.scripts.campaign` oppure `python run_campaign.py` |
+| Piano, init, stage M0–M4, status, verify, template e ratifica WIS | `python -m src.scripts.campaign` oppure `python -m src.core.run_campaign` |
 | Check del preprocessing, pipeline/train esplorativi, eval interna, predict custom debug | `python -m src.scripts.pipeline`, `python -m src.scripts.orchestrator` |
 | Trainer/inferenza di una rete e parser specifici | `python -m src.scripts.train` |
-| Launcher interattivo | `python -m src.scripts.interactive` oppure `python main_interattivo.py` |
+| Launcher interattivo | `python -m src.scripts.interactive` oppure `python -m src.core.main_interattivo` |
 | Baseline Ridge fit-only e report | `python -m src.scripts.run_ridge` |
 | Evaluation avanzata interna | `python -m src.scripts.run_advanced_evaluation` |
 | M5 opzionale (non eseguita) | `python -m src.scripts.run_m5` |
@@ -38,7 +38,7 @@ Il flusso di consegna è distinto: `run_evaluation.py` → due checkpoint seed 4
 | Manifest da metadati | `python -m src.scripts.build_experiment_manifest` |
 | Evaluation supervisionata di consegna su dati esterni | `python run_evaluation.py` |
 
-Tutto il codice dei servizi si importa da `src/`; i vecchi pacchetti ponte (`Modelli/`, `src/Prep/`, `src/Eval/`, wrapper in `scripts/`) sono stati rimossi. In radice sono presenti tre ingressi Python: due launcher (`run_campaign.py`, `main_interattivo.py`) e `run_evaluation.py`. `scripts/eda/` contiene le analisi esplorative storiche. Non si promette compatibilità con qualunque checkpoint precedente.
+Tutto il codice dei servizi si importa da `src/`; i vecchi pacchetti ponte (`Modelli/`, `src/Prep/`, `src/Eval/`, wrapper in `scripts/`) sono stati rimossi. In radice è presente solo `run_evaluation.py`; i launcher `run_campaign.py`, `main_interattivo.py` ed `ensemblefull.py` sono in `src/core/`. `scripts/eda/` contiene le analisi esplorative storiche. Non si promette compatibilità con qualunque checkpoint precedente.
 
 Tre insiemi del registry non vanno confusi:
 
@@ -52,7 +52,7 @@ Il launcher distingue esperimento libero e protocollo completo. Nel primo il rie
 
 ### File richiesti e caricamento
 
-`run_evaluation.py` usa per default `checkpoints_finali/`. Considera ensemble la cartella stessa e ogni sottocartella che contiene `ensemble_calibration.json` (consegna: `ensemble/` con i due finalisti, `ensemblefull/` con le cinque famiglie prodotto da `ensemblefull.py`). Per ciascuno richiede che i `.pt` non terminanti in `_calibrated` coincidano con `members` e con `member_sha256` del JSON, che ogni file contenga la famiglia del suo nome, che i membri siano non calibrati e che tutti gli scaler incorporati coincidano. I membri con lo stesso digest sono caricati ed eseguiti una sola volta. `load_checkpoint` ricostruisce ricetta, architettura e scaler dal checkpoint, verifica schema, ordine di feature/target/quantili, provenienza e compatibilità del manifest; carica i pesi con `strict=True` e pone il modello in `eval()`. Non occorre ricalcolare lo scaler, né allenare le reti.
+`run_evaluation.py` usa per default `checkpoints_finali/`. Considera ensemble la cartella stessa e ogni sottocartella che contiene `ensemble_calibration.json` (consegna: `ensemble/` con i due finalisti, `ensemblefull/` con le cinque famiglie prodotto da `src/core/ensemblefull.py`). Per ciascuno richiede che i `.pt` non terminanti in `_calibrated` coincidano con `members` e con `member_sha256` del JSON, che ogni file contenga la famiglia del suo nome, che i membri siano non calibrati e che tutti gli scaler incorporati coincidano. I membri con lo stesso digest sono caricati ed eseguiti una sola volta. `load_checkpoint` ricostruisce ricetta, architettura e scaler dal checkpoint, verifica schema, ordine di feature/target/quantili, provenienza e compatibilità del manifest; carica i pesi con `strict=True` e pone il modello in `eval()`. Non occorre ricalcolare lo scaler, né allenare le reti.
 
 File di `checkpoints_finali/ensemble/` da prelevare dagli archivi originali, se autorizzati (mantenere nomi e byte; le versioni `_calibrated.pt` individuali non sono più usate dal runner):
 
@@ -83,7 +83,7 @@ Lo split prende il nome della cartella (per il test ufficiale `val_id`, `ood_s`,
 ## 4. Artefatti, identità e protezioni
 
 - I checkpoint sono di inferenza (state dict, ricetta, scaler, ordine feature/target/quantili, provenance e identità del codice); non sono resume dell'optimizer o dell'epoca. I tentativi falliti si conservano; recovery/retry segue il [protocollo](experiments.md).
-- `code_identity()` comprende sorgenti Python sotto `src/` e `scripts/`, i launcher `main_interattivo.py` e `run_campaign.py`, i JSON sotto `configs/` e la lista crop60. Il root `run_evaluation.py` non è incluso in questo hash; per la consegna va quindi controllato esplicitamente tramite commit/digest. La funzione sul `main` esaminato considera dirty le modifiche tracciate, non i file non tracciati; l'hash del codice comprende comunque i file che soddisfano i pattern. Il protocollo aggiunge l'hash di `requirements.txt`; la campagna registra inoltre versioni, interprete e piattaforma. Non è una certificazione universale del runtime o dei dati.
+- `code_identity()` comprende sorgenti Python sotto `src/` e `scripts/`, i launcher in `src/core/`, i JSON sotto `configs/` e la lista crop60. Il root `run_evaluation.py` non è incluso in questo hash; per la consegna va quindi controllato esplicitamente tramite commit/digest. La funzione sul `main` esaminato considera dirty le modifiche tracciate, non i file non tracciati; l'hash del codice comprende comunque i file che soddisfano i pattern. Il protocollo aggiunge l'hash di `requirements.txt`; la campagna registra inoltre versioni, interprete e piattaforma. Non è una certificazione universale del runtime o dei dati.
 - L'adapter [official.py](../src/evaluation/official.py) carica l'oracolo originale [metrics.py](../src/evaluation/metrics.py), che conserva i byte originali (SHA-256 `c22102d45fff2e384181b17fc8e943b216e120d2193acd3b41f52dee5bc8f9ad`). Non usare un wrapper al posto dello script fisico quando si verifica l'oracolo.
 - `greenearthnet.metrics.e32.v1` identifica MASE docente, RelMAE, CRPS trapezoidale e WIS distinti. `greenearthnet.window_counts.v1` distingue popolazione, finestre valutate e target validi; i campi legacy mantengono le proprie semantiche. I report storici non sono convertiti in artefatti nuovi per autorizzare il freeze.
 - Il codice della campagna ha SHA-256 `ef16b9ae5ecbff572f654f507a0c902b4bf938ff276da331a23869bf99cc563b` secondo il manifest, non l'identità delle revisioni R.4 o del software successivo. Piano e manifest vincolanti sono indicati in [esperimenti](experiments.md).

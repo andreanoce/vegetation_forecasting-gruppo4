@@ -39,21 +39,14 @@ DEFAULT_TARGET_MEAN = tuple(float(v) for v in OFFICIAL_TRAIN_SCALER_STATS["targe
 
 
 def _to_numpy_float64(arr: Any) -> np.ndarray:
-    """Converte in sicurezza Tensor, ndarray o liste in np.ndarray float64."""
+    """Converte tensor, array o liste in array float64."""
     if hasattr(arr, "detach"):
         arr = arr.detach().cpu().numpy()
     return np.asarray(arr, dtype=np.float64)
 
 
 class DeterministicPersistenceBaseline(nn.Module):
-    """
-    Baseline di persistenza deterministica: ripete l'ultimo valore clear-sky osservato
-    su tutti gli orizzonti futuri. Gli slot Q=3 identici sono solo trasporto;
-    l'evaluator li riduce a Q=1 prima del calcolo delle metriche.
-
-    RelMAE = 1 sul supporto comune se il denominatore e' definito.
-    MASE docente puo' differire quando manca un anchor.
-    """
+    """Baseline che ripete l'ultimo valore osservato su tutti gli orizzonti."""
 
     forecast_kind = "point_only"
 
@@ -65,6 +58,7 @@ class DeterministicPersistenceBaseline(nn.Module):
         use_normalized_space: bool = False,
         fallback_values: Sequence[float] | None = None,
     ) -> None:
+        """Salva dimensioni, quantili e valori di fallback."""
         super().__init__()
         self.n_steps = int(n_steps)
         self.n_targets = int(n_targets)
@@ -86,9 +80,7 @@ class DeterministicPersistenceBaseline(nn.Module):
         self.register_buffer("fallback_values", torch.tensor(fb, dtype=torch.float32))
 
     def forward(self, batch: Mapping[str, torch.Tensor]) -> torch.Tensor:
-        """
-        Restituisce predizioni di shape (B, n_steps, n_targets, n_quantiles).
-        """
+        """Restituisce le predizioni di persistenza (B, steps, target, Q)."""
         key = "last_clear_target_norm" if self.output_is_normalized else "last_clear_target_raw"
         if key not in batch:
             raise KeyError(f"Chiave '{key}' mancante nel batch fornito alla baseline.")
@@ -114,13 +106,7 @@ class DeterministicPersistenceBaseline(nn.Module):
 
 
 class ProbabilisticPersistenceBaseline(nn.Module):
-    """
-    Baseline di persistenza probabilistica empirica in scala originale:
-      y_hat(t + h, c, q) = y_last(c) + Quantile_q(y_train(t + h, c) - y_last_train(c))
-
-    Stima i quantili empirici dei residui sul training set per ciascuna coppia
-    (orizzonte, indice), fornendo un riferimento calibrato per Pinball Loss, CRPS e PICP.
-    """
+    """Persistenza con quantili empirici dei residui stimati sul training."""
 
     def __init__(
         self,
@@ -129,6 +115,7 @@ class ProbabilisticPersistenceBaseline(nn.Module):
         quantiles: Sequence[float] = QUANTILES,
         fallback_values: Sequence[float] | None = None,
     ) -> None:
+        """Salva dimensioni, quantili e valori di fallback."""
         super().__init__()
         self.n_steps = int(n_steps)
         self.n_targets = int(n_targets)
@@ -162,10 +149,7 @@ class ProbabilisticPersistenceBaseline(nn.Module):
         dataloader: Iterable[Mapping[str, Any]],
         max_batches: int | None = None,
     ) -> "ProbabilisticPersistenceBaseline":
-        """
-        Calcola i quantili empirici dei residui (target_raw - last_clear_target_raw)
-        su tutte le finestre valide del dataloader di training.
-        """
+        """Stima i quantili dei residui rispetto all'ultimo valore osservato."""
         if max_batches is not None:
             raise ValueError("Per limitare il fit usare un Subset esplicito, non max_batches.")
         provenance = require_fit_loader(dataloader)
@@ -248,9 +232,7 @@ class ProbabilisticPersistenceBaseline(nn.Module):
         return self
 
     def forward(self, batch: Mapping[str, torch.Tensor]) -> torch.Tensor:
-        """
-        Restituisce predizioni in scala originale di shape (B, n_steps, n_targets, n_quantiles).
-        """
+        """Restituisce le predizioni in scala originale (B, steps, target, Q)."""
         if not self.is_fitted:
             raise RuntimeError(
                 "ProbabilisticPersistenceBaseline non è stata addestrata: chiama .fit(train_loader) "
@@ -275,7 +257,7 @@ class ProbabilisticPersistenceBaseline(nn.Module):
         return clean_last[:, None, :, None] + rq.unsqueeze(0)
 
     def to_dict(self) -> dict[str, Any]:
-        """Serializza i parametri stimati della baseline in un dizionario JSON-safe."""
+        """Serializza i parametri stimati in un dizionario."""
         return {
             "n_steps": self.n_steps,
             "n_targets": self.n_targets,
@@ -289,7 +271,7 @@ class ProbabilisticPersistenceBaseline(nn.Module):
         }
 
     def save(self, path: Union[str, Path]) -> Path:
-        """Salva i quantili empirici stimati su disco in formato JSON."""
+        """Salva i parametri stimati in JSON."""
         if not self.is_fitted:
             raise RuntimeError("Impossibile salvare una baseline non ancora fittata.")
         out_path = Path(path)
@@ -300,7 +282,7 @@ class ProbabilisticPersistenceBaseline(nn.Module):
 
     @classmethod
     def load(cls, path: Union[str, Path]) -> "ProbabilisticPersistenceBaseline":
-        """Ricostruisce una ProbabilisticPersistenceBaseline salvata su disco."""
+        """Ricarica una baseline salvata in JSON."""
         in_path = Path(path)
         if not in_path.exists():
             raise FileNotFoundError(f"File baseline non trovato: {in_path}")

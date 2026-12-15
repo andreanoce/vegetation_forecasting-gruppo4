@@ -46,19 +46,14 @@ DEFAULT_SUMMARY_METRICS = (
 
 
 def _to_numpy(arr: Any, dtype: Any | None = None) -> np.ndarray:
-    """Converte in sicurezza PyTorch Tensor, ndarray o liste in np.ndarray."""
+    """Converte tensor, array o liste in array NumPy."""
     if hasattr(arr, "detach"):
         arr = arr.detach().cpu().numpy()
     return np.asarray(arr, dtype=dtype) if dtype is not None else np.asarray(arr)
 
 
-
-
 def _sanitize_for_json(obj: Any) -> Any:
-    """
-    Rende un oggetto 100% conforme a JSON standard (RFC 8259):
-    converte scalari/array NumPy in tipi Python nativi e trasforma NaN/Inf in None (null).
-    """
+    """Converte tipi NumPy e NaN/Inf in valori compatibili con JSON."""
     if isinstance(obj, dict):
         return {str(k): _sanitize_for_json(v) for k, v in obj.items()}
     if isinstance(obj, (list, tuple)):
@@ -76,7 +71,7 @@ def _sanitize_for_json(obj: Any) -> Any:
 
 
 def _fmt_metric(val: Any, width: int = 8, precision: int = 4) -> str:
-    """Formatta un valore numerico per la stampa tabellare gestendo None e NaN."""
+    """Formatta un valore numerico per la stampa a tabella."""
     if val is None:
         return f"{'n/a':>{width}}"
     try:
@@ -88,7 +83,7 @@ def _fmt_metric(val: Any, width: int = 8, precision: int = 4) -> str:
     return f"{fval:>{width}.{precision}f}"
 
 def _sanitize_prefix(name: str, default: str = "eval") -> str:
-    """Rimuove caratteri non validi per i nomi file su Windows/Linux (es. :, /, \\, spazi)."""
+    """Rimuove dal nome i caratteri non validi per i file."""
     cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", str(name).strip())
     cleaned = cleaned.strip("._-")
     return cleaned or default
@@ -109,11 +104,7 @@ def evaluate_model(
     max_batches: int | None = None,
     *, inference_only: bool = False, forecast_kind: str | None = None,
 ) -> dict[str, Any]:
-    """Inferenza comune; evaluation supervisionata oppure predict senza etichette.
-
-    Gli ID seguono l'ordine reale dei batch, non l'ordine presunto del Dataset.
-    Nessuna metrica supervisionata viene prodotta in modalita' inference_only.
-    """
+    """Esegue l'inferenza su un dataloader e calcola le metriche."""
     if tuple(quantiles) not in (tuple(QUANTILES), (0.5,)) or tuple(target_names) != tuple(TARGET_NAMES):
         raise ValueError("L'evaluator comune usa l'ordine di quantili e target della consegna.")
     device = torch.device(device)
@@ -217,16 +208,14 @@ def evaluate_model(
 
 
 def flatten_metrics_report(report: Mapping[str, Any]) -> pd.DataFrame:
-    """
-    Appiattisce un report gerarchico di `evaluate_model` / `compute_all_metrics`
-    in un DataFrame tabellare pronto per l'export CSV.
-    """
+    """Trasforma un report gerarchico in un DataFrame piatto."""
     meta = report.get("metadata", {})
     model_name = meta.get("model_name", "unknown")
     split_name = meta.get("split", "unknown")
     rows: list[dict[str, Any]] = []
 
     def _add_row(level: str, group: str, sub_group: str, metrics_dict: Mapping[str, Any]) -> None:
+        """Aggiunge una riga di metriche alla tabella."""
         row: dict[str, Any] = {
             "model": model_name,
             "split": split_name,
@@ -272,7 +261,7 @@ def print_metrics_summary(
     report: Mapping[str, Any],
     show_climate: bool = False,
 ) -> None:
-    """Stampa a terminale un riepilogo ordinato delle metriche principali."""
+    """Stampa un riepilogo delle metriche principali."""
     if report_schema(report) != METRIC_SCHEMA:
         raise ValueError("Riepilogo non versionato/legacy: non usare le etichette delle metriche E.3.2.")
     meta = report.get("metadata", {})
@@ -291,6 +280,7 @@ def print_metrics_summary(
     col_header = f"{'Slice':<14}" + "".join(f"{lbl:>9}" for lbl in col_labels)
 
     def _print_block(title: str, mapping: Mapping[str, Mapping[str, Any]]) -> None:
+        """Stampa un blocco della tabella di riepilogo."""
         if not mapping:
             return
         print(f"\n{title}")
@@ -325,6 +315,7 @@ def save_evaluation_results(
     prefix: str | None = None,
     save_predictions: bool = False,
 ) -> dict[str, Path]:
+    """Salva report, CSV e predizioni della valutazione."""
 
     if report_schema(report) != METRIC_SCHEMA:
         raise ValueError("Export richiede metadati E.3.2; non riscrivere report storici.")
@@ -362,7 +353,7 @@ def save_evaluation_results(
 
 
 def load_evaluation_report(path: Union[str, Path]) -> dict[str, Any]:
-    """Carica un report JSON salvato da `save_evaluation_results`."""
+    """Carica un report JSON salvato."""
     in_path = Path(path)
     if not in_path.exists():
         raise FileNotFoundError(f"Report di valutazione non trovato: {in_path}")
@@ -379,15 +370,7 @@ def build_comparison_table(
     *,
     include_window_counts: bool = False,
 ) -> pd.DataFrame:
-    """
-    Aggrega più report di valutazione (dizionari in memoria o percorsi a file JSON)
-    in un'unica tabella comparativa tra modelli e split (es. val_id, ood_s, ood_t).
-
-    Esempi:
-      - `section="overall"` -> confronta le metriche globali
-      - `section="by_target", group="NDVI"` -> confronta solo NDVI
-      - `section="by_step", group="step_3"` -> confronta solo il 3° orizzonte
-    """
+    """Unisce piu' report in una tabella di confronto tra modelli e split."""
     rows: list[dict[str, Any]] = []
     schemas = set()
 

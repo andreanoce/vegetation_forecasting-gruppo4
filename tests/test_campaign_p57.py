@@ -147,7 +147,7 @@ class TestCampaignP57(unittest.TestCase):
             "src/config.py", "src/core/artifacts.py", "src/preprocessing/batch_validation.py",
             "src/modeling/training.py", "src/scripts/run_ridge.py", "src/evaluation/ridge_runner.py",
             "configs/experiment_plan.json", "configs/split_manifest.json",
-            "configs/train_tiles_crop60.txt", "main_interattivo.py", "run_campaign.py",
+            "configs/train_tiles_crop60.txt", "src/core/main_interattivo.py", "src/core/run_campaign.py",
             "requirements.txt",
         )
         for name in files:

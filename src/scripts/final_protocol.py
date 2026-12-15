@@ -1,8 +1,3 @@
-"""Freeze -> calibrazione riservata -> evaluation ufficiale. Nessun training.
-
-La vecchia CLI src.scripts.train resta bloccata sugli split ufficiali. Qui l'accesso
-avviene solo dopo verifica dei due manifest e consenso esplicito alla fase V.
-"""
 from __future__ import annotations
 
 import argparse
@@ -22,6 +17,7 @@ from src.protocol.final_workflow import (
 
 
 def parse_args(argv=None):
+    """Legge gli argomenti da riga di comando."""
     p=argparse.ArgumentParser(description=__doc__,allow_abbrev=False);sub=p.add_subparsers(dest='mode',required=True)
     d=sub.add_parser('check-debug',allow_abbrev=False);d.add_argument('--ckpt',type=Path,required=True)
     a=sub.add_parser('freeze',allow_abbrev=False);a.add_argument('--approval',type=Path,required=True);a.add_argument('--run-dir',type=Path,required=True)
@@ -46,6 +42,7 @@ def parse_args(argv=None):
 
 
 def main(argv=None):
+    """Esegue la fase del protocollo finale richiesta."""
     os.environ['PYTORCH_ENABLE_MPS_FALLBACK']='0'
     a=parse_args(argv)
     if a.mode=='check-debug':

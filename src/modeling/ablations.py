@@ -1,5 +1,3 @@
-"""Ablation P.5.5: un solo intervento per ricetta, senza modificare il Dataset."""
-
 from __future__ import annotations
 from src.modeling.registry import AVAILABLE_MODELS as FAMILIES
 
@@ -8,6 +6,7 @@ ABLATIONS = ('none', 'no_decay', 'no_attention', 'no_calendar', 'no_future_weath
              'contrastive_aux')
 
 def validate_ablation(family, value):
+    """Controlla che l'ablation sia valida per la famiglia di modelli."""
     # Verifica che la famiglia e l'ablation esistano e che gli interventi architetturali siano applicati solo al modello corretto.
     if family not in FAMILIES or value not in ABLATIONS:
         raise ValueError(f'Famiglia o ablation sconosciuta: {family}/{value}')
@@ -18,9 +17,7 @@ def validate_ablation(family, value):
 
 
 def mask_features(batch, value):
-    """Interviene dopo il preprocessing, con copie: nessun inquinamento di cache.
-    Daily history 31, future 28; compact history 30, future 35.
-    Disabilita anche i canali derivati e le maschere del blocco interessato."""
+    """Azzera nel batch le feature disattivate dall'ablation."""
     # Accetta solo ablation note e restituisce il batch invariato per gli interventi che non mascherano feature.
     if value not in ABLATIONS:
         raise ValueError('Ablation sconosciuta.')
@@ -51,7 +48,7 @@ def mask_features(batch, value):
 
 
 def configure_model(model, family, hp):
-    """Il checkpoint ricostruisce anche il comportamento non tensoriale."""
+    """Applica al modello l'ablation e le opzioni dagli iperparametri."""
     # Valida l'ablation dalla configurazione `hp` e la registra come attributo sul modello.
     value = validate_ablation(family, hp.get('ablation', 'none'))
     model.ablation = value
