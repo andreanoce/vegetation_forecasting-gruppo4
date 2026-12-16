@@ -160,3 +160,4 @@ risultati_addestramento/
 # (tutti i file: .pt, .json, .csv, .npz, LEGGIMI servono ai docenti)
 !checkpoints_finali/
 !checkpoints_finali/**
+/risultati_valutazione/
