@@ -6,128 +6,24 @@ Gianluca Addorisio · Gabriele Di Marzio · Andrea Nocera
 
 ## Obiettivo
 
-Prevedere NDVI, GNDVI ed EVI alle prossime tre acquisizioni satellitari clear-sky, a partire dalle tre acquisizioni storiche, dal meteo osservato e dalle covariate future perturbate fornite dal benchmark derivato da GreenEarthNet. Le acquisizioni sono irregolari: circa 14 giorni è un orizzonte indicativo, non tre giorni consecutivi. I modelli elaborano serie temporali aggregate sui pixel agricoli validi, non immagini satellitari. Gli indici sono proxy dello stato vegetativo, non misure dirette della resa o dello stress idrico.
+Il progetto usa le serie temporali di GreenEarthNet per prevedere NDVI, GNDVI ed EVI nelle tre acquisizioni satellitari successive a cielo sereno. Per ogni finestra, i modelli ricevono tre acquisizioni storiche, i dati meteorologici osservati e le covariate future perturbate del benchmark. Le serie aggregano i valori dei pixel agricoli validi. La distanza tra le acquisizioni varia e l'orizzonte di previsione è indicativamente di 14 giorni.
 
-Ogni rete produce i quantili 0.1, 0.5 e 0.9 per ciascun indice e step per un totale di 27 valori per finestra (output `(B,3,3,3)`). La mediana è la previsione puntuale. Q10–q90 definisce un intervallo predittivo di livello nominale 80%.
+Per ciascun indice e acquisizione, le reti stimano i quantili 0,1, 0,5 e 0,9. La mediana fornisce la previsione puntuale e i due quantili estremi delimitano un intervallo predittivo di livello nominale 80%.
 
-## Installazione
+## Valutazione rapida sul test esterno
 
-Eseguire i comandi dalla radice del progetto, dove si trova `run_evaluation.py`. L'ambiente di riferimento del repository usa Python 3.13. Creare e attivare un ambiente virtuale con i comandi per il proprio sistema.
-
-**Windows · PowerShell**
-
-```powershell
-py -3.13 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-```
-
-**Linux e macOS**
-
-```bash
-python3.13 -m venv .venv
-source .venv/bin/activate
-```
-
-**Tutti i sistemi**
+Dalla radice del repository, sostituire `./test_esterno` con il percorso della cartella del test. Per ogni area servono i file `<area>.npz` e `<area>.json` nel [formato del dataset](docs/data.md).
 
 ```bash
 python -m pip install -r requirements.txt
-python -m pip check
-python run_evaluation.py --help
+python run_evaluation.py --test "./test_esterno" --model ensemble_calibrated
 ```
 
-L'ultimo comando mostra le opzioni disponibili anche senza dataset. Per eseguire la suite di test seguire la sezione [Verifiche e riproducibilità](#verifiche-e-riproducibilità).
-
-## Valutazione su un test set esterno
-
-Il modello finale è **`ensemble_calibrated`**. Per valutarlo su CPU, sostituire `./test_esterno` con il percorso della cartella che contiene i dati del test.
-
-```bash
-python run_evaluation.py --test "./test_esterno" --model ensemble_calibrated --device cpu --out "./risultati_valutazione"
-```
-
-### Dati richiesti
-
-Il dataset va fornito separatamente. Per ogni area servono due file con lo stesso nome di base, pari al codice dell'area, ad esempio `29SPC.npz` e `29SPC.json`: il nome dei file deve coincidere con il campo `area` del JSON, come nei file distribuiti con il dataset. Il programma cerca le coppie anche nelle sottocartelle. Usare una cartella dedicata allo split da valutare e salvare i risultati fuori da questa cartella.
-
-- Il file NPZ contiene le serie storiche e future, le maschere, i riferimenti temporali, il clima e le posizioni delle acquisizioni da prevedere.
-- Il file JSON descrive le feature, i target e i metadati delle finestre.
-- Per calcolare le metriche, il programma richiede anche `target` e `target_mask` di forma `(N, 3, 3)`. Una maschera vera esclude il valore dal calcolo. Se in tutti i file mancano entrambi i campi, il programma salva solo le previsioni (`sample_ids`, `y_pred`, `naive`) e stampa un riepilogo, senza creare `metrics.csv`. Se i file sono misti (alcuni con target e altri senza) o se ne è presente uno solo dei due campi, il programma termina con un messaggio di errore.
-
-Per l'elenco completo dei campi e il loro ordine consultare [Dataset e preprocessing](docs/data.md). I nomi `val_id`, `ood_s` e `ood_t` sono riservati agli split ufficiali. Per una cartella esterna usare un nome diverso.
-
-### Checkpoint e scelta del modello
-
-La cartella [checkpoints_finali/ensemble/](checkpoints_finali/ensemble/) contiene i tre file necessari per la valutazione.
-
-| File | Contenuto |
-|---|---|
-| `cnn_grud.pt` | CNN-GRU-D con configurazione `no_calendar` |
-| `gru_compact.pt` | GRU Compact |
-| `ensemble_calibration.json` | Nomi e impronte SHA-256 dei membri, pesi e fattori di calibrazione |
-
-Il programma ricostruisce le reti dai checkpoint e controlla che condividano lo stesso scaler. Per l'inferenza bastano i checkpoint, il JSON di calibrazione e i dati del test. La cartella `checkpoints_finali/ensemblefull/` contiene un esperimento aggiuntivo a cinque reti che il programma ignora.
-
-| Opzione | Effetto |
-|---|---|
-| `--model ensemble_calibrated` | Valuta il modello finale con intervalli calibrati. |
-| `--model ensemble` | Valuta la media dei quantili prima della calibrazione. |
-| Senza `--model` | Valuta entrambe le versioni sugli stessi campioni. |
-| `--device auto` | Seleziona in ordine CUDA, MPS o CPU. È la modalità predefinita. |
-| `--batch 128` | Imposta il numero di finestre per batch. Il valore predefinito è 128. |
-| `--checkpoint-dir` | Indica un percorso alternativo per la cartella dei checkpoint. |
-| `--out` | Indica la cartella in cui creare una sottocartella per ogni esecuzione. |
-
-Per scegliere il test da menu, eseguire `python run_evaluation.py`. L'opzione **1** permette di indicare il percorso del test esterno. Con `--test hidden` lo script cerca il percorso tramite `HIDDEN_TEST_DIR`, `GREENEARTHNET_HIDDEN_TEST_DIR` o una cartella `hidden*` e lo chiede se la ricerca fallisce. Per un'esecuzione automatica specificare direttamente il percorso.
-
-### Come leggere i risultati
-
-Per impostazione predefinita ogni esecuzione crea `risultati_valutazione/valutazione_AAAAMMGG_HHMMSS/`.
-
-| File | Contenuto |
-|---|---|
-| `metrics.csv` | Una riga per modello, split e indice vegetativo. Con il comando iniziale si ottengono tre righe, una per indice. Non viene creato se il test non ha target. |
-| `<modello>_<split>_predictions.npz` | Identificativi delle finestre (`sample_ids`), previsioni (`y_pred`), osservazioni (`y_true`, solo se il test ha target) e baseline di persistenza (`naive`). |
-| `run_info.json` | Percorsi dei dati e dei checkpoint, modelli valutati, pesi, fattori di calibrazione, impronte dei file, quantili e test senza target (`unlabelled_tests`). |
-
-`y_pred` ha forma `(N, 3, 3, 3)`. Gli assi corrispondono a finestra, acquisizione futura, indice (NDVI, GNDVI, EVI) e quantile (0.1, 0.5, 0.9). Per esempio, `y_pred[:, 0, 0, 1]` restituisce la mediana dell'NDVI per la prima acquisizione futura di ogni finestra.
-
-## Verifiche e riproducibilità
-
-### Test sintetici
-
-Con l'ambiente virtuale attivo, installare le dipendenze di sviluppo ed eseguire i controlli dalla radice del progetto.
-
-```bash
-python -m pip install -r requirements-dev.txt
-python -m pytest -q
-python -m src.scripts.campaign plan
-```
-
-La suite usa dati sintetici. Il comando `plan` verifica il piano degli esperimenti e mostra le configurazioni previste senza avviare l'addestramento.
-
-### Dataset e split ufficiali
-
-Estrarre i dati in `DATA/` nella radice del progetto oppure impostare `GREENEARTHNET_DATA_DIR` sul percorso della directory che contiene le seguenti sottocartelle.
-
-| Uso | Sottocartella |
-|---|---|
-| Addestramento | `train_multi_output_clear_sky/` |
-| ID | `val_chopped_multi_output_clear_sky/` |
-| OOD-S | `ood-s_chopped_multi_output_clear_sky/` |
-| OOD-T | `ood-t_chopped_multi_output_clear_sky/` |
-
-Quando tutti e tre gli split di valutazione sono disponibili, il comando seguente calcola le metriche del modello finale per ciascuno split.
-
-```bash
-python run_evaluation.py --test ufficiale --model ensemble_calibrated
-```
-
-La valutazione usa [lo script delle metriche fornito dai docenti](src/evaluation/metrics.py). La tabella dei risultati riportata sotto deriva dalla campagna sperimentale completa. Per riprodurre le aggregazioni, il WIS e le analisi bootstrap consultare [Protocollo ed esperimenti](docs/experiments.md), che descrive anche i comandi di training, la selezione delle configurazioni e la calibrazione. La campagna su Colab ha usato versioni diverse da quelle fissate in `requirements.txt`, tra cui PyTorch 2.14.1+cu130 e NumPy 2.4.6. I dettagli dell'ambiente sono nella sezione 6 della stessa guida.
+Lo script carica i due modelli e lo scaler da `checkpoints_finali/ensemble/`. Salva le previsioni e i parametri dell'esecuzione in `risultati_valutazione/valutazione_<data_ora>/`. Con dati etichettati calcola anche le metriche per indice. Per le opzioni e il formato degli output, vedere [Evaluation del modello finale](#evaluation-del-modello-finale).
 
 ## Modelli e protocollo
 
-| Famiglia | Rappresentazione | Parametri di riferimento | Ruolo effettivo |
+| Famiglia | Rappresentazione | Parametri di riferimento | Ruolo |
 |---|---|---:|---|
 | CNN-GRU-D (`cnn_grud`) | Giornaliera | 182.898 | Finalista, configurazione ridotta senza calendario |
 | TFT (`tft`) | Giornaliera | 366.996 | Confronto e ablation attention |
@@ -137,13 +33,13 @@ La valutazione usa [lo script delle metriche fornito dai docenti](src/evaluation
 
 Le baseline sono Persistence puntuale/probabilistica, Ridge History puntuale/OOF/calibrata e Ridge Weather Future puntuale (diagnostica).
 
-Il TRAIN distribuito contiene 104.699 finestre. 55.298 appartengono alle 31 aree crop60. Il protocollo usa 40.408 finestre fit, 5.491 selection e 5.520 calibration. 3.879 sono escluse al taglio temporale e 49.401 sono fuori crop60. Scaler, coefficienti delle baseline e pesi neurali sono stimati sul fit. Gli intervalli sono calibrati dopo la selezione. ID/OOD-S/OOD-T non sono filtrati crop60 e non guidano tuning o scelta del modello.
+Delle 104.699 finestre di training, 55.298 appartengono alle 31 aree crop60. Il taglio temporale esclude 3.879 finestre. Le restanti si suddividono in 40.408 per l’addestramento, 5.491 per la selezione del modello e 5.520 per la calibrazione degli intervalli. Lo scaler, i coefficienti delle baseline e i pesi delle reti sono stimati sulla sola partizione di addestramento. Gli split ID, OOD-S e OOD-T sono riservati alla valutazione e mantengono tutte le aree.
 
-La campagna M0–M4 è stata completata il 12 dicembre 2026: 20 training scientifici M1–M4, 279 epoche, 44.082 aggiornamenti, Tesla T4 (CUDA), batch 256. M5 (specializzazione climatica) non è stata eseguita. Il commit del training è [`bd3f20db9220f4e8934e0d1601a63f20e9876c6c`](https://github.com/andreanoce/vegetation_forecasting-gruppo4/commit/bd3f20db9220f4e8934e0d1601a63f20e9876c6c), distinto dalle revisioni successive del software.
+Gli esperimenti M1–M4 comprendono 20 addestramenti, per un totale di 279 epoche e 44.082 aggiornamenti su Tesla T4 (CUDA), con batch di 256 finestre. [Codice usato per il training](https://github.com/andreanoce/vegetation_forecasting-gruppo4/commit/bd3f20db9220f4e8934e0d1601a63f20e9876c6c)
 
 ## Risultati
 
-Prima dei test ufficiali abbiamo scelto **`ensemble_calibrated`** come modello finale. Combina CNN-GRU-D `no_calendar` (hidden 96, 48 canali, 105.714 parametri) e GRU Compact (hidden 64, 39.660 parametri), entrambe addestrate con seed 42. Per ogni finestra, le due reti producono i quantili separatamente. Il programma ne calcola la media con pesi uguali e applica i fattori di calibrazione agli intervalli di ciascun indice. Le due reti hanno complessivamente 145.374 parametri.
+Il modello finale **`ensemble_calibrated`** combina CNN-GRU-D `no_calendar` (hidden 96, 48 canali, 105.714 parametri) e GRU Compact (hidden 64, 39.660 parametri). Le due reti, addestrate con seed 42, hanno complessivamente 145.374 parametri. Per ogni finestra si calcola la media dei rispettivi quantili con pesi uguali, poi si calibrano gli intervalli separatamente per ciascun indice.
 
 | Metrica pooled | ID | OOD-S | OOD-T |
 |---|---:|---:|---:|
@@ -156,9 +52,116 @@ Prima dei test ufficiali abbiamo scelto **`ensemble_calibrated`** come modello f
 | Riduzione MAE vs Persistence | 23,57% | 25,47% | 21,35% |
 | Riduzione MAE vs migliore baseline statistica per split | 16,00% | 16,44% | 13,01% |
 
-Le metriche pooled sono in unità VI originali (eccetto le quantità adimensionali) e sono diagnostiche aggiuntive. Non sostituiscono le metriche per VI/split richieste dai docenti. Il CRPS è l'approssimazione dello script docente sui tre quantili. Il confronto con la migliore baseline per split è descrittivo, non una nuova selezione.
+La tabella aggrega i risultati dei tre indici per split. MAE e RMSE sono espressi nella scala originale degli indici. Il CRPS è approssimato con il metodo dei trapezi sui tre quantili. La copertura osservata degli intervalli varia dal 73,24% al 75,96%, a fronte di un livello nominale dell'80%.
 
-Tutte le cinque reti superano le baseline probabilistiche sulla selection M1. La CNN è la migliore rete individuale per WIS sulla selection in tutti e tre i seed. L'ensemble raw migliora la sua WIS dell'1,51%. La calibrazione migliora gli score probabilistici dell'ensemble nei test, ma rimane undercoverage rispetto all'80%. Nessuna superiorità rispetto al modello di riferimento dei docenti è qui attestata. Per risultati per VI, ablation, robustezza, limiti e provenienza: [esperimenti](docs/experiments.md).
+Sul set di selezione, CNN-GRU-D ottiene il WIS più basso tra le singole reti per tutti e tre i seed. La media dei quantili delle due reti riduce ulteriormente il WIS dell'1,51% prima della calibrazione. [Risultati per indice e studi di ablazione](docs/experiments.md)
+
+## Installazione
+
+Il progetto è stato testato dal gruppo con Python 3.12. I comandi seguenti usano Python 3.13, la versione adottata per il training su Colab. Le versioni delle librerie utilizzate durante gli esperimenti sono riportate nel [protocollo sperimentale](docs/experiments.md).
+
+### Creazione dell'ambiente
+
+Eseguire il blocco per il proprio sistema dalla radice del repository.
+
+**Windows · PowerShell**
+
+```powershell
+py -3.13 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+```
+
+**Linux e macOS · Bash**
+
+```bash
+python3.13 -m venv .venv
+source .venv/bin/activate
+```
+
+### Installazione e verifica
+
+Con l'ambiente attivo, eseguire questi comandi in PowerShell o Bash.
+
+```text
+python -m pip install -r requirements.txt
+python -m pip check
+python run_evaluation.py --help
+```
+
+### Controllo sintetico facoltativo
+
+Per la suite di test installare anche le dipendenze di sviluppo con `python -m pip install -r requirements-dev.txt`. Il file include le dipendenze di runtime, pytest, Jupyter e JupyterLab. I blocchi seguenti eseguono i test su CPU, verificano il piano e mostrano i comandi della pipeline in modalità `--dry-run`, senza avviare il training.
+
+**Windows · PowerShell**
+
+Usare una sessione dedicata con l'ambiente virtuale attivo. Chiuderla dopo il controllo, perché le variabili impostate in questo blocco indirizzano la sessione verso dati temporanei.
+
+```powershell
+$synth = Join-Path $env:TEMP ("greenearthnet-" + [guid]::NewGuid().ToString())
+$env:GREENEARTHNET_DATA_DIR = Join-Path $synth "data"
+$env:MPLCONFIGDIR = Join-Path $synth "mpl"
+New-Item -ItemType Directory -Force -Path $env:GREENEARTHNET_DATA_DIR, $env:MPLCONFIGDIR | Out-Null
+$env:A51_TEST_DEVICE = "cpu"
+$env:PYTORCH_ENABLE_MPS_FALLBACK = "0"
+$env:MPLBACKEND = "Agg"
+python -m pytest -q
+python -m src.scripts.campaign plan
+python -m src.scripts.pipeline --mode pipeline --device cpu --run-dir (Join-Path $synth "dry-run-only") --dry-run
+```
+
+**Linux e macOS · Bash**
+
+```bash
+SYNTH=$(mktemp -d)
+mkdir -p "$SYNTH/data" "$SYNTH/mpl"
+GREENEARTHNET_DATA_DIR="$SYNTH/data" A51_TEST_DEVICE=cpu \
+  PYTORCH_ENABLE_MPS_FALLBACK=0 MPLBACKEND=Agg MPLCONFIGDIR="$SYNTH/mpl" \
+  python -m pytest -q
+python -m src.scripts.campaign plan
+python -m src.scripts.pipeline --mode pipeline --device cpu \
+  --run-dir "$SYNTH/dry-run-only" --dry-run
+```
+
+Nella pipeline, l'opzione `all` seleziona CNN-GRU-D e TFT.
+
+## Dati e training
+
+Estrarre il dataset in `DATA/` oppure impostare `GREENEARTHNET_DATA_DIR` sul percorso della directory dei dati. La [guida al dataset](docs/data.md) descrive partizioni, maschere e tensori. Il [protocollo sperimentale](docs/experiments.md#5-esecuzione-e-artefatti) riporta i comandi di addestramento, selezione e calibrazione.
+
+## Evaluation del modello finale
+
+[`run_evaluation.py`](run_evaluation.py) usa i due checkpoint di `ensemble/`. Il file `ensemble_calibration.json` contiene i pesi, i fattori di calibrazione e le impronte SHA-256 dei modelli. La cartella `ensemblefull/` raccoglie i checkpoint dell'esperimento separato con cinque reti.
+
+```text
+checkpoints_finali/
+  ensemble/        cnn_grud.pt, gru_compact.pt, ensemble_calibration.json        # modello finale
+  ensemblefull/    cnn_grud.pt, gru_compact.pt, tcn_delay.pt, tft.pt, tsmixer.pt,
+                   ensemble_calibration.json                                      # analisi aggiuntiva
+```
+
+Per scegliere il test dal menu, eseguire il comando seguente dalla radice del repository.
+
+```bash
+python run_evaluation.py
+```
+
+Il menu propone `[1] Hidden test` per indicare una cartella esterna e `[2] Test ufficiali` per valutare `val_id`, `ood_s` e `ood_t` in `DATA/`. Per evitare richieste interattive, specificare il percorso con `--test` oppure usare `--test ufficiale`. Con `--test hidden` lo script cerca una directory tramite la costante `HIDDEN_TEST_DIR`, la variabile d'ambiente `GREENEARTHNET_HIDDEN_TEST_DIR` e le cartelle `hidden*`. Se la ricerca fallisce, chiede il percorso.
+
+- `--model ensemble_calibrated` seleziona il modello finale. Omettendo `--model`, lo script salva anche le previsioni prima della calibrazione (`ensemble`).
+- `--device auto` seleziona in ordine CUDA, MPS o CPU. Per scegliere esplicitamente il dispositivo usare `--device cpu`, `--device cuda` o `--device mps`.
+- `--out` imposta la directory in cui salvare i risultati.
+
+### Formato degli output
+
+Ogni split deve contenere file omogenei. Per la sola inferenza si usano coppie NPZ/JSON senza etichette. Per la valutazione quantitativa ogni NPZ deve contenere sia `target` sia `target_mask`.
+
+| File | Contenuto |
+|---|---|
+| `<modello>_<split>_predictions.npz` | Identificativi (`sample_ids`), previsioni (`y_pred`), persistenza (`naive`) e, per i test etichettati, osservazioni (`y_true`). |
+| `run_info.json` | Percorsi dei dati e dei checkpoint, modelli, pesi, fattori di calibrazione e quantili. |
+| `metrics.csv` | Metriche per modello, split e indice sui test etichettati. |
+
+L'array `y_pred` ha forma `(N, 3, 3, 3)`. Gli assi corrispondono alla finestra, all'acquisizione futura, all'indice (NDVI, GNDVI, EVI) e al quantile (0,1, 0,5, 0,9). Ad esempio, `y_pred[:, 0, 0, 1]` restituisce la mediana dell'NDVI per la prima acquisizione futura di ogni finestra.
 
 ## Struttura software
 
@@ -174,9 +177,11 @@ configs/         # piano, manifest e lista crop60
 scripts/eda/     # analisi storiche
 tests/          # suite sintetica
 docs/           # documentazione
-checkpoints_finali/ # checkpoint e file di calibrazione
+checkpoints_finali/ # modelli addestrati e parametri di calibrazione
 run_evaluation.py
 ```
+
+Le metriche sono implementate in [`src/evaluation/metrics.py`](src/evaluation/metrics.py).
 
 ## Documentazione
 
