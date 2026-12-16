@@ -1,4 +1,11 @@
+# Dipendenze per lo sviluppo e i test (Python 3.13).
+# Dalla radice del progetto, con l'ambiente virtuale attivo, eseguire
+#   python -m pip install -r requirements-dev.txt
+#   python -m pip check
+#   python -m pytest -q
+
+# Dipendenze del progetto condivise con training e inferenza.
 -r requirements.txt
+
+# Esecuzione della suite sintetica in tests/.
 pytest==9.0.2
-jupyter==1.1.1
-jupyterlab==4.6.6

@@ -201,7 +201,7 @@ I tentativi sono conservati in `M*/<id>/attempt_NNN/run` con `attempt.json` ed `
 
 ### Valutazione di consegna senza training
 
-Usare [README](../README.md#evaluation-del-modello-finale) e [architettura](architecture.md#3-evaluation-di-consegna): `python run_evaluation.py --test <cartella_test> --model ensemble_calibrated --device auto --out ...` su dataset esterno etichettato e autorizzato, con i checkpoint seed 42 e JSON congelato. L'ingresso autonomo non ricostruisce le tabelle complete di V né può essere usato per ripeterla. Il Final Protocol offre anche `predict-hidden --manifest ... --sha256 ... --data-dir ... --run-dir ... --execute-hidden` (sola inferenza; `--trusted-npz` solo per dati object fidati). Il test annunciato dai docenti è invece etichettato. Non cambiare l'endpoint per adattarlo al runner.
+Usare [README](../README.md#valutazione-su-un-test-set-esterno) e [architettura](architecture.md#3-evaluation-di-consegna): `python run_evaluation.py --test <cartella_test> --model ensemble_calibrated --device auto --out ...` su dataset esterno etichettato e autorizzato, con i checkpoint seed 42 e JSON congelato. L'ingresso autonomo non ricostruisce le tabelle complete di V né può essere usato per ripeterla. Il Final Protocol offre anche `predict-hidden --manifest ... --sha256 ... --data-dir ... --run-dir ... --execute-hidden` (sola inferenza; `--trusted-npz` solo per dati object fidati). Il test annunciato dai docenti è invece etichettato. Non cambiare l'endpoint per adattarlo al runner.
 
 ### Provenienza e organizzazione degli artefatti
 
