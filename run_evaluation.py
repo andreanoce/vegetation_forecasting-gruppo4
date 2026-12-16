@@ -243,8 +243,11 @@ def align(sample_ids, refs: dict[str, dict], prefix: str):
 
 def make_dataset(split: str, folder: Path, scaler):
     from src.preprocessing.dataset import GreenEarthNetDataset
+    from src.config import resolve_dataset_folder
     common = dict(scaler=scaler, climate_dropout_prob=0, weather_dropout_prob=0)
-    if split in OFFICIAL_SPLITS:
+    # Una cartella esterna può chiamarsi come uno split ufficiale.
+    # Verificare anche il percorso prima di usare i dati interni configurati.
+    if split in OFFICIAL_SPLITS and folder.resolve() == resolve_dataset_folder(split).resolve():
         return GreenEarthNetDataset(split, allow_official_evaluation=True, **common)
     try:
         return GreenEarthNetDataset("custom", data_dir=folder, trusted_custom_npz=True, **common)

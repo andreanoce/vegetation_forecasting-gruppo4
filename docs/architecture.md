@@ -88,7 +88,7 @@ python run_evaluation.py --test "./test_esterno" --model ensemble_calibrated --d
 
 Per i dati esterni il programma usa `GreenEarthNetDataset("custom", ...)` con dropout climatico e meteorologico disabilitati. Prima del caricamento del dataset, `load_references` legge le coppie NPZ/JSON, ricava la persistenza da `history` e `history_mask` e legge i target quando disponibili. Il programma usa `sample_ids` per associare i riferimenti alle previsioni. Usare archivi di provenienza verificata, perché la lettura degli array di oggetti abilita pickle.
 
-Il nome della cartella identifica lo split esterno. I nomi `val_id`, `ood_s` e `ood_t` sono riservati agli split ufficiali. Omettendo `--model` si ottengono entrambe le versioni, `ensemble` ed `ensemble_calibrated`. Il batch predefinito è 128 (`--batch`). `--device auto` seleziona CUDA, MPS o CPU in ordine di disponibilità.
+Il nome della cartella identifica lo split negli output. Il runner confronta anche il percorso risolto con le directory ufficiali configurate. Una cartella esterna omonima in un altro percorso viene quindi letta come test esterno. Omettendo `--model` si ottengono entrambe le versioni, `ensemble` ed `ensemble_calibrated`. Il batch predefinito è 128 (`--batch`). `--device auto` seleziona CUDA, MPS o CPU in ordine di disponibilità.
 
 ### Output con e senza etichette
 
