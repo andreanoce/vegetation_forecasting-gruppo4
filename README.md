@@ -12,7 +12,7 @@ Per ciascun indice e acquisizione, le reti stimano i quantili 0,1, 0,5 e 0,9. La
 
 ## Valutazione rapida sul test esterno
 
-Dalla radice del repository, sostituire `./test_esterno` con il percorso della cartella del test. Per ogni area servono i file `<area>.npz` e `<area>.json` nel [formato del dataset](docs/data.md).
+Dalla radice del repository, sostituire `./test_esterno` con il percorso della cartella del test. Per ogni area servono i file `<area>.npz` e `<area>.json` nel [formato del dataset](docs/data.md). Il nome dei file deve coincidere con il campo `area` del JSON (ad esempio `29SPC.npz` e `29SPC.json`), come nei file originali del dataset.
 
 ```bash
 python -m pip install -r requirements.txt
@@ -90,7 +90,7 @@ python run_evaluation.py --help
 
 ### Controllo sintetico facoltativo
 
-Per la suite di test installare anche le dipendenze di sviluppo con `python -m pip install -r requirements-dev.txt`. Il file include le dipendenze di runtime e pytest per l'esecuzione della suite di test.. I blocchi seguenti eseguono i test su CPU, verificano il piano e mostrano i comandi della pipeline in modalità `--dry-run`, senza avviare il training.
+Per la suite di test installare anche le dipendenze di sviluppo con `python -m pip install -r requirements-dev.txt`. Il file include le dipendenze di runtime e pytest per l'esecuzione della suite di test. I blocchi seguenti eseguono i test su CPU, verificano il piano e mostrano i comandi della pipeline in modalità `--dry-run`, senza avviare il training.
 
 **Windows · PowerShell**
 

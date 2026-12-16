@@ -1,6 +1,6 @@
 # Architettura software e ingressi
 
-**GreenEarthNet · Gruppo 4 | Allineamento al 12 dicembre 2026**
+**GreenEarthNet · Gruppo 4 | Allineamento al 16 dicembre 2026**
 
 Questa guida descrive l'organizzazione software del progetto,
 i moduli principali e i rispettivi punti di ingresso.
