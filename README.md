@@ -13,7 +13,8 @@ python -m pip install -r requirements.txt
 python run_evaluation.py --test /percorso/cartella_test
 ```
 
-- La cartella di test deve contenere le coppie `<area>.npz` + `<area>.json` nel formato del dataset (inclusi `target` e `target_mask`).
+- La cartella di test deve contenere le coppie `<area>.npz` + `<area>.json` nel formato del dataset (con `target` e `target_mask` per calcolare le metriche).
+- Se il test non contiene `target`/`target_mask`, lo script non si ferma: salva solo le predizioni (`*_predictions.npz` con `sample_ids` e `y_pred` di shape `(N, 3 step, 3 VI, 3 quantili)`) e stampa un riepilogo, senza `metrics.csv`.
 - Senza `--test` lo script chiede interattivamente: `[1] Hidden test` (percorso della cartella) oppure `[2] Test ufficiali` (val_id, ood_s, ood_t presenti in `DATA/`).
 - Viene valutato l'endpoint finale, l'ensemble a 2 membri di `checkpoints_finali/ensemble/`, nelle versioni `ensemble` ed `ensemble_calibrated`.
 - I risultati (`metrics.csv` per indice/split, predizioni NPZ, `run_info.json`) sono salvati in `risultati_valutazione/valutazione_<data_ora>/` (cambiabile con `--out`). `--device auto|cpu|cuda|mps` sceglie il dispositivo.

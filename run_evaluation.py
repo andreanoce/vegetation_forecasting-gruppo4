@@ -13,6 +13,8 @@ Da riga di comando: --test hidden | ufficiale | <percorso>.
 
 Output in risultati_valutazione/valutazione_<data_ora>/: metrics.csv, predizioni NPZ per
 endpoint e split, run_info.json.
+Se il test non contiene 'target'/'target_mask' il runner salva solo le predizioni (NPZ con
+sample_ids e y_pred) e stampa un riepilogo, senza calcolare metriche.
 """
 from __future__ import annotations
 
@@ -184,43 +186,59 @@ def choose_tests(arg: str | None) -> list[tuple[str, Path]]:
         print("  Scelta non valida: scrivi 1 oppure 2.")
 
 
-def load_references(data_dir: Path) -> dict[str, dict]:
-    """Target (NaN dove mascherati) e persistenza per ogni NPZ, come nel docstring di metrics.py."""
-    refs = {}
+def load_references(data_dir: Path) -> tuple[dict[str, dict], bool]:
+    """Target (NaN dove mascherati) e persistenza per ogni NPZ, come nel docstring di metrics.py.
+
+    Restituisce anche se il test ha le etichette. Se tutti gli NPZ sono privi di `target` e
+    `target_mask` il runner salva solo le predizioni (nessuna metrica); un test misto e' un errore.
+    """
+    refs, labelled = {}, set()
     for npz in sorted(data_dir.rglob("*.npz")):
         meta = npz.with_suffix(".json")
         if not meta.exists():
             raise SystemExit(f"Manca il file JSON associato a {npz}.")
         feature_names = json.loads(meta.read_text(encoding="utf-8"))["feature_names"]
         with np.load(npz, allow_pickle=True) as d:
-            for key in ("history", "history_mask", "target", "target_mask"):
+            for key in ("history", "history_mask"):
                 if key not in d.files:
-                    raise SystemExit(f"{npz.name}: campo '{key}' mancante, impossibile calcolare le metriche.")
-            target = np.asarray(d["target"], dtype=np.float32).copy()
-            target[np.asarray(d["target_mask"], dtype=bool)] = np.nan
+                    raise SystemExit(f"{npz.name}: campo '{key}' mancante, impossibile fare inferenza.")
+            has_target = "target" in d.files and "target_mask" in d.files
+            if not has_target and ("target" in d.files or "target_mask" in d.files):
+                raise SystemExit(f"{npz.name}: presente solo uno tra 'target' e 'target_mask'.")
             naive = M.last_observation(d["history"], d["history_mask"], feature_names)
-        if target.ndim != 3 or target.shape[1:] != (3, 3):
+            target = None
+            if has_target:
+                target = np.asarray(d["target"], dtype=np.float32).copy()
+                target[np.asarray(d["target_mask"], dtype=bool)] = np.nan
+        if target is not None and (target.ndim != 3 or target.shape[1:] != (3, 3)):
             raise SystemExit(f"{npz.name}: target con shape {target.shape}, attesa (N, 3, 3).")
-        refs[npz.relative_to(data_dir).as_posix()] = dict(target=target, naive=naive)
+        labelled.add(has_target)
+        refs[npz.relative_to(data_dir).as_posix()] = dict(target=target, naive=naive, n=len(naive))
     if not refs:
         raise SystemExit(f"Nessun file NPZ trovato in {data_dir}.")
-    return refs
+    if len(labelled) > 1:
+        raise SystemExit(f"{data_dir}: alcuni NPZ hanno 'target' e altri no; usare un test omogeneo.")
+    return refs, labelled.pop()
 
 
 def align(sample_ids, refs: dict[str, dict], prefix: str):
-    """Riordina target e persistenza secondo gli ID delle predizioni (prefix/<file>:<indice>)."""
+    """Riordina target e persistenza secondo gli ID delle predizioni (prefix/<file>:<indice>).
+
+    Il target e' None se il test non ha etichette.
+    """
     targets, naives = [], []
     for sid in sample_ids:
         sid = str(sid)
         if not sid.startswith(prefix + "/"):
             raise SystemExit(f"ID inatteso: {sid}")
         rel, idx = sid[len(prefix) + 1:].rsplit(":", 1)
-        targets.append(refs[rel]["target"][int(idx)])
+        if refs[rel]["target"] is not None:
+            targets.append(refs[rel]["target"][int(idx)])
         naives.append(refs[rel]["naive"][int(idx)])
-    n_total = sum(len(r["target"]) for r in refs.values())
+    n_total = sum(r["n"] for r in refs.values())
     if len(sample_ids) != n_total:
         raise SystemExit(f"Predette {len(sample_ids)} finestre su {n_total} presenti nel test.")
-    return np.stack(targets), np.stack(naives)
+    return (np.stack(targets) if targets else None), np.stack(naives)
 
 
 def make_dataset(split: str, folder: Path, scaler):
@@ -290,10 +308,13 @@ def main(argv=None) -> Path:
 
     out = a.out.resolve() / datetime.now().strftime("valutazione_%Y%m%d_%H%M%S")
     out.mkdir(parents=True, exist_ok=False)
-    rows = []
+    rows, unlabelled = [], {}
     for split, folder in tests:
         print(f"\nTest {split}: {folder}")
-        refs = load_references(folder)
+        refs, labelled = load_references(folder)
+        if not labelled:
+            print("  ATTENZIONE: il test non contiene 'target'/'target_mask': "
+                  "salvo solo le predizioni, nessuna metrica.")
         dataset = make_dataset(split, folder, scaler)
         raw, ids = {}, None
         needed = {e["sha256"][m] for e in active for m in e["members"]}
@@ -312,17 +333,35 @@ def main(argv=None) -> Path:
             for name, pred in preds.items():
                 if name not in selected:
                     continue
-                rows.extend(metric_rows(name, split, pred, target, naive))
-                np.savez_compressed(out / f"{name}_{split}_predictions.npz",
-                                    sample_ids=ids, y_pred=pred, y_true=target, naive=naive)
+                if labelled:
+                    rows.extend(metric_rows(name, split, pred, target, naive))
+                    np.savez_compressed(out / f"{name}_{split}_predictions.npz",
+                                        sample_ids=ids, y_pred=pred, y_true=target, naive=naive)
+                else:
+                    np.savez_compressed(out / f"{name}_{split}_predictions.npz",
+                                        sample_ids=ids, y_pred=pred, naive=naive)
+                    unlabelled.setdefault(split, []).append(name)
 
     table = pd.DataFrame(rows)
-    table.to_csv(out / "metrics.csv", index=False)
+    if rows:
+        table.to_csv(out / "metrics.csv", index=False)
     (out / "run_info.json").write_text(json.dumps(dict(
         checkpoint_dir=str(ckpt_dir), evaluated=selected,
         ensembles={e["name"]: dict(folder=e["folder"].name, members=e["members"], weights=e["weights"],
                                    factors=e["factors"], member_sha256=e["sha256"]) for e in active},
-        tests={s: str(d) for s, d in tests}, quantiles=list(QUANTILES)), indent=2), encoding="utf-8")
+        tests={s: str(d) for s, d in tests}, unlabelled_tests=sorted(unlabelled),
+        quantiles=list(QUANTILES)), indent=2), encoding="utf-8")
+
+    if unlabelled:
+        print("\nRiepilogo test senza etichette (solo predizioni):")
+        for split, names in unlabelled.items():
+            for name in names:
+                print(f"  {split:<24} {name:<22} -> {out / f'{name}_{split}_predictions.npz'}")
+        print("  NPZ: sample_ids (<cartella>/<area>.npz:<finestra>), y_pred (N, 3 step, 3 VI, "
+              f"3 quantili {list(QUANTILES)}), naive (persistenza).")
+    if not rows:
+        print(f"\nNessuna metrica calcolata (test senza target). Risultati in {out}")
+        return out
 
     cols = [c for c in ("model", "split", "vi", "n_items", "rmse", "mae", "mase", "crps", "pinball_loss",
                         "coverage", "interval_width") if c in table.columns]
