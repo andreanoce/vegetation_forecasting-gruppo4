@@ -4,7 +4,7 @@ import argparse
 import math
 from pathlib import Path
 
-from src.modeling.finetune import execute, freeze_encoder, train_variant
+from src.modeling.finetune import execute
 
 
 def parse_args():

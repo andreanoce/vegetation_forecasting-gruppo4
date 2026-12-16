@@ -177,7 +177,7 @@ class TFT(nn.Module):
         b = adapt_daily_batch(mask_features(b, self.ablation))
         hist, fut = b["history"], b["future"]
         h_pad, f_pad = b["history_padding"], b["future_padding"]   # True = giorno aggiunto
-        B, Th, Tf = hist.size(0), hist.size(1), fut.size(1)
+        Th, Tf = hist.size(1), fut.size(1)
 
         # 1. embedding: meteo scalare, indici con maschera e "eta'" dell'ultima osservazione
         vi = hist[..., self.vi_idx]                          # forward fill (0 = media)

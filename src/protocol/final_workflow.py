@@ -328,7 +328,7 @@ def _calibrate(sp, s, digest, out, *,
     from src.preprocessing.scaler import ArcsinhScaler
     from src.modeling.training import load_checkpoint
     # NOTA: `scale_intervals` è importata qui ma non utilizzata direttamente in questa funzione.
-    from src.modeling.calibration import CalibratedModel, fit_interval_scale, scale_intervals, SCHEME, NOMINAL
+    from src.modeling.calibration import CalibratedModel, fit_interval_scale, SCHEME, NOMINAL
     from src.modeling.ensemble import EnsembleModel, SCHEME as ENSEMBLE_SCHEME, combine_raw_predictions, validate_weights
     manifest=load_manifest();verify_metadata_snapshot(manifest)
     device=select_device(s['device']); scaler=ArcsinhScaler.from_json(sp.parent/'scaler.json')

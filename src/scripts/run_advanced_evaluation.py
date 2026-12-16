@@ -5,8 +5,7 @@ from pathlib import Path
 
 from src.evaluation.advanced_runner import build_tables, execute, source_sessions, validation_rows
 from src.evaluation.advanced_sessions import (
-    POINT_ONLY, SCHEMA, TABLES, load_populations, population_from_dataset, same_array, verify_record,
-)
+    POINT_ONLY, SCHEMA, TABLES, population_from_dataset, verify_record)
 from src.evaluation.endpoints import RIDGE_NAMES
 
 

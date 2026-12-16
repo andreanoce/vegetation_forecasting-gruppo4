@@ -9,11 +9,10 @@ from src.core.runtime import run_child
 from src.core.validation import require
 from src.modeling.checkpoints import load_fixed_checkpoint
 from src.modeling.registry import AVAILABLE_MODELS as MODEL_CHOICES, HISTORICAL_MODELS as MODELS
-from src.protocol.inputs import INTERNAL, prepare_scaler
+from src.protocol.inputs import INTERNAL
 from src.protocol.pipeline import (
-    BASELINES, check_batches, check_prediction, combine_runs, execute_pipeline, inference_command,
-    read_json, sha256, training_commands, verify_run, write_json,
-)
+    BASELINES, check_batches, check_prediction, execute_pipeline, inference_command, read_json,
+    sha256, training_commands, write_json)
 
 
 def parse_args(argv=None):

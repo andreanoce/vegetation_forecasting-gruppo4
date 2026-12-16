@@ -7,13 +7,9 @@ from pathlib import Path
 if __name__ == '__main__':
     os.environ['PYTORCH_ENABLE_MPS_FALLBACK'] = '0'
 
-from src.protocol.campaign import (
-    METRIC_FILES, SCHEMA, STAGES, STAGE_FILE, SUMMARY, SUMMARY_SCHEMA, Evidence, approval_template,
-    attempt_command, complete, execute, exclusive, expected_metadata, init, open_campaign, plan,
-    register_wis_ratification, root_path, run_attempt, runtime_identity, selection_tables,
-    stage_records, verify_completed_campaign, verify_history, verify_neural, verify_neural_forward,
-    verify_ridge_run, walk,
-)
+from src.protocol.campaign import STAGES, execute
+# Re-export: usati tramite l'alias src.core.run_campaign.
+from src.protocol.campaign import verify_completed_campaign, verify_neural_forward  # noqa: F401
 
 
 def main(argv=None):

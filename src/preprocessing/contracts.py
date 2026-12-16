@@ -4,7 +4,7 @@ import hashlib
 import numpy as np
 import torch
 from torch.utils.data import Dataset, Subset, DataLoader
-from src.config import FEATURE_NAMES, TARGET_NAMES, QUANTILES, FORECAST_CLEAR_SKY_STEPS
+from src.config import TARGET_NAMES, QUANTILES, FORECAST_CLEAR_SKY_STEPS
 
 # I metadati della partizione e i target non entrano mai nel forward.
 MODEL_INPUT_KEYS = frozenset({

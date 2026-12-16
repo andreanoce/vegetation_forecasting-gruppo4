@@ -4,11 +4,10 @@ import argparse
 from pathlib import Path
 
 from src.config import CALIBRATION_FRACTION_OF_VAL
-from src.core.runtime import get_device, select_device, set_seed
-from src.evaluation.service import evaluate_and_save
+from src.core.runtime import select_device
 from src.modeling.checkpoints import checkpoint_info
-from src.modeling.integrated import execute, safe_run_dir, selected_dataset
-from src.modeling.registry import AVAILABLE_MODELS, MODEL_MODULES as MODELS, load_model_module
+from src.modeling.integrated import execute, safe_run_dir
+from src.modeling.registry import AVAILABLE_MODELS, load_model_module
 from src.protocol.inputs import INTERNAL
 
 OFFICIAL = ("val_id", "ood_s", "ood_t")

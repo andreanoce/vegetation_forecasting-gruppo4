@@ -6,9 +6,7 @@ import time
 import pandas as pd
 
 from src.evaluation.advanced_sessions import (
-    POINT_ONLY, SCHEMA, TABLES, load_populations, population_from_dataset, same_array, verify_record,
-)
-from src.evaluation.artifact_validation import check_prediction
+    POINT_ONLY, SCHEMA, TABLES, load_populations, same_array, verify_record)
 from src.evaluation.endpoints import PERSISTENCE_BASELINES as BASELINES, RIDGE_NAMES
 from src.modeling.registry import HISTORICAL_MODELS as MODELS
 from src.protocol.inputs import INTERNAL

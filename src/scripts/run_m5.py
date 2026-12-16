@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 from src.protocol import final_protocol as f
 from src.protocol.campaign_gates import M5_ORDER, ORDER_LOCK, SELECTION_STARTED
-from src.protocol.campaign_design import passes, score
+from src.protocol.campaign_design import passes
 from src.modeling.checkpoints import load_fixed_checkpoint
 from src.core.artifacts import read_json, sha256, write_json
 from src.core.paths import output_path, paths_overlap

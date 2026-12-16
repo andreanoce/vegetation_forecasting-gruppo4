@@ -10,10 +10,7 @@ if __name__ == "__main__":
 from src.protocol import final_protocol as f
 from src.protocol.experiment_manifest import load_manifest
 from src.core.validation import require
-from src.protocol.final_workflow import (
-    calibrate, evaluate_neural, evaluate_official, final_predictions, freeze, internal_datasets,
-    load_endpoints, metric_rows, official_dir, population, predict_hidden, ridge_inputs, start_dir,
-)
+from src.protocol.final_workflow import calibrate, evaluate_official, freeze, predict_hidden
 
 
 def parse_args(argv=None):

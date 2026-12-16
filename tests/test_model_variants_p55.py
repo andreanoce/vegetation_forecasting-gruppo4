@@ -15,7 +15,6 @@ from src.preprocessing.scaler import ArcsinhScaler
 from src.preprocessing.contracts import model_inputs, validate_output
 from src.modeling.ablations import mask_features, validate_ablation
 from src.modeling.training import load_model_module
-from src.modeling.models.gru_compact import GRUCompact
 from src.modeling.models.tcn_delay import DelayConv1d
 
 

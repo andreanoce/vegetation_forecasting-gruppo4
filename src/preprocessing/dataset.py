@@ -15,7 +15,7 @@ from src.config import (
 from src.preprocessing.preprocessing import apply_weather_sensor_dropout, preprocess_window
 from src.preprocessing.raw_data import RawArea, RawWindow, checked_source_file, find_npz_files
 from src.preprocessing.scaler import ArcsinhScaler
-from src.preprocessing.splitting import PARTITIONS_BY_SPLIT, SplitPolicy, _to_iso_date
+from src.preprocessing.splitting import PARTITIONS_BY_SPLIT, SplitPolicy
 from src.core.paths import paths_overlap
 
 _find_npz_files = find_npz_files

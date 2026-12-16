@@ -18,9 +18,10 @@ from src.preprocessing.dataset import GreenEarthNetDataset
 from src.preprocessing.scaler import ArcsinhScaler
 from src.preprocessing.contracts import make_loader, dataset_provenance, model_inputs, IndexedDataset
 from src.preprocessing.splitting import SplitPolicy
-from src.protocol.advanced_protocol import (area_set, reserve_calibration, provenance_with_areas,
-    reconstruct_validation, reconstruct_fit, sample_subset, climate_subset, eligible_climates,
-    matched_training_sets, require_general_checkpoint)
+from src.protocol.advanced_protocol import (
+    reserve_calibration, provenance_with_areas, reconstruct_validation, reconstruct_fit,
+    sample_subset, climate_subset, eligible_climates, matched_training_sets,
+    require_general_checkpoint)
 from src.modeling.calibration import (fit_interval_scale, scale_intervals, CalibratedModel, SCHEME, NOMINAL)
 from src.modeling.training import fit_model, load_checkpoint
 from src.modeling.finetune import freeze_encoder, train_variant

@@ -6,7 +6,6 @@ from pathlib import Path
 from src.protocol.experiment_manifest import (load_manifest, verify_metadata_snapshot, check_partition,
     split_fixed_validation, MANIFEST_SHA256, SUBSET_SEED)
 from src.protocol.advanced_protocol import sample_subset, provenance_with_areas
-from src.preprocessing.contracts import dataset_provenance
 from src.preprocessing.dataset import GreenEarthNetDataset
 from src.preprocessing.scaler import ArcsinhScaler
 

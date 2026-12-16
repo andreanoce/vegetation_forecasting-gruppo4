@@ -3,7 +3,6 @@ import gc
 import time
 from itertools import combinations
 
-import numpy as np
 import torch
 from torch.utils.data import RandomSampler, SequentialSampler
 

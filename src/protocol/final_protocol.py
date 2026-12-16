@@ -12,7 +12,7 @@ import torch
 from src.evaluation.endpoints import PERSISTENCE_BASELINES, RIDGE_NAMES
 from src.modeling.checkpoints import load_fixed_checkpoint
 from src.modeling.registry import CAMPAIGN_MODELS as FAMILIES
-from src.core.artifacts import read_json, sha256, write_json
+from src.core.artifacts import read_json, sha256
 from src.core.identity import code_identity
 from src.core.validation import require
 from src.protocol.experiment_manifest import (

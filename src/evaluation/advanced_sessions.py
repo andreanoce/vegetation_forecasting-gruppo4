@@ -6,7 +6,7 @@ from src.evaluation.report_schema import POINT_ONLY_NAMES
 from src.core.artifacts import read_json, sha256
 from src.core.validation import require
 from src.evaluation.artifact_validation import check_prediction
-from src.evaluation.endpoints import PERSISTENCE_BASELINES as BASELINES, RIDGE_NAMES
+from src.evaluation.endpoints import PERSISTENCE_BASELINES as BASELINES
 from src.protocol.inputs import INTERNAL, prepare_scaler
 
 POINT_ONLY = POINT_ONLY_NAMES

@@ -2,13 +2,11 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import shutil
-import sys
 import time
 
 import numpy as np
 
-from src.evaluation.ridge import (H, W, fit_ridge, fit_oof, predict_quantiles,
-                            window_features, hash_ids)
+from src.evaluation.ridge import H, fit_ridge, fit_oof, predict_quantiles, window_features, hash_ids
 
 from src.evaluation.endpoints import RIDGE_NAMES as NAMES
 

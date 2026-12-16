@@ -217,7 +217,6 @@ def macro_average(rows, expected_groups):
 def summarize(y, pred, valid, last, areas, climate, days, kind, *, include_window_counts=False):
     """Costruisce le righe di metriche per ogni livello di aggregazione."""
     y, pred, valid, last, areas, climate, bins = checked_population(y, pred, valid, last, areas, climate, days, kind)
-    n = len(y)
     shape = y.shape
     rows, area_stats = [], []
     all_mask = np.ones(shape, dtype=bool)

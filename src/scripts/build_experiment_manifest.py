@@ -4,7 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
-from src.protocol.manifest_builder import FOLDER, ROLES, build, check, describe, metadata, rows
+from src.protocol.manifest_builder import FOLDER, build, check, describe
 
 
 def main():

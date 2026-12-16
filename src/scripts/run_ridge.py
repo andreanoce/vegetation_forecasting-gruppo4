@@ -2,8 +2,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from src.evaluation.endpoints import RIDGE_NAMES as NAMES
-from src.evaluation.ridge_runner import execute, extract
+from src.evaluation.ridge_runner import execute
 
 
 def parse_args(argv=None):

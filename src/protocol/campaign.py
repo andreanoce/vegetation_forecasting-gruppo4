@@ -22,9 +22,7 @@ from src.core.runtime import run_child, select_device
 from src.protocol.runtime_identity import runtime_identity, runtime_compatible
 from src.core.validation import require
 from src.protocol.experiment_manifest import (
-    MANIFEST_PATH, MANIFEST_SHA256, PLAN_SHA256, SUBSET_SEED,
-    load_plan as plan, require_full_fit_support,
-)
+    MANIFEST_SHA256, PLAN_SHA256, SUBSET_SEED, load_plan as plan, require_full_fit_support)
 from src.config import PROJECT_ROOT, DATA_DIR, resolve_dataset_folder
 from src.evaluation.advanced_sessions import load_populations, verify_record
 from src.evaluation.endpoints import RIDGE_NAMES
@@ -412,7 +410,7 @@ def selection_tables(root,previous,states,stats,pops,finalists):
     runs=[r for stage in STAGES[1:] for r in previous[stage]]
     score_rows=[];metrics=[];area_rows=[];boots=[];final_stats={};finalist_preds={}
     for r in runs:
-        spec=r['recipe'];name=spec['model'];folder=Path(r['run_dir']);label=spec['stage']+'_'+spec['id']
+        spec=r['recipe'];name=spec['model'];folder=Path(r['run_dir'])
         score_rows.append(dict(stage=spec['stage'],run_id=spec['id'],model=name,ablation=spec['ablation'],seed=spec['seed'],lr=spec['lr'],hidden=spec['hidden'],
                                **{k:r[k] for k in ('epochs','steps','train_seconds','validation_seconds','best_epoch','n_parameters','n_trainable_parameters','wis_val','mae_val')}))
         for s,pop in pops.items():

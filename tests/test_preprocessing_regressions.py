@@ -1,19 +1,16 @@
 """Regressioni P.4: indipendenza, riproducibilita' e robustezza dello schema."""
-import json
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 
 import numpy as np
-import torch
 
 from src import config
 from src.preprocessing.dataset import GreenEarthNetDataset, create_dataloader
 from src.preprocessing.preprocessing import preprocess_window
 from src.preprocessing.raw_data import RawArea
 from src.preprocessing.scaler import ArcsinhScaler
-from src.preprocessing.splitting import SplitPolicy
 from fixtures_preprocessing import example, write_area, object_array, synthetic_policy
 
 

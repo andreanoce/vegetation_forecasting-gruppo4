@@ -13,7 +13,7 @@ from src.core.validation import require
 from src.evaluation.artifact_validation import check_prediction
 from src.evaluation.endpoints import PERSISTENCE_BASELINES as BASELINES
 from src.modeling.checkpoints import load_fixed_checkpoint
-from src.modeling.registry import AVAILABLE_MODELS as MODEL_CHOICES, HISTORICAL_MODELS as MODELS
+from src.modeling.registry import HISTORICAL_MODELS as MODELS
 from src.protocol.inputs import INTERNAL, prepare_scaler
 
 def training_commands(args, root):

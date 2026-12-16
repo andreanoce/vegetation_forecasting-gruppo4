@@ -4,8 +4,7 @@ from typing import Any
 import numpy as np
 from src.config import (
     CLIMATE_TO_IDX, COV_COLS, FEATURE_NAMES, HIST_TARGET_COLS, WEATHER_COLS, WEATHER_FFILL_COLS,
-    HISTORY_CLEAR_SKY_STEPS, FORECAST_CLEAR_SKY_STEPS,
-)
+    HISTORY_CLEAR_SKY_STEPS)
 from src.preprocessing.raw_data import checked_arrays
 from src.preprocessing.scaler import ArcsinhScaler
 
