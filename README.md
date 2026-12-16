@@ -90,7 +90,7 @@ python run_evaluation.py --help
 
 ### Controllo sintetico facoltativo
 
-Per la suite di test installare anche le dipendenze di sviluppo con `python -m pip install -r requirements-dev.txt`. Il file include le dipendenze di runtime, pytest, Jupyter e JupyterLab. I blocchi seguenti eseguono i test su CPU, verificano il piano e mostrano i comandi della pipeline in modalità `--dry-run`, senza avviare il training.
+Per la suite di test installare anche le dipendenze di sviluppo con `python -m pip install -r requirements-dev.txt`. Il file include le dipendenze di runtime e pytest per l'esecuzione della suite di test.. I blocchi seguenti eseguono i test su CPU, verificano il piano e mostrano i comandi della pipeline in modalità `--dry-run`, senza avviare il training.
 
 **Windows · PowerShell**
 

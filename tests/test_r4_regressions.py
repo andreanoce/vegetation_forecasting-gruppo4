@@ -6,6 +6,7 @@ import sys
 import numpy as np
 import pytest
 
+from src.config import PROJECT_ROOT
 from src.evaluation import plots
 from src.evaluation.report_metrics import compute_all_metrics
 from src.evaluation.report_schema import metric_metadata
@@ -13,13 +14,26 @@ from src.evaluation.report_schema import metric_metadata
 
 def test_pipeline_cli_dry_run(tmp_path):
     destination = tmp_path / "dry-run"
+
     result = subprocess.run(
-        [sys.executable, "-m", "src.scripts.pipeline", "--mode", "pipeline", "--device", "cpu",
-         "--run-dir", str(destination), "--dry-run"],
+        [
+            sys.executable,
+            "-m",
+            "src.scripts.pipeline",
+            "--mode",
+            "pipeline",
+            "--device",
+            "cpu",
+            "--run-dir",
+            str(destination),
+            "--dry-run",
+        ],
+        cwd=PROJECT_ROOT,
         capture_output=True,
         text=True,
         check=True,
     )
+
     assert json.loads(result.stdout)
     assert not destination.exists()
 

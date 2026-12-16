@@ -7,3 +7,4 @@ seaborn==0.13.2
 PyYAML==6.0.4
 tqdm==4.70.1
 torch==2.15.0
+packaging==26.4

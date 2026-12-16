@@ -14,7 +14,10 @@ si stimano poi i fattori di allargamento degli intervalli, con lo stesso
 `fit_interval_scale` del protocollo, sulle finestre di calibration escluse dal
 training di tutti i run M1-M4.
 
-Output (default `checkpoints_ensemblefull/`), direttamente utilizzabile da run_evaluation.py:
+Output (default `checkpoints_ensemblefull/`) per l'analisi comparativa
+dell'ensemble a cinque modelli.
+La valutazione finale tramite run_evaluation.py utilizza l'ensemble
+a due modelli contenuto in checkpoints_finali/ensemble/.
     <famiglia>.pt                  i cinque membri non calibrati (copie verificate)
     ensemble_calibration.json      membri, pesi, sha256, fattori (nome endpoint: ensemblefull)
     ensemblefull_metrics.csv       metriche su selection e calibration (membri, ensemble a 2 e a 5)
@@ -199,7 +202,8 @@ def main(argv=None) -> Path:
         print("\n" + overall[cols].to_string(index=False, float_format=lambda v: f"{v:.6f}"))
     print(f"\nFattori {NAME}_calibrated: {factors}   (ensemble a 2 ricostruito: {f2})")
     print(f"Rilascio in {out}")
-    print(f"Test: python run_evaluation.py --checkpoint-dir \"{out}\" --model {NAME}_calibrated")
+    print(f"Metriche dell'ensemble a cinque modelli: {out / 'ensemblefull_metrics.csv'}")
+    print(f"Predizioni salvate in: {out / 'ensemblefull_predictions.npz'}")
     return out
 
 

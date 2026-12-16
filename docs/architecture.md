@@ -2,7 +2,12 @@
 
 **GreenEarthNet · Gruppo 4 | Allineamento al 12 dicembre 2026**
 
-Questa guida descrive l'organizzazione software consolidata in R.3–R.4 e gli ingressi presenti su `main` al commit [`0501026d600f526aa4d7ff213cd434d728a8c16d`](https://github.com/andreanoce/vegetation_forecasting-gruppo4/commit/0501026d600f526aa4d7ff213cd434d728a8c16d). Il training è stato eseguito su una revisione precedente. Non è una nuova architettura predittiva. Il [README](../README.md) contiene il quick start; [dataset](data.md), [modelli](models.md) e [esperimenti](experiments.md) contengono i dettagli scientifici.
+Questa guida descrive l'organizzazione software del progetto,
+i moduli principali e i rispettivi punti di ingresso.
+Il [README](../README.md) contiene le istruzioni di installazione
+ed esecuzione. La documentazione relativa al [dataset](data.md),
+ai [modelli](models.md) e agli [esperimenti](experiments.md)
+approfondisce gli aspetti metodologici e sperimentali.
 
 ## 1. Responsabilità e flusso
 
@@ -46,7 +51,12 @@ Tre insiemi del registry non vanno confusi:
 - `HISTORICAL_MODELS`: CNN-GRU-D e TFT, espansione di `all` nella pipeline P.5.2.
 - `CAMPAIGN_REFERENCES`: C/T/G/M/D, i cinque riferimenti della campagna eseguita.
 
-Il launcher distingue esperimento libero e protocollo completo. Nel primo il riepilogo mantiene run e ricette distinti, inclusi ID di fit/selection, scaler e checkpoint; non media indiscriminatamente per nome di modello. Nel secondo coordina le CLI di campagna, il doppio freeze e la valutazione. Può copiare i due checkpoint finalisti, le versioni calibrate e il JSON dell'ensemble in `checkpoints_finali/` e avviare il runner di consegna. L'eventuale sostituzione di file preesistenti passa da una richiesta interattiva. Per questa consegna non occorre rilanciare il launcher di training; usare copie verificate degli artefatti già prodotti. Il gate WIS corrente può registrare la ratifica automaticamente; ciò non attesta un'approvazione umana.
+Il launcher distingue esperimento libero e protocollo completo. Nel primo il riepilogo mantiene run e ricette distinti, inclusi ID di fit/selection, scaler e checkpoint; non media indiscriminatamente per nome di modello. Nel secondo coordina le CLI di campagna, il doppio freeze e la valutazione. Il launcher può copiare i due checkpoint finalisti non calibrati
+(`cnn_grud.pt` e `gru_compact.pt`) e il file
+`ensemble_calibration.json` nella directory
+`checkpoints_finali/ensemble/`, quindi avviare `run_evaluation.py`.
+La calibrazione viene applicata durante l'inferenza utilizzando
+i fattori memorizzati nel file JSON. L'eventuale sostituzione di file preesistenti passa da una richiesta interattiva. Per questa consegna non occorre rilanciare il launcher di training; usare copie verificate degli artefatti già prodotti. Il gate WIS corrente può registrare la ratifica automaticamente; ciò non attesta un'approvazione umana.
 
 ## 3. Evaluation di consegna
 
